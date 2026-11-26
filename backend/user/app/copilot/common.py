@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from user.app.copilot.schemas import Download, Proposal, UiAction
+from user.app.copilot.schemas import Download, Proposal, Suggestion, UiAction
 from user.app.models.organization import OrganizationNode
 from user.app.models.squad import Squad
 
@@ -26,6 +26,7 @@ class ToolResult:
 	proposal: Proposal | None = None
 	conditions: list[str] = field(default_factory=list)  # 적용한 조건. 답변 위에 칩으로 보인다.
 	download: Download | None = None  # 내려받기 파일(명단 내보내기)
+	suggestions: list[Suggestion] = field(default_factory=list)  # 이어서 할 수 있는 일(버튼)
 
 
 @dataclass(frozen=True)

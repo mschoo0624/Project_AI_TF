@@ -19,7 +19,7 @@ from user.app.copilot.tools import TOOLS
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
 COPILOT_MODEL = os.environ.get("COPILOT_MODEL", "qwen3:4b-instruct")
-TIMEOUT_SECONDS = float(os.environ.get("COPILOT_LLM_TIMEOUT", "60"))
+TIMEOUT_SECONDS = float(os.environ.get("COPILOT_LLM_TIMEOUT", "120"))
 logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = (

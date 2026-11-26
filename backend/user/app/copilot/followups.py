@@ -67,6 +67,16 @@ def merge(previous: SearchMembersArgs, new: SearchMembersArgs) -> SearchMembersA
 	return SearchMembersArgs(**data)
 
 
+def _complete_question(body: str) -> bool:
+	"""규칙이 도구를 고른 문장이 앞 질문에 기대지 않는 완성된 질문인가.
+
+	"해군만"처럼 조회 말("보여줘" 등) 없이 조건만 있는 검색은 규칙이 읽을 수 있어도 후속 질문으로 본다."""
+	routed = route(body)
+	if not isinstance(routed, tuple):
+		return False
+	return not (routed[0] == "search_members" and not SEARCH_ACTION_RE.search(body))
+
+
 def resolve(db: Session, payload: ChatRequest) -> FollowUp | None:
 	"""후속 질문이면 이어받은 조회를, 아니면 None(일반 경로)을 돌려준다."""
 	text = payload.message.strip()
@@ -78,7 +88,7 @@ def resolve(db: Session, payload: ChatRequest) -> FollowUp | None:
 		other = route(body)
 		if isinstance(other, tuple) and other[0] != "search_members":
 			return FollowUp(routed=other)  # "그럼 오늘 현황 보여줘": 조회가 아닌 새 요청이다.
-	elif len(body) > SHORT_FOLLOWUP or isinstance(route(body), tuple):
+	elif len(body) > SHORT_FOLLOWUP or _complete_question(body):
 		return None  # 그 자체로 완성된 질문은 일반 경로가 처리한다.
 
 	sentence = Sentence(body)

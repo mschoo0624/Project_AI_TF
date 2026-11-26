@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from user.app.copilot.common import ToolResult, squad_label
-from user.app.copilot.schemas import UiAction
+from user.app.copilot.schemas import Suggestion, UiAction
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.transfer_intake import TransferIntake
@@ -173,7 +173,22 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 			for item in postponements[:3]))
 	else:
 		lines.append("보류·연기 이력 없음")
-	return ToolResult("\n".join(lines), _filter(person.name, [person.military_number]))
+	return ToolResult("\n".join(lines), _filter(person.name, [person.military_number]),
+		suggestions=_person_steps(person, [item for item in postponements if item.status == "pending"]))
+
+
+def _person_steps(person: Person, pending: list[Postponement]) -> list[Suggestion]:
+	"""이 사람에게 바로 이어 갈 수 있는 일. 모두 기존 질문 경로(제안 카드·[승인])를 탄다."""
+	who = person.military_number
+	steps: list[Suggestion] = []
+	if person.squad_id is not None:
+		steps += [Suggestion(label="재편성", prompt=f"{who} 재편성해줘"), Suggestion(label="편성 해제", prompt=f"{who} 편성 해제해줘")]
+	elif is_assignable(person):
+		steps.append(Suggestion(label="분대 추천", prompt=f"{who} 어디 편성해?"))
+	for item in pending[:1]:
+		kind = POSTPONEMENT_TYPES.get(item.type, item.type)
+		steps += [Suggestion(label=f"{kind} 승인", prompt=f"{who} {kind} 승인해줘"), Suggestion(label=f"{kind} 반려", prompt=f"{who} {kind} 반려해줘")]
+	return steps
 
 
 # ---------------------------------------------------------------- check_data_issues

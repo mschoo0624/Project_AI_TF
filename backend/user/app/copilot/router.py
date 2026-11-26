@@ -14,11 +14,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
-from user.app.copilot import briefing, changes, exports, followups, history, llm
+from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm
 from user.app.copilot.common import josa, squad_label
 from user.app.copilot.exports import ExportArgs
 from user.app.copilot.filters import PersonFilter
-from user.app.copilot.rules import Unparsed, refers_to_previous, route
+from user.app.copilot.insights import PersonSummaryArgs
+from user.app.copilot.rules import HELP_RE, Unparsed, refers_to_previous, route
 from user.app.copilot.schemas import (
 	CLIENT_ID_PATTERN, ApplyRequest, ApplyResponse, ChatRequest, ChatResponse, ConversationDetail, ConversationSummary,
 	UndoPreview, UndoRequest, UndoResponse, UndoSkipView, UndoStepView,
@@ -30,7 +31,7 @@ from user.app.models.copilot import CopilotMessage
 from user.app.models.user import User
 from user.app.services.assignment import confirm_assignment_selections, reassign_person
 from user.app.services.audit import change_source
-from user.app.services.auth import get_current_user
+from user.app.services.auth import get_current_user, require_approver, require_scheduler
 from user.app.services.organization import release_members, root_node_id
 from user.app.services.undo import UndoPlan, apply_undo, plan_undo
 
@@ -44,9 +45,13 @@ HELP = (
 	"· 재편성: \"정태윤 재편성해줘\", \"정태윤은 1소대에 있으면 안 돼. 다른 데로 옮겨줘\"\n"
 	"· 편성 해제: \"0년차 편성된 사람 빼줘\", \"1소대 3분대 비워줘\"\n"
 	"· 현황·조회: \"오늘 현황\", \"홍길동 정보\", \"교육 미달자 보여줘\", \"고발 대상자 보여줘\"\n"
+	"· 할 일: \"오늘 확인할 일 알려줘\", \"뭐부터 해야 해?\"\n"
 	"· 결재: \"결재 대기 목록 보여줘\", \"서류가 빠진 연기 신청은?\"\n"
+	"· 결재 처리: \"정태윤 연기 승인해줘\", \"서류 충족한 신청 승인해줘\", \"정태윤 연기 반려해줘\", \"정태윤 연기 승인 취소해줘\"\n"
+	"· 전입 처리: \"홍길동 전입 확정해줘\", \"홍길동 전입 반려해줘\" (카드의 [승인]을 눌러야 처리돼요)\n"
 	"· 보고: \"오늘 현황 보고용으로 정리해줘\"\n"
 	"· 내보내기: \"서류가 빠진 신청 엑셀로 줘\", \"교육 미달자 엑셀로 줘\", (명단을 본 뒤) \"이 명단 엑셀로 줘\"\n"
+	"· 처리한 업무: \"오늘 처리한 업무 정리해줘\", \"이번 주 한 일 알려줘\"\n"
 	"· 수정한 인원: \"오늘 수정한 인원 보여줘\", \"이번 주 수정한 인원 엑셀로 줘\"\n"
 	"· 점검: \"이상 데이터 점검해줘\", \"최근 변경 기록\""
 )
@@ -87,6 +92,8 @@ def _save(db: Session, payload: ChatRequest, turn: Turn, started: float) -> None
 
 
 def _answer(payload: ChatRequest, db: Session, trace_id: str) -> Turn:
+	if HELP_RE.search(payload.message):
+		return Turn(ChatResponse(message=HELP, routed_by="rule", trace_id=trace_id), "answered")
 	# 같은 대화의 후속 질문("그럼 2소대는?")이면 앞 조회의 조건을 이어받는다.
 	followup = followups.resolve(db, payload)
 	if followup is not None and followup.ask_back:
@@ -144,6 +151,13 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str) -> Turn:
 			), "asked_back", args)
 		args = args.model_copy(update={"military_number": context.ids[0]})
 		used_context = True
+	if name == "person_summary" and isinstance(args, PersonSummaryArgs) and not (args.name or args.military_number):
+		context = payload.context
+		if context is None or len(context.ids) != 1:
+			return Turn(ChatResponse(message="누구의 정보를 볼지 이름이나 군번을 알려 주세요. 예: \"홍길동 정보\"",
+				tool=name, routed_by=routed_by, trace_id=trace_id), "asked_back", args)
+		args = args.model_copy(update={"military_number": context.ids[0]})
+		used_context = True
 	if name in ("propose_bulk_assignment", "recommend_squad_for_transfer", "propose_release") and refers_to_previous(payload.message):
 		# "저 인원들 편성해줘": 직전 답변의 명단만 대상으로 한다.
 		context = payload.context
@@ -181,6 +195,7 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str) -> Turn:
 		ui_actions=result.ui_actions,
 		proposal=result.proposal,
 		download=result.download,
+		suggestions=result.suggestions,
 		conditions=result.conditions,
 		tool=name,
 		routed_by=routed_by,
@@ -226,21 +241,40 @@ def get_briefing(client_id: str | None = Query(default=None, pattern=CLIENT_ID_P
 
 
 @router.post("/apply", response_model=ApplyResponse)
-def apply(payload: ApplyRequest, db: Session = Depends(get_db)) -> ApplyResponse:
+def apply(payload: ApplyRequest, db: Session = Depends(get_db), actor: User = Depends(require_scheduler)) -> ApplyResponse:
 	"""[승인]을 누른 제안만 실행한다. 변경은 기존 서비스가 검증하고, 변경 기록에 copilot으로 남는다."""
+	if payload.kind in DECISION_KINDS:
+		raise HTTPException(status_code=400, detail="결재는 /copilot/apply-decision으로만 처리합니다.")
+	return _run_apply(payload, db, actor)
+
+
+@router.post("/apply-decision", response_model=ApplyResponse)
+def apply_decision(payload: ApplyRequest, db: Session = Depends(get_db), actor: User = Depends(require_approver)) -> ApplyResponse:
+	"""결재(보류·연기 승인/반려, 전입 확정/반려). 화면과 같은 승인 권한이 있어야 한다."""
+	if payload.kind not in DECISION_KINDS:
+		raise HTTPException(status_code=400, detail="결재 제안이 아닙니다.")
+	return _run_apply(payload, db, actor)
+
+
+DECISION_KINDS = ("decide_postponement", "decide_transfer")
+
+
+def _run_apply(payload: ApplyRequest, db: Session, actor: User) -> ApplyResponse:
 	# 다시 연 대화의 카드를 또 승인하지 않게 한다. 한 카드는 한 번만 실행된다.
 	if history.already_applied(db, payload.trace_id):
 		raise HTTPException(status_code=409, detail="이미 승인한 제안입니다.")
 	try:
 		with change_source("copilot", payload.trace_id):
-			message = _apply(payload, db)
+			message = _apply(payload, db, actor)
 	except ValueError as error:
 		raise HTTPException(status_code=400, detail=str(error)) from error
 	history.mark_applied(db, payload.trace_id, message)
 	return ApplyResponse(message=message)
 
 
-def _apply(payload: ApplyRequest, db: Session) -> str:
+def _apply(payload: ApplyRequest, db: Session, actor: User) -> str:
+	if payload.kind in DECISION_KINDS:
+		return decisions.apply_decisions(db, payload.kind, payload.decision or "", payload.decision_ids, actor)
 	if payload.kind == "move":
 		if len(payload.assignments) != 1:
 			raise ValueError("옮길 인원과 분대를 하나 골라 주세요.")
