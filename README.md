@@ -19,31 +19,17 @@
 
 자원관리 → 고발대상자에서 대상자 검색·훈련 이력 확인과 고발장 작성·저장·인쇄를 제공합니다. 훈련 미이수 검토 목록은 고발대상자 목록과 구분합니다.
 
+- **목록 조회:** 확인자가 있는 무단불참 기록으로 후보 인원을 먼저 추린 뒤, 후보자의 전체 훈련 이력과 승인된 보류·연기를 기존 기준으로 검사합니다. 같은 제외 목록의 반복 조회를 줄이고, 목록과 작성 탭은 하나의 조회 결과를 공유합니다. 판정 결과를 별도로 저장하지 않으며 새로 조회할 때 현재 DB를 반영합니다.
 - **자동 작성:** 대상자를 선택하면 확정된 무단불참 훈련을 기본 선택하고, 성명·군번·계급·편성부대 전체 경로·훈련기간·사실요약을 채웁니다. 훈련 선택 변경 시 연동 항목만 갱신하며 수동 입력은 유지합니다. 승인된 보류·연기, 미확정, 당일·미래 훈련은 자동 작성 후보에서 제외합니다.
 - **수동 보완:** DB에 없는 주소·주민번호·연락처·훈련장소·통지서 전달 정보 등은 담당자가 입력합니다. 비어 있는 출력 항목은 빈칸으로 남습니다.
 - **저장·열람:** `prosecution_document` 테이블에 작성 내용, 선택한 훈련의 저장 당시 정보, 작성자·저장 시각·버전을 보관합니다. 저장된 고발장은 검색·재열기·수정할 수 있으며 최신 훈련 정보로 덮어쓰지 않습니다. 최초 저장 시 근거 변경을 확인하고, 중복 요청과 동시 수정 충돌을 검사합니다.
 - **인쇄:** 저장 후 인쇄 미리보기에서 프린터 또는 PDF 저장을 선택합니다. 별지 제6호서식의 항목을 따른 A4 HTML 양식이며, DB에는 PDF 파일 대신 작성 데이터를 저장합니다. 고발 접수·전송, 서명·관인 생성, 인원·훈련 데이터 수정은 수행하지 않습니다.
 
-기본 DB는 `backend/project_ai_tf.db`이며 `DB_PATH`/`DATABASE_URL` 설정을 따릅니다. 미저장 내용은 새로고침하면 사라집니다. 데스크톱 시연판은 매 실행 시 빌드 당시 DB로 복원하므로 이전 실행에서 저장한 고발장도 초기화됩니다.
+## 화면 데이터 조회
 
-### 코드 구조
-
-| 위치 | 역할 |
-| --- | --- |
-| `frontend/src/features/prosecution/ProsecutionPage.tsx`, `ProsecutionRoster.tsx`, `ProsecutionProfile.tsx` | 탭·목록·훈련 이력 |
-| 같은 폴더의 `ProsecutionDraft.tsx`, `useProsecutionDraft.ts`, `draft.ts` | 작성 화면·상태/저장 흐름·양식 및 자동 입력 규칙 |
-| 같은 폴더의 `DraftDocument.tsx`, `ProsecutionPrintDialog.tsx`, `ProsecutionSavedDocuments.tsx` | 출력 양식·인쇄·저장 목록 |
-| 같은 폴더의 `api.ts`, `types.ts`, `useProsecutionQuery.ts`, `prosecution.css` | API 요청·자료형·조회 상태·기능 전용 스타일 |
-| `backend/user/app/api/prosecution_documents.py`, `schemas/prosecution_document.py` | HTTP 라우팅·권한·요청 검증 |
-| `backend/user/app/services/prosecution_documents.py`, `services/prosecution_draft.py` | 저장·조회·버전 검사 및 인원/훈련 근거 조회 |
-| `backend/user/app/models/prosecution_document.py` | 저장 테이블 |
-
-기존 API 주소를 유지합니다: 목록 `GET /reservists/prosecution-targets`, 미이수 검토 `GET /reservists/training-review-targets`, 작성 근거 `GET /reservists/{military_number}/prosecution-draft`, 문서 목록/생성 `GET/POST /prosecution-documents`, 상세/수정 `GET/PUT /prosecution-documents/{id}`.
-
-검증 명령:
-
-- `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/test_prosecution_draft.py tests/test_prosecution_documents.py -q` (임시 DB 사용)
-- `frontend`에서 `npm run build`
+- 대시보드·훈련 진행도·훈련 명단은 필요한 인원의 훈련 이력, 연차별 상태, 승인된 보류·연기와 이월 결과를 묶어서 읽고 한 번의 계산 안에서 재사용합니다. 훈련 미이수 검토 목록과 편제 집계도 인원·하위 단위마다 반복 조회하거나 합산하지 않습니다. 요청 간 계산 결과를 저장하지 않으므로 다음 조회는 현재 DB를 반영합니다.
+- 보류·연기 화면은 제출 목록과 보류·연기 기록의 조회 결과를 공유합니다. 숨겨진 탭의 주기적 조회는 중지하고 다시 열면 갱신하며, 서버의 문서 분석은 계속 진행됩니다. 오늘 업무일지는 `/today` 응답을 상세 화면에도 재사용합니다.
+- 조회 동등성·수정 후 갱신·조회 횟수 검사는 `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/test_training_query_reuse.py tests/test_training_list_queries.py tests/test_page_query_reuse.py -q`로 실행합니다.
 
 ## Description:
 - Creating the Live Dashboard for more clear visualization and easy formatting and editing the individuals' information. 

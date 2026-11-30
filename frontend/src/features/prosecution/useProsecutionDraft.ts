@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { errorMessage, jsonBody, prosecutionRequest } from './api'
 import { applySources, createBlankDraft, draftSizeError, fieldsEqual, sameTraining } from './draft'
 import type { DraftFields, DraftSources, SavedDocument, Target, Training } from './types'
+import type { ProsecutionQueryState } from './useProsecutionQuery'
 
-export default function useProsecutionDraft(revision: number) {
-  const [targets, setTargets] = useState<Target[]>([])
+export default function useProsecutionDraft(revision: number, targetsQuery: ProsecutionQueryState<Target[]>) {
+  const targets = targetsQuery.data ?? []
+  const { loading: listLoading, error: listError } = targetsQuery
   const [personId, setPersonId] = useState('')
   const [sources, setSources] = useState<DraftSources | null>(null)
   const [selected, setSelected] = useState<number[]>([])
@@ -13,8 +15,6 @@ export default function useProsecutionDraft(revision: number) {
   const [saved, setSaved] = useState<SavedDocument | null>(null)
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [listLoading, setListLoading] = useState(true)
-  const [listError, setListError] = useState('')
   const [detailError, setDetailError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [notice, setNotice] = useState('')
@@ -50,17 +50,6 @@ export default function useProsecutionDraft(revision: number) {
 
   useEffect(() => {
     const controller = new AbortController()
-    setListLoading(true)
-    setListError('')
-    prosecutionRequest<Target[]>('/reservists/prosecution-targets', { signal: controller.signal })
-      .then(data => { if (!controller.signal.aborted) setTargets(data) })
-      .catch(cause => { if (!controller.signal.aborted) setListError(errorMessage(cause)) })
-      .finally(() => { if (!controller.signal.aborted) setListLoading(false) })
-    return () => controller.abort()
-  }, [revision, retryRevision])
-
-  useEffect(() => {
-    const controller = new AbortController()
     setSources(null)
     setDetailError('')
     if (!personId) {
@@ -92,7 +81,9 @@ export default function useProsecutionDraft(revision: number) {
   const discard = () => !dirty || window.confirm('저장하지 않은 변경사항이 있습니다. 변경사항을 버리고 계속하시겠습니까?')
 
   const selectPerson = (id: string) => {
-    if (!discard()) return
+    if (saveInFlight.current) return false
+    if (id && id === (saved?.person_id ?? personId)) return true
+    if (!discard()) return false
     setForm(createBlankDraft())
     setSaved(null)
     setDraftRecords([])
@@ -103,6 +94,8 @@ export default function useProsecutionDraft(revision: number) {
     setShowTemplate(false)
     clientId.current = ''
     setPersonId(id)
+    if (id && id === personId) setRetryRevision(value => value + 1)
+    return true
   }
 
   const changeField = (key: string, value: string) => {
@@ -191,9 +184,14 @@ export default function useProsecutionDraft(revision: number) {
     saving, loading, listLoading, listError, detailError, saveError, limitError, notice, canSave,
     showTemplate, savedListOpen, printDocument,
     selectPerson, changeField, toggleTraining, save, openSaved, printSaved,
-    reload: () => setRetryRevision(value => value + 1),
+    reload: () => {
+      targetsQuery.reload()
+      setRetryRevision(value => value + 1)
+    },
     toggleTemplate: () => setShowTemplate(value => !value),
     setSavedListOpen,
     closePrint: () => setPrintDocument(null),
   }
 }
+
+export type ProsecutionDraftState = ReturnType<typeof useProsecutionDraft>

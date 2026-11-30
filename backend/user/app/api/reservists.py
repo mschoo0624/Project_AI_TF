@@ -12,6 +12,7 @@
 """
 
 from typing import Literal
+from collections import defaultdict
 import json
 from datetime import date, datetime, timedelta, timezone
 
@@ -51,7 +52,9 @@ from user.app.services.training import (
 	ROUND_POSTPONED,
 	UNEXCUSED_ABSENCE,
 	_approved_excusal_record_ids,
+	_matching_excusal_record_ids,
 	all_training_progress,
+	load_training_inputs,
 	apply_mobilization_status_change,
 )
 from user.app.services.auth import require_scheduler, require_viewer
@@ -73,7 +76,15 @@ def prosecution_draft_sources(military_number: str, db: Session = Depends(get_db
 @router.get("/prosecution-targets", dependencies=[Depends(require_viewer)])
 def list_prosecution_targets(db: Session = Depends(get_db)) -> list[dict[str, object]]:
 	"""List reservists currently marked as prosecution targets by training rules."""
-	people = db.scalars(select(Person).order_by(Person.military_number)).all()
+	confirmed_absence_people = select(Education.person_id).where(
+		Education.attendance_status.in_(UNEXCUSED_ABSENCE),
+		Education.confirmed_by.is_not(None),
+		Education.confirmed_by != "",
+	)
+	# Both prosecution triggers require a confirmed absence; retain each candidate's full history.
+	people = db.scalars(select(Person).where(
+		Person.military_number.in_(confirmed_absence_people),
+	).order_by(Person.military_number)).all()
 	result: list[dict[str, object]] = []
 	for person in people:
 		progress = all_training_progress(db, person)
@@ -105,35 +116,51 @@ def list_training_review_targets(db: Session = Depends(get_db)) -> list[dict[str
 	today = date.today()
 	result: list[dict[str, object]] = []
 	backfilled = False
+	people = [person for person in people if person.service_year is not None and person.service_year >= 1]
+	if not people:
+		return result
+	person_ids = [person.military_number for person in people]
+	year_rows = db.scalars(select(TrainingYearResult).where(TrainingYearResult.person_id.in_(person_ids))).all()
+	derived_people = {row.person_id for row in year_rows}
 	for person in people:
-		if person.service_year is None or person.service_year < 1:
-			continue
-		derived = db.scalar(select(TrainingYearResult.id).where(
-			TrainingYearResult.person_id == person.military_number
-		).limit(1))
-		if derived is None:
+		if person.military_number not in derived_people:
 			recalculate_person(db, person.military_number, 1, "initial_backfill", "system")
 			backfilled = True
-		carryovers = db.scalars(select(TrainingCarryover).where(
-			TrainingCarryover.person_id == person.military_number,
-			TrainingCarryover.remaining_hours > 0,
-		)).all()
-		year_results = db.scalars(select(TrainingYearResult).where(
-			TrainingYearResult.person_id == person.military_number
-		)).all()
-		records = db.scalars(select(Education).where(
-			Education.person_id == person.military_number,
-			Education.attendance_status.in_(ROUND_SCHEDULED),
-			Education.scheduled_date.is_not(None),
-		)).all()
-		last_session_days = training_last_session_days(db, records)
-		absence_records = db.scalars(select(Education).where(
-			Education.person_id == person.military_number,
-			Education.attendance_status.in_(UNEXCUSED_ABSENCE),
-		)).all()
-		excused_absence_ids = _approved_excusal_record_ids(
-			db, person.military_number, absence_records
-		)
+	if backfilled:
+		year_rows = db.scalars(select(TrainingYearResult).where(TrainingYearResult.person_id.in_(person_ids))).all()
+	years_by_person = defaultdict(list)
+	for row in year_rows:
+		years_by_person[row.person_id].append(row)
+	carryovers_by_person = defaultdict(list)
+	for row in db.scalars(select(TrainingCarryover).where(
+		TrainingCarryover.person_id.in_(person_ids), TrainingCarryover.remaining_hours > 0,
+	)):
+		carryovers_by_person[row.person_id].append(row)
+	scheduled_by_person = defaultdict(list)
+	scheduled = db.scalars(select(Education).where(
+		Education.person_id.in_(person_ids), Education.attendance_status.in_(ROUND_SCHEDULED),
+		Education.scheduled_date.is_not(None),
+	)).all()
+	for row in scheduled:
+		scheduled_by_person[row.person_id].append(row)
+	last_session_days = training_last_session_days(db, scheduled)
+	absences_by_person = defaultdict(list)
+	for row in db.scalars(select(Education).where(
+		Education.person_id.in_(person_ids), Education.attendance_status.in_(UNEXCUSED_ABSENCE),
+	)):
+		absences_by_person[row.person_id].append(row)
+	excusals_by_person = defaultdict(list)
+	for row in db.scalars(select(Postponement).where(
+		Postponement.person_id.in_(person_ids), Postponement.status == "approved",
+		Postponement.type.in_({"delay", "연기", "hold", "보류", "법규보류", "방침보류"}),
+	)):
+		excusals_by_person[row.person_id].append(row)
+	for person in people:
+		carryovers = carryovers_by_person[person.military_number]
+		year_results = years_by_person[person.military_number]
+		records = scheduled_by_person[person.military_number]
+		absence_records = absences_by_person[person.military_number]
+		excused_absence_ids = _matching_excusal_record_ids(absence_records, excusals_by_person[person.military_number])
 		unconfirmed_absences = [
 			record for record in absence_records
 			if not record.confirmed_by and record.id not in excused_absence_ids
@@ -312,13 +339,18 @@ def _current_roster_hours(
 		for carryover_id, education_year, hours in allocation_rows:
 			allocations.setdefault(carryover_id, []).append((education_year, hours))
 
+	fallback_inputs = load_training_inputs(db, [
+		person for person in people_with_year
+		if not results_by_year.get((person.military_number, person.service_year))
+	])
 	summaries: dict[str, dict[str, object]] = {}
 	for person in people_with_year:
 		service_year = int(person.service_year)
 		year_results = results_by_year.get((person.military_number, service_year), [])
 		if not year_results:
 			current = next(
-				(item for item in all_training_progress(db, person) if item["service_year"] == service_year),
+				(item for item in all_training_progress(db, person, inputs=fallback_inputs[person.military_number])
+				 if item["service_year"] == service_year),
 				None,
 			)
 			if current is None:

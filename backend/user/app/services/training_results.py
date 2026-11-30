@@ -11,7 +11,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
@@ -39,9 +39,11 @@ from user.app.services.training import (
     ROUND_SCHEDULED,
     SMALL_REMAINDER_REVIEW_HOURS,
     TYPE_II_TRAINING_NAMES,
+    TrainingInputs,
     UNEXCUSED_ABSENCE,
     OVERDUE_GRACE_DAYS,
     all_training_progress,
+    load_training_inputs,
     mobilization_status_for_year,
     training_record_required_hours,
     training_round_satisfied,
@@ -158,12 +160,13 @@ def _validate_schedule_round(training_type: str, training_round: int) -> None:
 
 
 def _required_round_hours(
-    db: Session, person: Person, record: Education, officer_type_ii_makeup: bool = False
+    db: Session, person: Person, record: Education, officer_type_ii_makeup: bool = False,
+    *, inputs: TrainingInputs | None = None,
 ) -> int | None:
     return training_record_required_hours(
         record.training_type,
         record.education_year,
-        mobilization_status_for_year(db, person, record.education_year),
+        mobilization_status_for_year(db, person, record.education_year, inputs=inputs),
         person.branch,
         person.rank,
         person.position,
@@ -583,7 +586,8 @@ def _unassigned_pending_round_record(
 
 
 def _small_remainder_review_case(
-    db: Session, person: Person, record: Education
+    db: Session, person: Person, record: Education,
+    *, progress: list[dict[str, object]] | None = None, inputs: TrainingInputs | None = None,
 ) -> dict[str, object] | None:
     if (
         not EARLY_DISMISSAL_ADVANCES_ROUND
@@ -593,7 +597,8 @@ def _small_remainder_review_case(
         or record.training_hours <= 0
     ):
         return None
-    progress = all_training_progress(db, person)
+    if progress is None:
+        progress = all_training_progress(db, person, inputs=inputs)
     year_progress = (
         progress[record.education_year]
         if record.education_year < len(progress)
@@ -604,7 +609,7 @@ def _small_remainder_review_case(
     required_hours = training_record_required_hours(
         record.training_type,
         record.education_year,
-        mobilization_status_for_year(db, person, record.education_year),
+        mobilization_status_for_year(db, person, record.education_year, inputs=inputs),
         person.branch,
         person.rank,
         person.position,
@@ -927,14 +932,27 @@ def schedule_roster(
     last_day = max((item.session_date for item in schedule.sessions), default=None)
     due_date = last_day + timedelta(days=RESULT_GRACE_DAYS) if last_day else None
     missing_due = due_date is not None and today > due_date
-    rows = db.scalars(select(Education).where(
+    rows = db.scalars(select(Education).options(selectinload(Education.person)).where(
         Education.schedule_id == schedule_id,
     ).order_by(Education.person_id)).all()
+    people = {record.person_id: record.person for record in rows if record.person is not None}
+    inputs_by_person = load_training_inputs(db, list(people.values()))
+    progress_by_person: dict[str, list[dict[str, object]]] = {}
+    notifications = {
+        notification.education_id: notification
+        for notification in db.scalars(select(TrainingNotification).where(
+            TrainingNotification.education_id.in_([record.id for record in rows]),
+        )).all()
+    } if rows else {}
     results = []
     counts = {"attended": 0, "completed": 0, "absent": 0, "missing": 0, "deferred": 0}
     for record in rows:
-        person = db.get(Person, record.person_id)
-        progress = all_training_progress(db, person) if person else []
+        person = record.person
+        if person is not None and record.person_id not in progress_by_person:
+            progress_by_person[record.person_id] = all_training_progress(
+                db, person, inputs=inputs_by_person[record.person_id],
+            )
+        progress = progress_by_person.get(record.person_id, [])
         annual_progress = (
             progress[record.education_year]
             if 0 <= record.education_year < len(progress)
@@ -944,7 +962,10 @@ def schedule_roster(
             annual_progress and annual_progress.get("officer_type_ii_makeup")
         )
         required_round_hours = (
-            _required_round_hours(db, person, record, officer_type_ii_makeup)
+            _required_round_hours(
+                db, person, record, officer_type_ii_makeup,
+                inputs=inputs_by_person[record.person_id],
+            )
             if person else None
         )
         status_value = record.attendance_status
@@ -962,7 +983,7 @@ def schedule_roster(
             counts["missing"] += 1
         if status_value in {"연기", "postponed", "보류", "round_hold"}:
             counts["deferred"] += 1
-        notification = db.get(TrainingNotification, record.id)
+        notification = notifications.get(record.id)
         results.append({
             "education_id": record.id,
             "version": record.version,
@@ -1010,16 +1031,20 @@ def schedule_roster(
 
 def result_worklists(db: Session, today: date | None = None) -> dict[str, list[dict[str, Any]]]:
     today = today or date.today()
-    records = db.scalars(select(Education).where(or_(
+    records = db.scalars(select(Education).options(
+        selectinload(Education.person),
+        selectinload(Education.schedule).selectinload(TrainingSchedule.sessions),
+    ).where(or_(
         Education.schedule_id.is_not(None),
         Education.attendance_status.in_(UNEXCUSED_ABSENCE),
     ))).all()
     missing: list[dict[str, Any]] = []
     scheduler_confirmable: list[dict[str, Any]] = []
     approver_required: list[dict[str, Any]] = []
+    last_days: dict[int, date | None] = {}
     for record in records:
-        schedule = db.get(TrainingSchedule, record.schedule_id) if record.schedule_id else None
-        person = db.get(Person, record.person_id)
+        schedule = record.schedule if record.schedule_id else None
+        person = record.person
         if schedule is None and record.schedule_id is not None:
             continue
         if schedule is not None and schedule.status != "scheduled":
@@ -1035,7 +1060,12 @@ def result_worklists(db: Session, today: date | None = None) -> dict[str, list[d
             "training_round": record.training_round,
             "attendance_status": record.attendance_status,
         }
-        last_day = max((item.session_date for item in schedule.sessions), default=None) if schedule else record.scheduled_date
+        if schedule is not None:
+            if schedule.id not in last_days:
+                last_days[schedule.id] = max((item.session_date for item in schedule.sessions), default=None)
+            last_day = last_days[schedule.id]
+        else:
+            last_day = record.scheduled_date
         if (
             record.attendance_status in ROUND_SCHEDULED
             and last_day is not None
@@ -1066,8 +1096,8 @@ def result_worklists(db: Session, today: date | None = None) -> dict[str, list[d
             continue
         if before.get("attendance_status") not in UNEXCUSED_ABSENCE or after.get("attendance_status") not in {"연기", "보류"}:
             continue
-        person = db.get(Person, record.person_id)
-        schedule = db.get(TrainingSchedule, record.schedule_id) if record.schedule_id else None
+        person = record.person
+        schedule = record.schedule if record.schedule_id else None
         late_deferral_review.append({
             "education_id": record.id,
             "military_number": record.person_id,
@@ -1086,21 +1116,37 @@ def result_worklists(db: Session, today: date | None = None) -> dict[str, list[d
                 AuditLog.record_id.is_not(None),
             )).all() if record_id is not None
         }
-        partial_rows = db.scalars(select(Education).where(
+        partial_rows = db.scalars(select(Education).options(
+            selectinload(Education.person), selectinload(Education.schedule),
+        ).where(
             Education.attendance_status == "조기퇴소",
             Education.training_type.in_(TYPE_II_TRAINING_NAMES),
             Education.training_round < 3,
         ).order_by(Education.education_year, Education.training_year, Education.id)).all()
+        partial_people = {
+            record.person_id: record.person for record in partial_rows
+            if record.id not in reviewed_record_ids and record.person is not None
+            and record.training_hours > 0
+        }
+        partial_inputs = load_training_inputs(db, list(partial_people.values()))
+        partial_progress: dict[str, list[dict[str, object]]] = {}
         for record in partial_rows:
             if record.id in reviewed_record_ids:
                 continue
-            person = db.get(Person, record.person_id)
-            if person is None:
+            person = record.person
+            if person is None or record.training_hours <= 0:
                 continue
-            review_case = _small_remainder_review_case(db, person, record)
+            if record.person_id not in partial_progress:
+                partial_progress[record.person_id] = all_training_progress(
+                    db, person, inputs=partial_inputs[record.person_id],
+                )
+            review_case = _small_remainder_review_case(
+                db, person, record, progress=partial_progress[record.person_id],
+                inputs=partial_inputs[record.person_id],
+            )
             if review_case is None:
                 continue
-            source_schedule = db.get(TrainingSchedule, record.schedule_id) if record.schedule_id else None
+            source_schedule = record.schedule if record.schedule_id else None
             counted_hours = int(review_case["counted_hours"])
             required_hours = int(review_case["required_hours"])
             remaining_hours = int(review_case["remaining_hours"])

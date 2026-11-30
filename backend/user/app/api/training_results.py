@@ -7,7 +7,7 @@ import json
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from user.app.database import get_db
 from user.app.models.audit_log import AuditLog
@@ -55,7 +55,10 @@ def list_training_schedules(
     db: Session = Depends(get_db),
     _viewer: User = Depends(require_viewer),
 ) -> list[TrainingSchedule]:
-    return db.scalars(select(TrainingSchedule).order_by(TrainingSchedule.id.desc())).all()
+    return db.scalars(
+        select(TrainingSchedule).options(selectinload(TrainingSchedule.sessions))
+        .order_by(TrainingSchedule.id.desc())
+    ).all()
 
 
 @router.post("/training-schedules", response_model=TrainingScheduleRead, status_code=201)

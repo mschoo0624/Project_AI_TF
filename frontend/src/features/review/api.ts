@@ -1,5 +1,5 @@
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, decide, fieldValue, jsonRequest, loadSubmissions, notifyReviewChanged, pdfUrl, request,
-  type MatchedPerson, type Postponement, type Submission, type Verification } from './classifierApi'
+import { API_BASE, CLASSIFIER_BASE, analysisComplete, decide, fieldValue, jsonRequest, loadSubmissionData, loadSubmissions, notifyReviewChanged, pdfUrl, request,
+  type MatchedPerson, type Submission, type Verification } from './classifierApi'
 
 export type Document = {
   id: string
@@ -91,7 +91,7 @@ function toDocument(item: Submission): Document {
     reviewer: null, reviewed_at: item.status === 'approved' ? item.approved_at ?? item.decided_at : item.decided_at, verification: item.verification }
 }
 export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
-  const [loaded, allRecords] = await Promise.all([loadSubmissions(signal), request<Postponement[]>(`${API_BASE}/postponements`, { signal })])
+  const { submissions: loaded, postponements: allRecords } = await loadSubmissionData(signal)
   const submissions = loaded.filter(item => analysisComplete(item) || item.reanalysis)
   const records = allRecords.filter(r => submissions.some(s => s.id === r.classifier_submission_id))
   const ids = [...new Set([...submissions.map(s => s.military_number), ...records.map(r => r.person_id)])].filter(Boolean)

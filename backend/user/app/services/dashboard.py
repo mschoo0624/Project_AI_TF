@@ -5,51 +5,41 @@ from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from user.app.models.annual_status import AnnualStatus
-from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.services.assignment import personnel_category
 from user.app.services.training import (
     PARTIAL_HOLD,
     UNEXCUSED_ABSENCE,
-    _approved_excusal_record_ids,
     all_training_progress,
+    load_training_inputs,
 )
 
 
 def dashboard_counts(db: Session) -> dict[str, int]:
     people = db.scalars(select(Person)).all()
-    annual = {(row.person_id, row.service_year): row.mobilization_status
-              for row in db.scalars(select(AnnualStatus)).all()}
-    records = defaultdict(list)
-    for row in db.scalars(select(Education)).all():
-        records[row.person_id].append(row)
-    approved = defaultdict(set)
-    for row in db.scalars(select(Postponement).where(Postponement.status == "approved")).all():
-        approved[row.person_id].add(row.training_year)
+    inputs = load_training_inputs(db, people)
 
     counts = dict(total_people=len(people), held_or_delayed=0, prosecution_people=0,
                   training_targets=0, training_completed=0, absent_people=0)
     for person in people:
+        source = inputs[person.military_number]
         current = person.service_year
-        status = annual.get((person.military_number, current), person.mobilization_status)
+        annual = source.annual.get(current)
+        status = annual.mobilization_status if annual is not None else person.mobilization_status
         if (status in PARTIAL_HOLD
                 or person.status in {"hold", "on_hold", "delay", "delayed", "postponed", "보류", "연기"}
-                or (current is not None and current in approved[person.military_number])):
+                or (current is not None and any(row.training_year == current for row in source.approved))):
             counts["held_or_delayed"] += 1
         if current is None or current < 0:
             continue
 
-        current_progress = all_training_progress(db, person)[current]
+        current_progress = all_training_progress(db, person, inputs=source)[current]
         current_absence_records = [
-            row for row in records[person.military_number]
+            row for row in source.records
             if row.education_year == current and row.attendance_status in UNEXCUSED_ABSENCE
         ]
-        excused_absence_ids = _approved_excusal_record_ids(
-            db, person.military_number, current_absence_records
-        )
-        absent = any(row.id not in excused_absence_ids for row in current_absence_records)
+        absent = any(row.id not in source.excused_record_ids for row in current_absence_records)
         counts["prosecution_people"] += int(bool(current_progress["prosecution_risk"]))
         counts["absent_people"] += int(absent)
 
