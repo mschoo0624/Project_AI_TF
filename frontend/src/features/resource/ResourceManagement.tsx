@@ -5,6 +5,7 @@ import ResourceRosterPage from './ResourceRosterPage'
 import OrganizationPage from './OrganizationPage'
 import TransferIntakePage from './TransferIntakePage'
 import ProsecutionPage from '../prosecution/ProsecutionPage'
+import TravelManagementPage from './TravelManagementPage'
 import { resourceTabs } from './resourceTabs'
 import type { ResourceTabId } from './resourceTabs'
 
@@ -12,7 +13,6 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 
 type RosterSubTabId = 'people' | 'transfers'
 
-// 업무 Copilot이 보낸 화면 명령 (필터·강조). key가 바뀔 때마다 하위 탭을 다시 맞춥니다.
 export type CopilotView = {
   key: number
   subtab: RosterSubTabId
@@ -104,7 +104,7 @@ export default function ResourceManagement(
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
       <ReviewManagement />
     </div>
-    <div className="rm-tab-pane rm-empty-pane" hidden={activeTab !== 'travel'} aria-label="출국자/귀국자 빈 화면" />
+    <div className="rm-tab-pane" hidden={activeTab !== 'travel'}><TravelManagementPage /></div>
     <div id="resource-prosecution" className="rm-tab-pane" hidden={activeTab !== 'prosecution'}>
       <ProsecutionPage revision={revision} />
     </div>
