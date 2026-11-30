@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, getLastActivity, readAuth } from '../training/auth'
 import { dongdaesOfAudit, unitName } from './orgData'
 import { DEFAULT_SECURITY_INFO, EMPTY_PROFILE_EXTRA, PROFILE_EXTRA, SECURITY_INFO, WORK_STATUS } from './mypageData'
+import MyPlanner from './MyPlanner'
 import './myPage.css'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -119,6 +120,8 @@ export default function MyPage({ onCustomize, onLogout, onGoWorklog }: {
         </table>
       </div>
     </section>}
+
+    <MyPlanner userKey={user.username} />
 
     <section className="mp-card" aria-labelledby="mp-work-title">
       <div className="mp-card-head">

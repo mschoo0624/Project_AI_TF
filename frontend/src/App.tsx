@@ -9,6 +9,9 @@ import { GRID_WIDTH, LOCKED_WIDGETS, SHORTCUT_MAX_COLUMNS, SIZE_OPTIONS, WIDGET_
 import type { SizeKey, WidgetId } from './features/dashboard/dashboardLayout'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
+import { useTodos } from './features/dashboard/useTodos'
+import type { Todo } from './features/dashboard/todoStore'
+import { scheduleColorOrder, scheduleColors } from './features/dashboard/scheduleColors'
 import { unitName } from './features/mypage/orgData'
 import MyPage from './features/mypage/MyPage'
 import DevAccountSwitcher from './features/mypage/DevAccountSwitcher'
@@ -174,12 +177,6 @@ function CompositionPanel({ data, error }: { data: Composition | null; error: st
 // 드래그 중에는 자유롭게 움직이고, 놓을 때 snapPosition이 정렬선에 맞춥니다.
 const dashboardCompactor = getCompactor(null, true, false)
 
-const scheduleColors: Record<ScheduleColor, { label: string; color: string }> = {
-  high: { label: '중요', color: '#e5484d' },
-  normal: { label: '보통', color: '#2563eb' },
-  low: { label: '참고', color: '#22a05b' },
-}
-const scheduleColorOrder: ScheduleColor[] = ['high', 'normal', 'low']
 const formatScheduleDate = (date: string) => date.slice(2).replace(/-/g, '.')
 
 
@@ -371,10 +368,8 @@ function App() {
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />
-  : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding}
-              focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)}
-              onDataChanged={() => setDataRevision(value => value + 1)} />
-            : activePage === 'mypage' ? <MyPage />
+  : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} onDataChanged={() => setDataRevision(value => value + 1)} />
+            : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void logoutSession()} onGoWorklog={() => navigate('worklog')} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
         </div>
       </main>
@@ -388,7 +383,7 @@ function App() {
 
 const weekdayLabels = ['일', '월', '화', '수', '목', '금', '토']
 
-function MiniCalendar({ schedules, onPickDate }: { schedules: Schedule[]; onPickDate: (date: string) => void }) {
+function MiniCalendar({ schedules, todos, onPickDate }: { schedules: Schedule[]; todos: Todo[]; onPickDate: (date: string) => void }) {
   const [today] = useState(() => new Date())
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1))
   const year = cursor.getFullYear()
@@ -409,14 +404,17 @@ function MiniCalendar({ schedules, onPickDate }: { schedules: Schedule[]; onPick
       {cells.map(d => {
         const key = toKey(d)
         const items = schedules.filter(s => s.date === key)
+        const dueTodos = todos.filter(todo => todo.due === key && !todo.done)
+        const titles = [...items.map(s => s.title), ...dueTodos.map(todo => `할 일: ${todo.title}`)]
         return <button type="button" key={d.getTime()} role="gridcell"
-          className={`${dayClass(d)}${items.length ? ' has-schedule' : ''}`}
+          className={`${dayClass(d)}${titles.length ? ' has-schedule' : ''}`}
           aria-current={isToday(d) ? 'date' : undefined}
-          aria-label={`${d.getMonth() + 1}월 ${d.getDate()}일${items.length ? `, 일정 ${items.length}건` : ''}, 일정 추가`}
-          title={items.length ? items.map(s => s.title).join('\n') : `${key} 일정 추가`}
+          aria-label={`${d.getMonth() + 1}월 ${d.getDate()}일${items.length ? `, 일정 ${items.length}건` : ''}${dueTodos.length ? `, 할 일 ${dueTodos.length}건` : ''}, 일정 추가`}
+          title={titles.length ? titles.join('\n') : `${key} 일정 추가`}
           onClick={() => onPickDate(key)}><span>{d.getDate()}</span>
-          {items.length > 0 && <span className="home-calendar-dots" aria-hidden="true">
+          {titles.length > 0 && <span className="home-calendar-dots" aria-hidden="true">
             {scheduleColorOrder.filter(color => items.some(item => item.color === color)).map(color => <i key={color} style={{ background: scheduleColors[color].color }} />)}
+            {dueTodos.length > 0 && <i className="is-todo" />}
           </span>}
         </button>
       })}
@@ -470,6 +468,7 @@ function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
     return () => controller.abort()
   }, [])
   const [schedules, setSchedules] = useSchedules(readAuth()?.user.username ?? 'guest')
+  const [todos] = useTodos(readAuth()?.user.username ?? 'guest')
   const [selectedSchedule, setSelectedSchedule] = useState<number | null>(null)
   const [editingSchedule, setEditingSchedule] = useState<number | 'new' | null>(null)
   const [draftDate, setDraftDate] = useState('')
@@ -648,7 +647,7 @@ function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
     </section>
     </>,
     search: <PersonQuickSearch />,
-    calendar: <MiniCalendar schedules={schedules} onPickDate={pickScheduleDate} />,
+    calendar: <MiniCalendar schedules={schedules} todos={todos} onPickDate={pickScheduleDate} />,
     schedule: <>
       <section className="home-schedule-card" aria-label="주요 일정">
         <div className="home-schedule-toolbar">
