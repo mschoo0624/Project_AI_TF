@@ -1,0 +1,110 @@
+
+/* 출국자 / 귀국자 — compact, clean admin page */
+.rm-travel-page {
+  height:100%; min-height:0; overflow:auto; padding:26px clamp(18px,3vw,38px) 30px;
+  background:#f8faff; color:#263248;
+}
+.rm-travel-header { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; margin-bottom:22px; }
+.rm-travel-eyebrow { margin:0 0 6px; color:#6b7b91; font-size:11px; font-weight:650; letter-spacing:.02em; }
+.rm-travel-header h1 { margin:0; color:#182438; font-size:25px; letter-spacing:-.04em; }
+.rm-travel-description { margin:7px 0 0; color:#7b8798; font-size:13px; }
+.rm-travel-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.rm-travel-button { min-height:36px; padding:0 13px; border:1px solid #d8e0ec; border-radius:7px; background:#fff; color:#45556c; font-size:12px; font-weight:600; cursor:pointer; }
+.rm-travel-button--primary { border-color:#2867dc; background:#2867dc; color:#fff; }
+.rm-travel-button--primary:hover { background:#1e56c2; }
+.rm-travel-button--secondary:hover { background:#f3f6fb; }
+.rm-travel-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:18px; }
+.rm-travel-stats article { min-width:0; padding:15px 17px; border:1px solid #e0e6ef; border-radius:9px; background:#fff; }
+.rm-travel-stats article span { display:block; color:#718096; font-size:11px; }
+.rm-travel-stats article strong { display:block; margin-top:7px; color:#1d2b40; font-size:27px; font-weight:700; letter-spacing:-.04em; }
+.rm-travel-stats article small { margin-left:3px; color:#7a8798; font-size:12px; font-weight:500; }
+.rm-travel-filter { display:flex; align-items:center; gap:8px; margin-bottom:12px; }
+.rm-travel-search { display:flex; align-items:center; flex:1 1 260px; min-width:180px; height:38px; padding:0 11px; border:1px solid #dce3ed; border-radius:7px; background:#fff; }
+.rm-travel-search span { margin-right:8px; color:#8491a4; font-size:21px; }
+.rm-travel-search input { width:100%; min-width:0; border:0; outline:0; color:#263248; font-size:12px; }
+.rm-travel-filter select { height:38px; min-width:120px; padding:0 28px 0 10px; border:1px solid #dce3ed; border-radius:7px; background:#fff; color:#536175; font-size:12px; }
+.rm-travel-result-count { margin-left:auto; color:#7b8798; font-size:11px; white-space:nowrap; }
+.rm-travel-table-card { overflow:hidden; border:1px solid #e0e6ef; border-radius:9px; background:#fff; }
+.rm-travel-table-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:14px 16px; border-bottom:1px solid #e8edf4; }
+.rm-travel-table-heading h2 { margin:0; color:#1d2b40; font-size:14px; font-weight:700; }
+.rm-travel-table-heading span { color:#8a96a7; font-size:11px; }
+.rm-travel-table-scroll { overflow:auto; }
+.rm-travel-table { width:100%; min-width:850px; border-collapse:collapse; text-align:left; font-size:12px; }
+.rm-travel-table th { height:38px; padding:0 13px; background:#f7f9fc; color:#738197; font-size:11px; font-weight:650; white-space:nowrap; }
+.rm-travel-table td { height:52px; padding:7px 13px; border-top:1px solid #edf0f5; color:#46556a; white-space:nowrap; }
+.rm-travel-table tbody tr:hover { background:#fafcff; }
+.rm-travel-table td:first-child strong,.rm-travel-table td:first-child small { display:block; }
+.rm-travel-table td:first-child strong { color:#24334a; font-size:12px; }
+.rm-travel-table td:first-child small { margin-top:3px; color:#96a0ae; font-size:10px; }
+.rm-travel-days { color:#33445d; font-weight:650; }
+.rm-travel-status { display:inline-flex; align-items:center; min-height:23px; padding:0 8px; border-radius:5px; font-size:10px; font-weight:650; }
+.rm-travel-status.is-abroad { background:#edf4ff; color:#2863c7; }
+.rm-travel-status.is-returned { background:#eaf7f0; color:#218052; }
+.rm-travel-status.is-warning { background:#fff4e4; color:#a66b14; }
+.rm-travel-empty { height:100px!important; color:#8b96a7!important; text-align:center; }
+.rm-travel-guideline { display:flex; align-items:center; justify-content:space-between; gap:22px; margin-top:14px; padding:13px 16px; border:1px solid #e0e7f2; border-radius:8px; background:#f2f6fc; }
+.rm-travel-guideline strong { color:#34465f; font-size:12px; }
+.rm-travel-guideline p { margin:5px 0 0; color:#6c7b91; font-size:11px; line-height:1.6; }
+.rm-travel-guideline>small { flex:0 0 auto; max-width:210px; color:#8a96a7; font-size:10px; line-height:1.5; }
+.rm-travel-modal-backdrop { position:fixed; z-index:1100; inset:0; display:grid; place-items:center; padding:16px; background:#17243a70; }
+.rm-travel-modal { width:min(620px,100%); overflow:hidden; border:1px solid #dce4ef; border-radius:10px; background:#fff; box-shadow:0 20px 60px #14203935; }
+.rm-travel-modal>header { display:flex; align-items:center; justify-content:space-between; padding:17px 20px; border-bottom:1px solid #e8edf4; }
+.rm-travel-modal>header p { margin:0 0 4px; color:#7b8ba1; font-size:10px; }
+.rm-travel-modal>header h2 { margin:0; color:#1d2b40; font-size:18px; }
+.rm-travel-modal>header button { width:30px; height:30px; border:1px solid #e0e6ef; border-radius:6px; background:#fff; color:#64748b; font-size:20px; cursor:pointer; }
+.rm-travel-modal form { padding:18px 20px 16px; }
+.rm-travel-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
+.rm-travel-form-grid label { display:flex; min-width:0; flex-direction:column; gap:5px; color:#617087; font-size:11px; font-weight:600; }
+.rm-travel-form-grid input,.rm-travel-form-grid select { width:100%; min-width:0; height:37px; padding:0 9px; border:1px solid #dce3ed; border-radius:6px; background:#fff; color:#34445a; font-size:12px; }
+.rm-travel-form-grid label small { color:#98a2b1; font-size:9px; font-weight:400; }
+.rm-travel-modal form>footer { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; padding-top:14px; border-top:1px solid #edf0f5; }
+.rm-travel-modal form>footer button { min-height:35px; padding:0 13px; border:1px solid #dce3ed; border-radius:6px; background:#fff; color:#536175; font-size:12px; cursor:pointer; }
+.rm-travel-modal form>footer button[type='submit'] { border-color:#2867dc; background:#2867dc; color:#fff; }
+@media (max-width:760px) {
+  .rm-travel-page { padding:18px 13px; }
+  .rm-travel-header { align-items:flex-start; flex-direction:column; }
+  .rm-travel-stats { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .rm-travel-filter { flex-wrap:wrap; }
+  .rm-travel-search { flex-basis:100%; }
+  .rm-travel-result-count { margin-left:0; }
+  .rm-travel-guideline { align-items:flex-start; flex-direction:column; gap:8px; }
+  .rm-travel-guideline>small { max-width:none; }
+}
+@media (max-width:480px) { .rm-travel-form-grid { grid-template-columns:1fr; } }
+
+/* 상태를 표에서 직접 변경할 수 있는 컴팩트 셀렉트 */
+.rm-travel-status-control { position:relative; display:inline-flex; align-items:center; min-height:27px; padding:0 8px; border-radius:6px; font-size:10px; font-weight:650; }
+.rm-travel-status-control select { appearance:none; min-width:58px; padding:3px 15px 3px 0; border:0; outline:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
+.rm-travel-status-control>span:last-child { position:absolute; right:6px; pointer-events:none; font-size:11px; }
+.rm-travel-status-control:focus-within { outline:2px solid #7ba7f2; outline-offset:2px; }
+.rm-travel-status-control.is-abroad { background:#edf4ff; color:#2863c7; }
+.rm-travel-status-control.is-hold { background:#fff4e4; color:#a66b14; }
+.rm-travel-status-control.is-returned { background:#eaf7f0; color:#218052; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+
+.rm-travel-table-heading h2 {
+  font-size: 17px;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+}
+.rm-travel-table-heading span {
+  font-size: 12px;
+  font-weight: 500;
+}
+.rm-travel-table {
+  font-size: 13px;
+}
+.rm-travel-table th {
+  font-size: 12px;
+  font-weight: 700;
+}
+.rm-travel-table td {
+  font-size: 13px;
+}
+.rm-travel-table td:first-child strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+.rm-travel-table td:first-child small {
+  font-size: 11px;
+}
