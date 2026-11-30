@@ -236,7 +236,7 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   </div>
 }
 
-export default function ReviewManagement() {
+export default function ReviewManagement({ active = true }: { active?: boolean }) {
   const [data, setData] = useState<Bootstrap | null>(null)
   const [error, setError] = useState('')
   const [tab, setTab] = useState<ReviewTab>('inbox')
@@ -244,23 +244,38 @@ export default function ReviewManagement() {
   const [revision, setRevision] = useState(0)
   const [analysisId, setAnalysisId] = useState<string | null>(null)
 
+  const reviewing = active && tab !== 'ai'
   useEffect(() => {
-    const reload = () => setRevision(value => value + 1)
-    const timer = window.setInterval(reload, 5000)
-    window.addEventListener('review-data-changed', reload)
-    return () => { window.clearInterval(timer); window.removeEventListener('review-data-changed', reload) }
-  }, [])
-
-  useEffect(() => {
+    if (!reviewing) return
     const controller = new AbortController()
-    fetchBootstrap(controller.signal).then(payload => { if (!controller.signal.aborted) { setData(payload); setError('') } }).catch((e: unknown) => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '불러오지 못했습니다') })
-    return () => controller.abort()
-  }, [revision, tab])
+    let running = false
+    let changedWhileLoading = false
+    const reload = async () => {
+      if (running) { changedWhileLoading = true; return }
+      running = true
+      try {
+        const payload = await fetchBootstrap(controller.signal)
+        if (!controller.signal.aborted) { setData(payload); setError('') }
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '불러오지 못했습니다')
+      } finally {
+        running = false
+        if (changedWhileLoading && !controller.signal.aborted) {
+          changedWhileLoading = false
+          void reload()
+        }
+      }
+    }
+    void reload()
+    const timer = window.setInterval(() => { if (!running) void reload() }, 5000)
+    window.addEventListener('review-data-changed', reload)
+    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('review-data-changed', reload) }
+  }, [reviewing, revision])
 
   return <div className="review-management">
     <Tabs tab={tab} setTab={setTab} />
     <main className={`review-main-content${tab === 'roster' ? ' review-roster-content' : ''}`}>
-      {tab === 'ai' ? <PostponementModule initialSelectedId={analysisId} /> : error ? <div role="alert" className="review-load-error"><strong>데이터를 불러오지 못했습니다</strong><p>{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 불러오기</button></div> : !data ? <div className="review-loading">불러오는 중…</div> : tab === 'roster' ? <RosterView people={data.people} onSelect={setSelectedPerson} /> : <InboxView queue={data.queue} completed={data.completed} onOpenAnalysis={id => { setAnalysisId(id); setTab('ai') }} />}
+      {tab === 'ai' ? <PostponementModule active={active} initialSelectedId={analysisId} /> : error ? <div role="alert" className="review-load-error"><strong>데이터를 불러오지 못했습니다</strong><p>{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 불러오기</button></div> : !data ? <div className="review-loading">불러오는 중…</div> : tab === 'roster' ? <RosterView people={data.people} onSelect={setSelectedPerson} /> : <InboxView queue={data.queue} completed={data.completed} onOpenAnalysis={id => { setAnalysisId(id); setTab('ai') }} />}
     </main>
     {selectedPerson && <PersonDetail person={selectedPerson} onClose={() => setSelectedPerson(null)} />}
   </div>

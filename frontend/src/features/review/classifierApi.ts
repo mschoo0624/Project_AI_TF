@@ -53,16 +53,20 @@ export function fieldValue(submission: Submission, key: string): string {
   const value = submission.extraction.fields[key]?.value
   return value == null ? '—' : typeof value === 'boolean' ? value ? '예' : '아니오' : String(value)
 }
-export async function loadSubmissions(signal?: AbortSignal): Promise<Submission[]> {
+export async function loadSubmissionData(signal?: AbortSignal): Promise<{ submissions: Submission[]; postponements: Postponement[] }> {
   const [submissions, links] = await Promise.all([
     request<Submission[]>(`${CLASSIFIER_BASE}/submissions`, { signal }), request<Postponement[]>(`${API_BASE}/postponements`, { signal }),
   ])
-  return submissions.map(item => {
+  const linkedSubmissions = submissions.map<Submission>(item => {
     const link = links.find(link => link.classifier_submission_id === item.id)
     return { ...item, projectPostponementId: link?.id,
       approved_at: link?.approved_at ?? (item.status === 'approved' ? item.decided_at : null),
       status: link?.status === 'approved' ? 'approved' : link?.status === 'rejected' ? 'declined' : link?.status === 'pending' ? 'pending' : item.status }
   })
+  return { submissions: linkedSubmissions, postponements: links }
+}
+export async function loadSubmissions(signal?: AbortSignal): Promise<Submission[]> {
+  return (await loadSubmissionData(signal)).submissions
 }
 export async function linkSubmission(item: Submission): Promise<number> {
   if (!item.military_number) throw new Error('먼저 대상자를 연결하세요.')

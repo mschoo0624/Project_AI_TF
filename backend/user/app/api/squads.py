@@ -6,6 +6,8 @@
 분대별 인원 수 표시
 특정 분대의 소속 인원 조회
 """
+from collections import Counter
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -127,14 +129,9 @@ def list_squads(db: Session = Depends(get_db)) -> list[dict[str, object]]:
 				}
 				for person in sorted(squad.persons, key=lambda item: item.military_number)
 			],
-			"breakdown": {
-				f"{person.branch}-{personnel_category(person.rank)}": sum(
-					1 for member in squad.persons
-					if member.branch == person.branch
-					and personnel_category(member.rank) == personnel_category(person.rank)
-				)
-				for person in squad.persons
-			},
+			"breakdown": dict(Counter(
+				f"{person.branch}-{personnel_category(person.rank)}" for person in squad.persons
+			)),
 		}
 		for squad in squads
 	]

@@ -84,13 +84,15 @@ export default function WorkLogManagement() {
     setToday(current.date); setIndex(list)
     setSelectedDate(previous => previous || current.date)
     if (!selectedRef.current) setExpanded([current.date.slice(0, 4), current.date.slice(0, 7)])
+    return current
   }, [])
 
   useEffect(() => {
+    if (selectedDate) return
     const controller = new AbortController()
     refreshIndex(controller.signal).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)) })
     return () => controller.abort()
-  }, [refreshIndex, refreshKey])
+  }, [selectedDate, refreshIndex, refreshKey])
 
   useEffect(() => {
     if (!selectedDate) return
@@ -100,13 +102,15 @@ export default function WorkLogManagement() {
       if (running || saving) return
       running = true
       try {
-        const value = await workLogRequest<WorkLogDetail>(`/${selectedDate}`, { signal: controller.signal })
+        const current = await refreshIndex(controller.signal)
+        if (!current) return
+        const value = current.date === selectedDate ? current
+          : await workLogRequest<WorkLogDetail>(`/${selectedDate}`, { signal: controller.signal })
         if (controller.signal.aborted) return
         setDetail(value)
         if (!notesDirty.current) setNotes(value.notes)
         setRevision(previous => previous && value.revisions.some(item => item.revision === previous) ? previous : (value.revisions[0]?.revision ?? null))
         setError('')
-        await refreshIndex(controller.signal)
       } catch (cause) { if (!controller.signal.aborted) setError(errorText(cause)) }
       finally { running = false }
     }

@@ -102,7 +102,7 @@ export default function ResourceManagement(
       <OrganizationPage revision={revision} onDataChanged={refreshResourceData} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
-      <ReviewManagement />
+      <ReviewManagement active={activeTab === 'hold'} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'travel'}><TravelManagementPage /></div>
     <div id="resource-prosecution" className="rm-tab-pane" hidden={activeTab !== 'prosecution'}>

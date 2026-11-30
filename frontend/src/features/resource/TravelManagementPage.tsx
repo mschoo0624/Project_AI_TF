@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import './TravelManagementPage.css'
 
@@ -33,7 +33,7 @@ const dateDiffInclusive = (start: string, end: string) => {
 }
 const formatDate = (value: string) => value ? value.replaceAll('-', '.') : '—'
 
-export default function TravelManagementPage() {
+export default memo(function TravelManagementPage() {
   const [records, setRecords] = useState(initialRecords)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('전체')
@@ -44,29 +44,46 @@ export default function TravelManagementPage() {
     expectedReturnDate: '', actualReturnDate: '',
   })
 
-  const getDays = (record: TravelRecord) =>
-    dateDiffInclusive(record.departureDate, record.actualReturnDate || today)
-  const getStatus = (record: TravelRecord): TravelStatus => record.status
   const updateStatus = (id: number, status: TravelStatus) => {
     setRecords(current => current.map(record => record.id === id ? { ...record, status } : record))
   }
-  const countries = useMemo(() => ['전체', ...Array.from(new Set(records.map(record => record.country)))], [records])
-  const filteredRecords = records.filter(record => {
-    const matchesQuery = `${record.name} ${record.serviceNumber}`.toLowerCase().includes(query.toLowerCase())
-    const matchesStatus = statusFilter === '전체' || getStatus(record) === statusFilter
-    const matchesCountry = countryFilter === '전체' || record.country === countryFilter
-    return matchesQuery && matchesStatus && matchesCountry
-  })
-  const overseasCount = records.filter(record => record.status === '출국자').length
-  const returnedCount = records.filter(record => record.status === '귀국자').length
-  const nearLimitCount = records.filter(record => !record.actualReturnDate && getDays(record) >= 335 && getDays(record) < 365).length
-  const holdCount = records.filter(record => record.status === '보류자').length
+  const { rows, countries, overseasCount, returnedCount, nearLimitCount, holdCount } = useMemo(() => {
+    const countries = new Set<string>()
+    let overseasCount = 0
+    let returnedCount = 0
+    let nearLimitCount = 0
+    let holdCount = 0
+    const rows = records.map(record => {
+      const days = dateDiffInclusive(record.departureDate, record.actualReturnDate || today)
+      countries.add(record.country)
+      if (record.status === '출국자') overseasCount += 1
+      if (record.status === '귀국자') returnedCount += 1
+      if (record.status === '보류자') holdCount += 1
+      if (!record.actualReturnDate && days >= 335 && days < 365) nearLimitCount += 1
+      return {
+        ...record, days,
+        hasReturned: Boolean(record.actualReturnDate) || record.status === '귀국자',
+        searchText: `${record.name} ${record.serviceNumber}`.toLowerCase(),
+      }
+    })
+    rows.sort((a, b) => Number(a.hasReturned) - Number(b.hasReturned)
+      || b.departureDate.localeCompare(a.departureDate))
+    return { rows, countries: ['전체', ...countries], overseasCount, returnedCount, nearLimitCount, holdCount }
+  }, [records])
+  const filteredRecords = useMemo(() => {
+    const search = query.toLowerCase()
+    return rows.filter(record =>
+      record.searchText.includes(search)
+      && (statusFilter === '전체' || record.status === statusFilter)
+      && (countryFilter === '전체' || record.country === countryFilter),
+    )
+  }, [rows, query, statusFilter, countryFilter])
 
   const exportCsv = () => {
     const header = ['이름', '군번', '출국 국가', '출국일', '귀국 예정일', '실제 귀국일', '해외 체류 일수', '관리 상태']
     const rows = filteredRecords.map(record => [
       record.name, record.serviceNumber, record.country, record.departureDate,
-      record.expectedReturnDate, record.actualReturnDate, getDays(record), getStatus(record),
+      record.expectedReturnDate, record.actualReturnDate, record.days, record.status,
     ])
     const csv = [header, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n')
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
@@ -132,13 +149,12 @@ export default function TravelManagementPage() {
           </tr></thead>
           <tbody>
             {filteredRecords.map(record => {
-              const days = getDays(record)
-              const status = getStatus(record)
+              const { days, status } = record
               return <tr key={record.id}>
                 <td><strong>{record.name}</strong><small>{record.serviceNumber}</small></td>
                 <td>{record.country}</td>
                 <td>{formatDate(record.departureDate)}</td>
-                <td>{formatDate(record.expectedReturnDate)}</td>
+                <td>{record.hasReturned ? '' : formatDate(record.expectedReturnDate)}</td>
                 <td>{formatDate(record.actualReturnDate)}</td>
                 <td><strong className="rm-travel-days">{days}일</strong></td>
                 <td>{status === '귀국자' ? '귀국 처리' : status === '보류자' ? '훈련 보류' : '훈련 연기'}</td>
@@ -181,4 +197,4 @@ export default function TravelManagementPage() {
       </section>
     </div>}
   </main>
-}
+})
