@@ -1,16 +1,110 @@
-<<<<<<< HEAD
 ## Security Notice
 Authentication and role enforcement are temporarily disabled across API workflows. Personnel and training data, exports, and write operations are accessible without a token. Do not expose this service to untrusted networks.
-=======
+
+## Windows 시연용 데스크톱 빌드
+
+소스와 빌드 도구는 Git으로 관리하고, `dist-desktop/`의 실행 파일·ZIP·DB는 Git에서 제외합니다. 다른 Windows 개발 PC에서도 아래 순서로 빌드할 수 있습니다. Node.js/npm, Python 가상환경 및 이 문서의 Ollama 설치를 먼저 준비하세요.
+
+저장소 루트에서:
+
+```powershell
+cd frontend
+npm ci
+cd ../desktop
+npm ci
+npm run build
+```
+
+결과는 `dist-desktop/<빌드시간>/Onbitnuri-win32-x64/Onbitnuri.exe`와 같은 위치의 `Onbitnuri-demo.zip`입니다. 폴더 전체가 실행 단위이며, ZIP은 별도 보관·공유용입니다. Python은 `backend/.venv/Scripts/python.exe`, Ollama는 설치 경로를 빌드 시 기록합니다. 다른 PC에서 빌드하려면 그 PC에도 의존성 설치가 필요합니다. 완성된 빌드 폴더를 다른 PC로 옮기는 경우 `resources/runtime.json`에서 설치 경로를 맞추세요.
+
+빌드 전에 `backend/project_ai_tf.db`와 `backend/classifier_agent/data/`의 DB·제출 원본 PDF를 준비하세요. Git에서 제외된 데이터는 다른 작업자에게 별도로 전달해야 합니다. 빌드 당시 현재 기록 전체가 읽기 전용 SQLite 백업으로 복사되며, 원본은 수정하지 않습니다. 실행할 때마다 `%APPDATA%/OnbitnuriDemo/data`를 이 복사본으로 초기화합니다. 시연에서 변경한 기록은 다음 실행 시 사라집니다. 브라우저 저장소도 실행마다 새로 시작합니다.
+
+`npm run build`는 먼저 법령 원본을 전처리하고 검색 인덱스를 생성해 아래 위치에 자동 포함합니다. 최초에는 `BAAI/bge-m3` 임베딩 모델을 다운로드하므로 시간이 걸립니다. 조문 내용·모델이 같고 기존 인덱스가 정상이면 벡터를 재사용합니다. 생성 실패 시 배포 빌드를 중단합니다. 빌드 후 세 파일을 수동으로 교체하는 방식도 계속 지원하며, 앱을 재실행하면 반영됩니다.
+
+```text
+resources/backend/RAG/data/processed/laws.jsonl
+resources/backend/RAG/data/index/embeddings.npy
+resources/backend/RAG/data/index/index_info.json
+```
+
+세 파일은 같은 원본과 임베딩 모델(기본 `BAAI/bge-m3`)로 생성한 세트여야 합니다. 빠진 경우 다른 기능은 실행되지만 법령 검색은 사용할 수 없습니다. 챗봇 기본 모델은 `qwen2.5:7b`, 문서 분석은 `qwen3:4b-instruct`이며 `resources/runtime.json`에서 지정합니다.
+
+앱은 사용 가능한 로컬 포트에 전용 백엔드와 Ollama를 실행하고, 닫을 때 해당 프로세스 트리만 종료합니다. 기존 개발 서버나 기존 Ollama를 종료하지 않습니다. 사용 중인 개발 PC의 모델 저장소를 공유하며 모델 파일 자체는 배포본에 복사하지 않습니다.
+
+이미지는 Vite가 실제 번들에서 참조하는 자산을 포함합니다. `public/`은 통째로 복사하지 않고 빌드된 HTML·JS·CSS 등에 경로가 있는 파일만 복사합니다. 동적으로 조합하는 경로는 `desktop/public-assets.json`의 `include`에 상대 경로를 명시하세요. 포함·제외 목록과 누락된 법령 자료는 `resources/build-manifest.json`에 기록됩니다. 제출 기록에 연결된 PDF와 분류 규칙에서 참조하는 법규 PDF는 별도로 포함합니다.
+
+개발 PC별 경로·모델 설정을 유지하려면 Git에서 제외되는 `desktop/runtime.local.json`에 `python`, `ollama`, `classifierModel`, `chatModel`을 지정할 수 있습니다. 오류 로그는 `%APPDATA%/OnbitnuriDemo/desktop.log`에 남습니다.
+
 ## Model packages
 
 - `prediction_agent/`: dashboard population and attendance prediction, including datasets and caches.
-- `classifier_agent_old/`: archived legacy PDF extraction/classification server (8001).
-- `classifier_agent/`: Qwen PDF extraction, rule verification and persisted document review API (8003), connected to the UI. The business API remains on 8002.
+- `classifier_agent/`: Qwen PDF extraction, rule verification and persisted document review API, served under `/classifier-api`.
+- `RAG/`: legal chatbot API, served under `/rag-api`.
 
-These packages do not import each other. The dashboard API uses `prediction_agent.cache`.
-See [prediction setup](prediction_agent/README.md), [existing classifier setup](classifier_agent_old/README.md), and [new classifier workspace](classifier_agent/README.md).
->>>>>>> origin/frontend
+The business API, classifier API, and RAG API run together in the main FastAPI process on port 8002. The dashboard API uses `prediction_agent.cache`.
+See [prediction setup](prediction_agent/README.md) and [classifier setup](classifier_agent/README.md).
+
+## 통합 개발 환경 실행 (Windows PowerShell)
+
+**문서 AI 분석에는 8002 백엔드와 별도로 Ollama 서버가 실행 중이어야 합니다.** Ollama는 Python 패키지가 아닌 외부 실행 프로그램이므로 `pip install -r requirements.txt`만으로 설치되지 않습니다. 각 작업자의 PC에서 아래 준비를 진행하세요.
+
+### 최초 설치 및 브랜치 변경 후 의존성 갱신
+
+1. [Ollama 설치 페이지](https://ollama.com/download)에서 운영체제에 맞는 프로그램을 설치하고 새 터미널을 엽니다.
+2. 저장소 루트에서 다음 명령을 실행합니다. 기존 `.venv`가 있다면 생성 명령은 생략합니다. 브랜치 병합 후에는 의존성 설치 명령을 다시 실행합니다. 이 목록에는 classifier와 RAG 패키지도 포함됩니다.
+
+```powershell
+cd .\backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r .\requirements.txt
+```
+
+### 실행 순서
+
+1. Ollama 실행 상태를 확인합니다.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:11434/api/tags
+```
+
+연결되지 않으면 Ollama 앱을 실행하거나 **별도 터미널**에서 아래 명령을 실행한 채 유지합니다. 이미 실행 중이면 중복 실행하지 않습니다.
+
+```powershell
+ollama serve
+```
+
+2. 다른 터미널에서 문서 분석 모델을 다운로드합니다(최초 1회). `ollama list`에 해당 모델이 있으면 다운로드는 생략할 수 있습니다. 모델 파일은 Git에 포함되지 않으므로 각 PC에 설치해야 합니다.
+
+```powershell
+ollama pull qwen3:4b-instruct
+ollama list
+```
+
+3. `backend` 폴더에서 통합 백엔드를 실행합니다. 문서 분석 작업 큐를 위해 단일 worker로 실행합니다.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn user.app.main:app --host 127.0.0.1 --port 8002
+```
+
+4. 별도 터미널의 `frontend` 폴더에서 화면을 실행합니다.
+
+```powershell
+npm install
+npm run dev
+```
+
+| 구성 | 기본 주소 / 설정 |
+| --- | --- |
+| 통합 백엔드 | `http://127.0.0.1:8002` (문서 API: `/classifier-api`, 법령 챗봇: `/rag-api`) |
+| Ollama | `http://127.0.0.1:11434` — 백엔드와 별도 프로세스 |
+| 문서 분석 모델 | `qwen3:4b-instruct` |
+| 프론트엔드 | `npm run dev`가 출력하는 주소 |
+
+문서 분석의 `OLLAMA_URL` 기본값은 `http://127.0.0.1:11434`, `CLASSIFIER_MODEL` 기본값은 `qwen3:4b-instruct`입니다. 변경할 때는 백엔드를 시작하는 터미널에 환경 변수를 설정합니다(classifier는 `.env`를 자동으로 읽지 않습니다). 별도 classifier 서버(8001/8003)는 실행하지 않습니다.
+
+법령 챗봇의 생성 모델은 문서 분석 모델과 별도 설정입니다. `RAG/.env`의 `OPENAI_MODEL`에 지정한 모델도 설치하세요(예: `ollama pull qwen3:4b-instruct`). 두 기능은 같은 Ollama 서버를 사용할 수 있습니다. 자세한 설정은 [RAG 안내](RAG/README.md)를 참고하세요.
+
+Ollama가 꺼져 있거나 지정 모델이 없으면 8002 서버가 실행되어도 문서 AI 분석은 실패합니다. 연결 오류는 위 `/api/tags` 요청으로, 모델 누락은 `ollama list`로 확인하세요.
 
 ## Installation Steps
 1. sudo apt update
@@ -164,6 +258,7 @@ cd .\backend
 ```
 
 이미 `backend` 폴더에 있다면 `cd .\backend`는 생략합니다. `backend\.venv`에 의존성이 설치되어 있어야 하며, 가상환경을 별도로 활성화할 필요는 없습니다.
+이 서버 하나가 업무 API, 문서 API(`/classifier-api`), 법령 챗봇 API(`/rag-api`)를 모두 제공합니다. 프런트엔드 기능을 위해 별도의 classifier 또는 RAG Uvicorn 서버를 시작하지 않습니다.
 
 가상환경이나 라이브러리가 아직 준비되지 않았다면 `backend` 폴더에서 한 번만 다음을 실행합니다.
 
@@ -188,10 +283,7 @@ Training writes require an authenticated account. Roles are `viewer` (read), `sc
 
 On the login page, choose **첫 approver 계정 만들기**, then enter the username and password for the first account. The backend only accepts this one-time setup request from a loopback address (`127.0.0.1` or `::1`); the route does not use a bootstrap token. Later accounts are created by a signed-in approver using the header's **계정 생성** action or `POST /auth/users`.
 
-```powershell
-cd .\backend
-.\.venv\Scripts\python.exe main.py --port 8004 --no-browser
-```
+교육훈련 계정·업무 API는 위의 통합 백엔드(8002)를 사용합니다.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
@@ -221,14 +313,25 @@ Status behavior is configurable in `training_status_policy`; defaults are insert
 
 ## Run Law Chatbot (RAG, Windows PowerShell)
 
-화면 오른쪽 위 **법령 챗봇** 버튼이 사용하는 서버입니다. 메인 백엔드(8002)와 별도로 **새 PowerShell 터미널**에서 실행합니다.
-
-```powershell
-cd .\backend\RAG
-.\.venv\Scripts\python.exe main.py --port 8004 --no-browser
-```
-
-- 시작 후 임베딩 모델(bge-m3)을 불러오는 데 1~2분이 걸리며, 그동안 챗봇에는 "모델을 불러오는 중"이 표시됩니다.
-- 답변 생성에는 Ollama가 실행 중이어야 합니다. 모델은 `backend\RAG\.env`의 `OPENAI_MODEL`에서 정합니다 (예: `ollama pull qwen2.5:7b`). Ollama가 없으면 관련 조문 검색만 동작합니다.
+화면 오른쪽 위 **법령 챗봇**은 통합 백엔드의 `/rag-api` 경로에서 제공됩니다. 앞의 **Run Backend** 명령만 실행하면 되며 별도 포트나 RAG 서버는 필요하지 않습니다. 시작 후 임베딩 모델(bge-m3)을 불러오는 데 1~2분이 걸릴 수 있습니다.
+- 답변 생성에는 Ollama가 실행 중이어야 합니다. 모델은 `backend\RAG\.env`의 `OPENAI_MODEL`에서 정합니다 (예: `ollama pull qwen3:4b-instruct`). Ollama가 없으면 관련 조문 검색만 동작합니다.
 - 가상환경 준비, 법령 추가, 인덱스 재생성은 [`RAG/README.md`](RAG/README.md)를 참고하세요.
-- `frontend/vite.config.ts`가 `/rag-api` 요청을 `http://127.0.0.1:8004`로 전달합니다.
+- 상태 확인: <http://127.0.0.1:8002/rag-api/api/status>.
+
+> **브랜치를 받은 뒤 한 번만:** 법령 검색을 항(項) 단위로 바꿨기 때문에 인덱스 형식이 달라졌습니다. 예전 인덱스가 있으면 상태 화면에 `Index is out of date`가 뜨니, `backend\RAG`에서 `python -m scripts.build_index`를 다시 실행하세요(CPU에서 약 3~4분). 모델은 `qwen3:4b-instruct`이고 Ollama 컨텍스트는 환경 변수 `OLLAMA_CONTEXT_LENGTH=8192` 이상이어야 합니다.
+
+## Run Work Chatbot (업무 Copilot)
+
+화면의 **업무 챗봇**도 통합 백엔드(`/copilot`)가 처리합니다. 자주 쓰는 요청은 규칙으로 바로(0.1초 안팎), 나머지는 Ollama의 LLM이 도구를 골라 처리하고, 숫자·문장은 항상 DB와 고정 양식에서 만듭니다. 데이터 변경은 제안 카드의 [승인]을 눌렀을 때만 일어나고 변경 기록에 남습니다.
+
+| 기능 | 예시 질문 |
+| --- | --- |
+| 결재 대기 신청 목록·서류 상태 (+관련 법령) | `결재 대기 목록 보여줘`, `서류가 빠진 연기 신청은?` |
+| 보고서 초안 | `오늘 현황 보고용으로 정리해줘` |
+| 기간별 수정 인원 | `오늘 수정한 인원`, `이번 주 자동편성한 인원`, `결재한 인원` |
+| CSV 내보내기 (Excel에서 바로 열림) | `서류 미비자 엑셀로 줘`, `교육 미달자 엑셀로 줘`, `이 명단 엑셀로 줘` |
+| 첫 화면 | 오늘 확인할 일, 지난번에 승인하지 않고 둔 제안, 자주 쓰는 요청 |
+
+- **보고서 양식:** `user/app/copilot/report_template.txt`를 고치면 서버를 다시 켜지 않아도 다음 보고서부터 바뀝니다. 쓸 수 있는 `{자리 표시}`는 파일 맨 위 주석에 있습니다.
+- **내보내기 파일:** 서버 메모리에 15분만 두고, 받을 때마다 변경 기록(`copilot.export.download`)에 파일 이름과 건수만 남깁니다(이름·군번은 남기지 않음).
+- **메모리:** Ollama 모델은 `OLLAMA_KEEP_ALIVE` 동안 약 4GB를 차지합니다. 메모리가 모자라면 값을 줄이거나(`5m`) `ollama stop qwen3:4b-instruct`로 내리세요.

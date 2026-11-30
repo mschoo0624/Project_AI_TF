@@ -24,6 +24,7 @@ import TrainingManagementPage from './features/training/TrainingManagementPage'
 import { resourceTabs } from './features/resource/resourceTabs'
 import type { ResourceTabId } from './features/resource/resourceTabs'
 import WorkLogManagement from './features/worklog/WorkLogManagement'
+import { useWorkLogDay } from './features/worklog/useWorkLogDay'
 import { countReviewDocuments, fetchBootstrap } from './features/review/api'
 import ChatLauncher from './features/chatbot/ChatLauncher'
 import LegalChatbot from './features/chatbot/LegalChatbot'
@@ -250,10 +251,16 @@ function SidebarClock() {
 
 function App() {
   useAutoLogout()
+  useWorkLogDay()
   const [homeRevision, setHomeRevision] = useState(0)
-  const [activePage, setActivePage] = useState<PageId>('home')
+  const [activePage, setActivePageState] = useState<PageId>('home')
+  const setActivePage = (page: PageId) => {
+    if (page !== activePage && !window.dispatchEvent(new Event('app-before-page-change', { cancelable: true }))) return
+    setActivePageState(page)
+  }
   const [resourceLanding, setResourceLanding] = useState<ResourceTabId>('organization')
   const [trainingLanding, setTrainingLanding] = useState<TrainingTabId>('schedule')
+  const [trainingScheduleFocus, setTrainingScheduleFocus] = useState<number | null>(null)
   const [expandedMenus, setExpandedMenus] = useState<Set<FeaturePageId>>(() => new Set())
   const [chatOpen, setChatOpen] = useState(false)
   const [copilotView, setCopilotView] = useState<CopilotView | null>(null)
@@ -306,6 +313,7 @@ function App() {
       setActivePage('resource')
     } else {
       setResourceLanding('organization')
+      if (destination === 'training') setTrainingScheduleFocus(null)
       if (destination === 'training') setTrainingLanding('schedule')
       setActivePage(destination)
     }
@@ -343,7 +351,7 @@ function App() {
 
                 : page.id === 'training' ? trainingTabs.map(tab => <button key={tab.id} type="button"
                   aria-current={activePage === 'training' && trainingLanding === tab.id ? 'page' : undefined}
-                  onClick={() => { setTrainingLanding(tab.id); setActivePage('training') }}>{tab.label}</button>)
+                  onClick={() => { setTrainingScheduleFocus(null); setTrainingLanding(tab.id); setActivePage('training') }}>{tab.label}</button>)
                 : <button type="button" aria-current={activePage === 'worklog' ? 'page' : undefined} onClick={() => navigate('worklog')}>업무일지 목록</button>}
             </div>}
           </div>
@@ -358,6 +366,7 @@ function App() {
             ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} />
             : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={setResourceLanding}
               copilotView={copilotView} dataRevision={dataRevision}
+              onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />
   : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} onDataChanged={() => setDataRevision(value => value + 1)} />
             : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void logoutSession()} onGoWorklog={() => navigate('worklog')} />

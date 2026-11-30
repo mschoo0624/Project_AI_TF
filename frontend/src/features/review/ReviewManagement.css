@@ -1,5 +1,4 @@
-/* Only frontend/src/features/review/ReviewManagement.tsx imports this stylesheet.
-   All selectors are review-scoped; App's sidebar and other features are unchanged. */
+/* Shared review workspace styles, also used by the prosecution roster. */
 .review-management {
   --review-blue: #087af4;
   --review-line: #cfd2d8;
@@ -18,24 +17,9 @@
 .review-management button:focus-visible, .review-management input:focus-visible, .review-management select:focus-visible, .review-management tr:focus-visible {
   outline: 2px solid var(--review-blue); outline-offset: -2px;
 }
-.review-inner-tabs {
-  display: flex; align-items: flex-end; gap: 3px;
-  height: 45px; padding: 0 11px; border-bottom: 1px solid #b8b8bf; background: #fafbff;
-}
-.review-inner-tab {
-  position: relative; flex: 0 0 155px; height: 37px; padding: 0 6px;
-  border: 1px solid #b7b7bd; border-bottom: 0; border-radius: 14px 14px 0 0;
-  background: #fff; color: #85868c; font-size: 18px; font-weight: 400;
-  text-align: center; white-space: nowrap;
-}
-.review-inner-tab.active { color: #35445a; }
-.review-inner-tab.active::after {
-  position: absolute; right: 18px; bottom: -1px; left: 18px; height: 3px;
-  border-radius: 2px; background: var(--review-blue); content: '';
-}
 .review-main-content { min-width: 0; padding: 9px 28px 14px 12px; }
 .review-inbox-grid {
-  display: grid; grid-template-columns: 350px minmax(0, 1fr) 376px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.05fr);
   gap: 26px; min-width: 0;
   height: calc(var(--screen-height) - var(--topbar-height, 48px) - var(--workspace-tabs-height, 31px) - 45px - 23px);
   min-height: 530px;
@@ -48,6 +32,14 @@
 .review-list-title { display: flex; align-items: center; gap: 9px; flex: 0 0 53px; padding: 4px 12px 4px 19px; }
 .review-list-title svg { width: 26px; height: 26px; flex-shrink: 0; color: #0075e8; }
 .review-list-title h2 { margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -.055em; white-space: nowrap; }
+.review-inbox-tabs { display: flex; flex: 1; min-width: 0; align-self: stretch; }
+.review-inbox-tabs button { flex: 1; min-width: 0; padding: 4px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #687382; font-size: 14px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.review-inbox-tabs button[aria-selected="true"] { color: #0075e8; border-bottom-color: #0075e8; }
+.review-decision-result { padding: 18px 0; overflow-wrap: anywhere; }
+.review-decision-result strong { font-size: 18px; }
+.review-decision-result .approved { color: #008557; }
+.review-decision-result .declined { color: #c53232; }
+.review-decision-result p { font-size: 13px; white-space: pre-wrap; }
 .review-search-box {
   display: flex; align-items: center; gap: 11px; height: 34px; flex: 0 0 34px;
   margin: 4px 9px 12px; padding: 0 15px;
@@ -84,6 +76,53 @@
 .review-confirm-title svg { width: 22px; height: 22px; color: #0075ea; }
 .review-confirm-title small { margin-left: auto; color: #687382; font-size: 12px; }
 .review-action-body { padding: 14px 0 3px; font-size: 13px; }
+.review-evidence-check { margin:12px 0; padding:10px; border:1px solid #d3deeb; border-radius:6px; background:#fff; }
+.review-evidence-check:hover, .review-evidence-check:focus-within { border-color:#317de0; background:#f5f9ff; }
+.review-evidence-check>label { display:flex; gap:8px; align-items:center; font-weight:600; }
+.review-evidence-check input[type='checkbox'] { width:16px; height:16px; flex-shrink:0; }
+.review-evidence-table { width:100%; table-layout:fixed; border-collapse:collapse; margin:10px 0; font-size:12px; }
+.review-evidence-table th, .review-evidence-table td { padding:8px; border:1px solid #d3deeb; text-align:left; vertical-align:top; overflow-wrap:anywhere; white-space:pre-wrap; }
+.review-evidence-table thead th { background:#edf3fa; color:#40546e; font-weight:600; }
+.review-evidence-table tbody th { background:#f7f9fc; color:#53667d; font-weight:500; }
+.review-evidence-table tbody td { background:#fff; }
+.review-evidence-table tbody tr:hover td, .review-evidence-table tbody tr:focus td { background:#edf5ff; }
+.review-evidence-table tbody tr:focus-visible { outline:2px solid #317de0; outline-offset:-2px; }
+.review-evidence-warning { color:#946415; font-weight:500; }
+.review-db-comparison { padding:8px; background:#eff4fa; font-size:12px; }
+.review-db-comparison p { margin:5px 0; }
+.review-institution-unverified, .review-match, .review-mismatch { display:inline-block; font-size:12px; font-weight:600; padding:1px 4px; border-radius:3px; }
+.review-institution-unverified { color:#a87900; background:#fff4bf; }
+.review-evidence-check, .review-evidence-check p, .review-evidence-check small, .review-evidence-check th, .review-evidence-check td, .review-evidence-check strong { font-size:12px; }
+.review-evidence-table td { overflow-x:auto; }
+.review-birth-value { white-space:nowrap; }
+.review-match { color:#07834b; background:#e0f5e9; }
+.review-mismatch { color:#c72e32; background:#ffe7e7; }
+.review-reference-actions { display:flex; justify-content:space-between; gap:8px; align-items:center; }
+.review-reference-actions .review-document-link { font-size:12px; padding:8px 6px; cursor:pointer; background:white; }
+.review-reference-actions .review-document-link:last-child { margin-left:auto; }
+.review-provision-dialog { position:fixed; inset:0; margin:auto; width:min(1000px, 92vw); height:90vh; max-height:90vh; padding:0; border:1px solid #cbd1d8; border-radius:8px; }
+.review-provision-dialog[open] { display:flex; flex-direction:column; }
+.review-provision-dialog::backdrop { background:#0f172a73; }
+.review-provision-dialog header, .review-provision-controls { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; border-bottom:1px solid #d3deeb; }
+.review-provision-dialog button { padding:5px 12px; cursor:pointer; }
+.review-provision-controls { font-size:12px; }
+.review-provision-scroll { overflow:auto; flex:1; min-height:0; padding:12px; background:#edf1f6; }
+.review-provision-sheet { position:relative; margin:0 auto; background:white; }
+.review-provision-sheet img { width:100%; display:block; }
+.review-evidence-pdf { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; }
+.review-evidence-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:8px; background:#fff; font-size:12px; }
+.review-evidence-zoom { display:flex; align-items:center; gap:4px; }
+.review-evidence-zoom button { padding:3px 6px; border:1px solid #c9d4e3; border-radius:4px; background:#fff; cursor:pointer; }
+.review-evidence-zoom input { width:48px; padding:3px; border:1px solid #c9d4e3; border-radius:4px; font:inherit; }
+.review-evidence-scroll { flex:1; min-height:0; overflow:auto; padding:8px; }
+.review-evidence-page { position:relative; margin:0 auto; flex-shrink:0; background:white; }
+.review-evidence-page img { display:block; width:100%; height:auto; }
+.review-evidence-highlight { position:absolute; box-sizing:border-box; border:2px solid #e13333; background:#ffdb3a40; pointer-events:none; }
+.review-evidence-fallback { min-height:400px; width:100%; flex:1; border:0; }
+.review-actions button:disabled { opacity:.45; cursor:not-allowed; }
+.review-document-download { display:inline-flex; align-self:flex-start; padding:6px 10px; border:1px solid #bfd1e8; border-radius:5px; background:#f3f8ff; color:#175abb; text-decoration:none; font-size:12px; white-space:nowrap; }
+.review-document-download:hover { background:#e5effe; }
+.review-document-download:focus-visible { outline:2px solid #175abb; outline-offset:2px; }
 .review-person-fields { display: grid; grid-template-columns: 59px minmax(0, 1fr); gap: 7px 4px; margin: 0 0 16px; }
 .review-person-fields dt { color: #66727c; }
 .review-person-fields dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
@@ -106,31 +145,6 @@
 .review-reason-picker button em { flex-basis: 100%; color: #637080; font-style: normal; font-size: 11px; }
 .review-reason-picker textarea { width: 100%; min-width: 0; padding: 7px; border: 1px solid #cdd6df; border-radius: 4px; font-size: 12px; }
 .review-action-error { padding: 9px; border-radius: 4px; background: #fff0ee; color: #ad302b; }
-.review-roster { display: flex; flex-direction: column; height: calc(var(--screen-height) - var(--topbar-height, 48px) - var(--workspace-tabs-height, 31px) - 80px); min-height: 0; gap: 12px; overflow: hidden; background: #f8faff; }
-.review-roster-title { margin: 5px 0; font-size: 24px; color: #172b45; }
-.review-roster-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; flex-shrink: 0; }
-.review-roster-card { display: flex; flex-direction: column; gap: 10px; padding: 18px; border: 1px solid #cfd8e5; border-radius: 5px; background: white; }
-.review-roster-card strong { font-size: 32px; text-align: center; color: #132945; }
-.review-roster-card small { text-align: center; font-size: 12px; color: #8392a8; }
-.review-roster-card:nth-child(2) strong { color: #087af4; }
-.review-roster-card:nth-child(3) strong { color: #08a477; }
-.review-roster-card:nth-child(4) strong { color: #e88721; }
-.review-roster-pagination { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; padding: 10px 14px; background: white; border: 1px solid #dce2e9; border-radius: 8px; font-size: 12px; }
-.review-roster-pagination div { display: flex; align-items: center; gap: 12px; }
-.review-roster-pagination button { padding: 5px 10px; border: 1px solid #dce2e9; border-radius: 12px; background: white; color: #087af4; }
-.review-roster-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 13px 15px; border-bottom: 1px solid #dce2e9; font-size: 13px; }
-.review-roster-filters > input, .review-roster-filters select { min-width: 0; padding: 6px 10px; border: 1px solid #cbd1d8; border-radius: 4px; background: #fff; font-size: 13px; }
-.review-roster-filters > input { width: 224px; }
-.review-roster-filters label { display: flex; align-items: center; gap: 5px; }
-.review-roster-total { margin-left: auto; color: #6b7580; font-size: 12px; }
-.review-roster-table-wrap { flex: 1; min-height: 0; overflow: auto; border: 1px solid #dce2e9; border-radius: 10px; background: white; }
-.review-management .review-roster-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; text-align: left; }
-.review-management .review-roster-table th { position: sticky; top: 0; }
-.review-management .review-roster-table td { overflow: hidden; text-overflow: ellipsis; }
-.review-management .review-roster-table th { padding: 10px 13px; border-bottom: 1px solid #dce2e9; background: #f8fafc; color: #677380; font-size: 12px; text-align: left; white-space: nowrap; }
-.review-management .review-roster-table td { padding: 9px 13px; border-bottom: 1px solid #edf1f6; white-space: nowrap; }
-.review-management .review-roster-table tbody tr { cursor: pointer; }
-.review-management .review-roster-table tbody tr:hover { background: #edf6ff; }
 .review-modal-backdrop { position: fixed; z-index: 60; inset: 0; display: grid; place-items: center; padding: 24px; background: #0f172a73; }
 .review-person-modal { width: min(680px, 100%); max-height: 844.8px; overflow-y: auto; border: 1px solid #cbd1d8; border-radius: 8px; background: #fff; box-shadow: 0 15px 42px #0003; }
 .review-person-modal-header { display: flex; align-items: start; justify-content: space-between; gap: 15px; padding: 16px 23px; border-bottom: 1px solid #e4e8ee; }

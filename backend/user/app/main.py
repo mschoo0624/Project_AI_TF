@@ -9,6 +9,10 @@ from user.app.database import SessionLocal, engine, init_db
 from user.app.api.dashboard import router as dashboard_router
 from user.app.api.auth import router as auth_router
 from user.app.api.postponements import router as postponements_router
+from user.app.api.prosecution_documents import router as prosecution_documents_router
+from user.app.worklog.router import router as worklogs_router
+from user.app.worklog.middleware import WorkLogMiddleware
+from user.app.worklog.repository import ensure_today
 from user.app.api.reservists import persons_router, router as reservists_router
 from user.app.api.squads import router as squads_router
 from user.app.api.organization import router as organization_router
@@ -19,8 +23,10 @@ from user.app.api.training import (
 )
 from user.app.api.training_results import router as training_results_router
 from user.app.api.transfers import router as transfers_router
+from user.app.copilot import llm as copilot_llm
 from user.app.copilot.router import router as copilot_router
-from user.app.services.auth import seed_dev_account
+from classifier_agent.API import router as classifier_router, start_analysis_service, stop_analysis_service
+from RAG.legalrag import server as rag_server
 from user.app.services.training import reconcile_all_due_training_absences
 from user.app.services.training_recalculation import recalculate_ended_holds, run_jan1_rollover
 
@@ -28,6 +34,7 @@ logger = logging.getLogger(__name__)
 _training_reconciliation_task: asyncio.Task[None] | None = None
 
 app = FastAPI(title="Project AI TF API")
+app.add_middleware(WorkLogMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -43,10 +50,14 @@ app.include_router(squads_router)
 app.include_router(organization_router)
 app.include_router(dashboard_router)
 app.include_router(postponements_router)
+app.include_router(prosecution_documents_router)
+app.include_router(worklogs_router)
 app.include_router(training_router)
 app.include_router(persons_training_router)
 app.include_router(transfers_router)
 app.include_router(copilot_router)
+app.include_router(classifier_router, prefix="/classifier-api", tags=["classifier"])
+app.include_router(rag_server.router, prefix="/rag-api", tags=["rag"])
 
 def _reconcile_due_training_records() -> None:
     with SessionLocal() as db:
@@ -69,15 +80,18 @@ async def _training_reconciliation_loop() -> None:
 async def startup() -> None:
     global _training_reconciliation_task
     init_db()
-    with SessionLocal() as db:
-        seed_dev_account(db)
+    await asyncio.to_thread(ensure_today)
+    start_analysis_service()
     initialize_prediction_cache()
     initialize_attendance_cache()
+    rag_server.start_loading()
+    asyncio.create_task(asyncio.to_thread(copilot_llm.warm_up))  # 첫 LLM 질문이 느리지 않도록 미리 데운다
     _training_reconciliation_task = asyncio.create_task(_training_reconciliation_loop())
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
+    stop_analysis_service()
     if _training_reconciliation_task is not None:
         _training_reconciliation_task.cancel()
         try:
