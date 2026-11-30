@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -17,6 +19,9 @@ from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.training_schedule import TrainingSession
 from user.app.services.assignment import personnel_category
+
+if TYPE_CHECKING:
+    from user.app.services.training_recalculation import RecalculatedTrainingInputs
 
 DESIGNATED = {"지정", "동원지정", "designated"}
 NON_DESIGNATED = {"미지정", "동원미지정", "non_designated"}
@@ -58,6 +63,61 @@ OVERDUE_GRACE_DAYS = max(0, int(os.getenv(
     "TRAINING_RESULT_GRACE_DAYS", os.getenv("TRAINING_OVERDUE_GRACE_DAYS", "7")
 )))
 KOREA = ZoneInfo("Asia/Seoul")
+
+
+@dataclass
+class TrainingInputs:
+    """Source rows shared within one calculation, never cached across requests."""
+
+    annual: dict[int, AnnualStatus] = field(default_factory=dict)
+    records: list[Education] = field(default_factory=list)
+    records_by_year: dict[int, list[Education]] = field(default_factory=dict)
+    approved: list[Postponement] = field(default_factory=list)
+    excused_record_ids: set[int] = field(default_factory=set)
+    deferred_record_ids: set[int] = field(default_factory=set)
+    overdue_count: int = 0
+    recalculated: RecalculatedTrainingInputs | None = None
+
+
+def load_training_inputs(db: Session, people: list[Person]) -> dict[str, TrainingInputs]:
+    inputs = {person.military_number: TrainingInputs() for person in people}
+    if not inputs:
+        return inputs
+    from user.app.services.training_recalculation import load_recalculated_training_inputs
+
+    recalculated = load_recalculated_training_inputs(db, people)
+    ids = list(inputs)
+    for row in db.scalars(select(AnnualStatus).where(AnnualStatus.person_id.in_(ids))):
+        inputs[row.person_id].annual[row.service_year] = row
+    for row in db.scalars(select(Education).where(Education.person_id.in_(ids)).order_by(
+        Education.education_year, Education.training_year, Education.training_round, Education.id
+    )):
+        source = inputs[row.person_id]
+        source.records.append(row)
+        source.records_by_year.setdefault(row.education_year, []).append(row)
+    for row in db.scalars(select(Postponement).where(
+        Postponement.person_id.in_(ids), Postponement.status == "approved"
+    )):
+        inputs[row.person_id].approved.append(row)
+    scheduled = [record for source in inputs.values() for record in source.records
+                 if record.attendance_status in ROUND_SCHEDULED and record.scheduled_date is not None]
+    last_days = training_last_session_days(db, scheduled)
+    today = _today_korea()
+    for person_id, source in inputs.items():
+        source.recalculated = recalculated[person_id]
+        source.excused_record_ids = _matching_excusal_record_ids(source.records, [
+            row for row in source.approved
+            if row.type in {"delay", "연기", "hold", "보류", "법규보류", "방침보류"}
+        ])
+        source.deferred_record_ids = _matching_excusal_record_ids(source.records, [
+            row for row in source.approved if row.type in {"delay", "연기"}
+        ])
+        source.overdue_count = sum(
+            last_days[record.id] is not None
+            and today > last_days[record.id] + timedelta(days=OVERDUE_GRACE_DAYS)
+            for record in source.records if record.id in last_days
+        )
+    return inputs
 
 
 def _today_korea() -> date:
@@ -203,8 +263,17 @@ def training_record_required_hours(
     return next((int(item["hours"]) for item in [*plan, *catalog] if item["name"] == name), None)
 
 
-def completed_training_hours(db: Session, person_id: str, service_year: int) -> int:
+def completed_training_hours(
+    db: Session, person_id: str, service_year: int, *, inputs: TrainingInputs | None = None
+) -> int:
     """Sum all recorded training hours for one person and service year."""
+    if inputs is not None:
+        return int(sum(
+            record.training_hours or 0
+            for record in inputs.records_by_year.get(service_year, [])
+            if record.attendance_status in ATTENDANCE_HOURS_REQUIRED
+            and record.source_kind is not None and record.source_kind != "estimated"
+        ))
     return int(
         db.scalar(
             select(func.coalesce(func.sum(Education.training_hours), 0)).where(
@@ -226,6 +295,12 @@ def _approved_excusal_record_ids(
         Postponement.status == "approved",
         Postponement.type.in_({"delay", "연기", "hold", "보류", "법규보류", "방침보류"}),
     )).all()
+    return _matching_excusal_record_ids(records, excusals)
+
+
+def _matching_excusal_record_ids(
+    records: list[Education], excusals: list[Postponement]
+) -> set[int]:
     excluded: set[int] = set()
     for record in records:
         for item in excusals:
@@ -251,27 +326,16 @@ def _approved_deferral_record_ids(
         Postponement.status == "approved",
         Postponement.type.in_({"delay", "연기"}),
     )).all()
-    approved: set[int] = set()
-    for record in records:
-        for item in rows:
-            linked = item.education_record_id == record.id
-            in_period = (
-                record.scheduled_date is not None
-                and item.start_date is not None
-                and item.end_date is not None
-                and item.start_date <= record.scheduled_date <= item.end_date
-                and (item.training_year is None or item.training_year == record.training_year)
-            )
-            if linked or in_period:
-                approved.add(record.id)
-                break
-    return approved
+    return _matching_excusal_record_ids(records, rows)
 
 
 def mobilization_status_for_year(
-    db: Session, person: Person, service_year: int
+    db: Session, person: Person, service_year: int, *, inputs: TrainingInputs | None = None
 ) -> str | None:
     """Return the recorded annual status without inferring it from assignment."""
+    if inputs is not None:
+        row = inputs.annual.get(service_year)
+        return row.mobilization_status if row is not None and row.mobilization_status is not None else person.mobilization_status
     annual_status = db.scalar(
         select(AnnualStatus.mobilization_status).where(
             AnnualStatus.person_id == person.military_number,
@@ -325,6 +389,8 @@ def officer_type_ii_makeup_required(
     service_year: int,
     mobilization_status: str | None,
     carryover_hours: int = 0,
+    *,
+    inputs: TrainingInputs | None = None,
 ) -> bool:
     if not is_officer_reservist(person.rank) or not training_plan_has_type(
         "동원훈련Ⅱ형",
@@ -338,7 +404,7 @@ def officer_type_ii_makeup_required(
     if carryover_hours > 0:
         return True
 
-    records = db.scalars(select(Education).where(
+    records = inputs.records_by_year.get(service_year, []) if inputs is not None else db.scalars(select(Education).where(
         Education.person_id == person.military_number,
         Education.education_year == service_year,
     )).all()
@@ -346,7 +412,7 @@ def officer_type_ii_makeup_required(
         record for record in records
         if _normalized_training_type(record.training_type) == "동원훈련Ⅱ형"
     ]
-    approved_deferrals = _approved_deferral_record_ids(
+    approved_deferrals = inputs.deferred_record_ids if inputs is not None else _approved_deferral_record_ids(
         db, person.military_number, type_ii_records
     )
     escalated_attempts = sum(
@@ -406,17 +472,23 @@ def apply_mobilization_status_change(db: Session, person: Person, new_status: st
 
 
 def consecutive_unexcused_absences(
-    db: Session, person_id: str, up_to_year: int | None = None
+    db: Session, person_id: str, up_to_year: int | None = None,
+    *, inputs: TrainingInputs | None = None,
 ) -> int:
     """Return the longest chronological run of unexcused training absences."""
-    query = select(Education).where(Education.person_id == person_id)
-    if up_to_year is not None:
-        query = query.where(Education.education_year <= up_to_year)
-    records = db.scalars(
-        query.order_by(Education.education_year, Education.training_year,
-                       Education.training_round, Education.id)
-    ).all()
-    excluded = _approved_excusal_record_ids(db, person_id, records)
+    if inputs is None:
+        query = select(Education).where(Education.person_id == person_id)
+        if up_to_year is not None:
+            query = query.where(Education.education_year <= up_to_year)
+        records = db.scalars(
+            query.order_by(Education.education_year, Education.training_year,
+                           Education.training_round, Education.id)
+        ).all()
+        excluded = _approved_excusal_record_ids(db, person_id, records)
+    else:
+        records = [record for record in inputs.records
+                   if up_to_year is None or record.education_year <= up_to_year]
+        excluded = inputs.excused_record_ids
     current = 0
     longest = 0
     for record in records:
@@ -631,16 +703,17 @@ def _prosecutable_failure_reason(
 
 
 def training_completion_risk(
-    db: Session, person_id: str, up_to_year: int
+    db: Session, person_id: str, up_to_year: int, *, inputs: TrainingInputs | None = None
 ) -> tuple[bool, int, bool]:
     """Return current zero-hour status and the longest zero-hour year streak."""
-    records = db.scalars(
+    records = [record for record in inputs.records
+               if 1 <= record.education_year <= up_to_year] if inputs is not None else db.scalars(
         select(Education).where(
             Education.person_id == person_id,
             Education.education_year.between(1, up_to_year),
         ).order_by(Education.education_year, Education.id)
     ).all()
-    excluded = _approved_excusal_record_ids(db, person_id, records)
+    excluded = inputs.excused_record_ids if inputs is not None else _approved_excusal_record_ids(db, person_id, records)
     records = [record for record in records if record.id not in excluded]
     by_year: dict[int, list[Education]] = {}
     for record in records:
@@ -679,18 +752,20 @@ def training_absence_prosecution_reason(
     service_year: int,
     mobilization_status: str | None,
     officer_type_ii_makeup: bool,
+    *,
+    inputs: TrainingInputs | None = None,
 ) -> str | None:
     """Return the legal prosecution trigger for one service year, if any."""
-    records = db.scalars(
+    records = inputs.records_by_year.get(service_year, []) if inputs is not None else db.scalars(
         select(Education).where(
             Education.person_id == person.military_number,
             Education.education_year == service_year,
         ).order_by(Education.training_year, Education.training_round, Education.id)
     ).all()
-    records = [
-        record for record in records
-        if record.id not in _approved_excusal_record_ids(db, person.military_number, records)
-    ]
+    if not records:
+        return None
+    excluded = inputs.excused_record_ids if inputs is not None else _approved_excusal_record_ids(db, person.military_number, records)
+    records = [record for record in records if record.id not in excluded]
     return _prosecutable_failure_reason(
         records, person, service_year, mobilization_status, officer_type_ii_makeup
     )
@@ -701,14 +776,14 @@ def training_progress(
     person: Person,
     service_year: int,
     carryover_hours: int = 0,
+    *,
+    inputs: TrainingInputs | None = None,
 ) -> dict[str, object]:
-    mobilization_status = mobilization_status_for_year(db, person, service_year)
-    annual_semester_completed = db.scalar(
-        select(AnnualStatus.semester_completed).where(
-            AnnualStatus.person_id == person.military_number,
-            AnnualStatus.service_year == service_year,
-        )
-    )
+    if inputs is None:
+        inputs = load_training_inputs(db, [person])[person.military_number]
+    annual_status = inputs.annual.get(service_year)
+    mobilization_status = mobilization_status_for_year(db, person, service_year, inputs=inputs)
+    annual_semester_completed = annual_status.semester_completed if annual_status is not None else None
     student_semester_missing = mobilization_status in STUDENT and annual_semester_completed is None
     designation_review = 1 <= service_year <= 6 and mobilization_status in {None, "해당없음"}
     if mobilization_status in STUDENT and annual_semester_completed is False:
@@ -718,7 +793,7 @@ def training_progress(
             mobilization_status = None
             designation_review = True
     officer_type_ii_makeup = officer_type_ii_makeup_required(
-        db, person, service_year, mobilization_status, carryover_hours
+        db, person, service_year, mobilization_status, carryover_hours, inputs=inputs
     )
     target = target_training_hours(
         service_year, mobilization_status, person.branch, person.rank, person.position,
@@ -731,7 +806,7 @@ def training_progress(
     )
     if needs_review_reason:
         target = 0
-    completed = completed_training_hours(db, person.military_number, service_year)
+    completed = completed_training_hours(db, person.military_number, service_year, inputs=inputs)
     required = target + carryover_hours
     remaining = max(required - completed, 0)
     displayed_carryover = carryover_hours
@@ -740,19 +815,10 @@ def training_progress(
         required = 0
         remaining = 0
         displayed_carryover = 0
-    latest_round = db.scalar(
-        select(func.max(Education.training_round)).where(
-            Education.person_id == person.military_number,
-            Education.education_year == service_year,
-        )
-    ) or 0
-    all_year_records = db.scalars(
-        select(Education).where(
-            Education.person_id == person.military_number,
-            Education.education_year == service_year,
-        )
-    ).all()
-    excluded = _approved_excusal_record_ids(db, person.military_number, all_year_records)
+    all_year_records = inputs.records_by_year.get(service_year, [])
+    latest_round = max((record.training_round for record in all_year_records
+                        if record.training_round is not None), default=0) or 0
+    excluded = inputs.excused_record_ids
     year_records = [record for record in all_year_records if record.id not in excluded]
     unconfirmed_absence_count = sum(
         record.attendance_status in UNEXCUSED_ABSENCE
@@ -762,18 +828,17 @@ def training_progress(
     )
     absence_is_recorded = absence_recorded(year_records)
     round_is_escalated = training_round_escalated(
-        all_year_records,
-        _approved_deferral_record_ids(db, person.military_number, all_year_records),
+        all_year_records, inputs.deferred_record_ids,
     )
     has_future_scheduled_training = any(
         record.attendance_status in ROUND_SCHEDULED for record in year_records
     )
-    absence_streak = consecutive_unexcused_absences(db, person.military_number, service_year)
+    absence_streak = consecutive_unexcused_absences(db, person.military_number, service_year, inputs=inputs)
     current_zero_hours, zero_hour_year_streak, _ = training_completion_risk(
-        db, person.military_number, service_year
+        db, person.military_number, service_year, inputs=inputs
     )
     prosecution_reason = training_absence_prosecution_reason(
-        db, person, service_year, mobilization_status, officer_type_ii_makeup
+        db, person, service_year, mobilization_status, officer_type_ii_makeup, inputs=inputs
     )
     prosecution_risk = prosecution_reason is not None
     review_hints = []
@@ -781,7 +846,7 @@ def training_progress(
         review_hints.append(needs_review_reason)
     if unconfirmed_absence_count:
         review_hints.append(f"무단불참 확인자 정보 누락 {unconfirmed_absence_count}건 (보완 필요)")
-    overdue_count = reconcile_due_training_absences(db, person, _today_korea())
+    overdue_count = inputs.overdue_count
     if current_zero_hours:
         review_hints.append("현재 연차 이수시간 없음")
     if absence_streak > 0:
@@ -833,16 +898,20 @@ def training_progress(
     }
 
 
-def all_training_progress(db: Session, person: Person) -> list[dict[str, object]]:
+def all_training_progress(
+    db: Session, person: Person, *, inputs: TrainingInputs | None = None
+) -> list[dict[str, object]]:
     """Carry unfinished hours through year eight and any later officer service years."""
+    if inputs is None:
+        inputs = load_training_inputs(db, [person])[person.military_number]
     progress: list[dict[str, object]] = []
     carryover = 0
     last_year = max(8, person.service_year or 0)
     for service_year in range(0, last_year + 1):
         current_carryover = carryover if service_year > 0 else 0
-        current = training_progress(db, person, service_year, current_carryover)
+        current = training_progress(db, person, service_year, current_carryover, inputs=inputs)
         progress.append(current)
         carryover = int(current["remaining_hours"])
     from user.app.services.training_recalculation import overlay_progress_with_recalculation
 
-    return overlay_progress_with_recalculation(db, person, progress)
+    return overlay_progress_with_recalculation(db, person, progress, inputs=inputs.recalculated)

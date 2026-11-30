@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { RosterHeading, RosterSummary, RosterPagination } from '../../components/PersonnelRosterParts'
 import ProsecutionProfile from './ProsecutionProfile'
 import { useProsecutionQuery } from './useProsecutionQuery'
+import type { ProsecutionQueryState } from './useProsecutionQuery'
 import type { ProsecutionTarget, TrainingReviewTarget } from './types'
 
 const PAGE_SIZE = 20
@@ -9,10 +10,9 @@ const targetColumns = [['군번', 16], ['성명', 14], ['연차', 9], ['분대',
 const reviewColumns = [['군번', 22], ['성명', 22], ['연차', 16], ['미이수 연차', 24], ['잔여시간', 16]] as const
 const count = (value: number) => `${value.toLocaleString('ko-KR')}명`
 
-export default function ProsecutionRoster({ revision, onWrite, writingDisabled }: {
-  revision: number; onWrite: (personId: string) => void; writingDisabled: boolean
+export default function ProsecutionRoster({ revision, targetsQuery, onWrite, writingDisabled }: {
+  revision: number; targetsQuery: ProsecutionQueryState<ProsecutionTarget[]>; onWrite: (personId: string) => void; writingDisabled: boolean
 }) {
-  const targetsQuery = useProsecutionQuery<ProsecutionTarget[]>('/reservists/prosecution-targets', revision)
   const reviewQuery = useProsecutionQuery<TrainingReviewTarget[]>('/reservists/training-review-targets', revision)
   const targets = targetsQuery.data ?? []
   const reviewTargets = reviewQuery.data ?? []

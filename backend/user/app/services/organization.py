@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from datetime import date
 from datetime import datetime, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from user.app.models.assignment import Assignment
@@ -120,29 +121,37 @@ def release_members(db: Session, selected_id: int, person_id: str | None = None,
 def hierarchy(db: Session) -> list[dict[str, object]]:
     """Flat tree records; aggregate actual memberships without assuming unknown quotas."""
     nodes = _nodes(db)
-    all_people = db.scalars(select(Person)).all()
-    counts: dict[int, int] = {}
-    for person in all_people:
-        if person.squad_id is not None:
-            counts[person.squad_id] = counts.get(person.squad_id, 0) + 1
+    counts = dict(db.execute(select(Person.squad_id, func.count()).where(
+        Person.squad_id.is_not(None),
+    ).group_by(Person.squad_id)).all())
+    children: dict[int | None, list[OrganizationNode]] = defaultdict(list)
+    for node in nodes.values():
+        children[node.parent_id].append(node)
+    totals: dict[int, tuple[int, int | None, int | None, int | None]] = {}
 
-    def squad_ids(node: OrganizationNode) -> list[int]:
-        return ([node.squad_id] if node.squad_id is not None else []) + [
-            child.squad_id for child in _descendants(nodes, node.id) if child.squad_id is not None
-        ]
+    def aggregate(node: OrganizationNode) -> tuple[int, int | None, int | None, int | None]:
+        if node.id in totals:
+            return totals[node.id]
+        total = counts.get(node.squad_id, 0)
+        planned = actual = shortage = None
+        if node.kind == "squad" and node.squad_id is not None:
+            planned = node.planned_strength or 11
+            actual = min(total, planned)
+            shortage = max(0, planned - total)
+        for child in children[node.id]:
+            child_total, child_planned, child_actual, child_shortage = aggregate(child)
+            total += child_total
+            if child_planned is not None:
+                planned = (planned or 0) + child_planned
+                actual = (actual or 0) + child_actual
+                shortage = (shortage or 0) + child_shortage
+        totals[node.id] = (total, planned, actual, shortage)
+        return totals[node.id]
 
     results: list[dict[str, object]] = []
     for node in nodes.values():
-        members = squad_ids(node)
-        total = sum(counts.get(sid, 0) for sid in members)
-        squads = [unit for unit in [node, *_descendants(nodes, node.id)]
-                  if unit.kind == "squad" and unit.squad_id is not None]
-        planned: int | None = sum(unit.planned_strength or 11 for unit in squads) if squads else None
         # Overfill in one squad must not hide a vacancy in a different squad.
-        planned_actual: int | None = sum(min(counts.get(unit.squad_id, 0), unit.planned_strength or 11)
-                                         for unit in squads) if squads else None
-        shortage: int | None = sum(max(0, (unit.planned_strength or 11) - counts.get(unit.squad_id, 0))
-                                   for unit in squads) if squads else None
+        total, planned, planned_actual, shortage = aggregate(node)
         results.append({
             "id": node.id, "parent_id": node.parent_id, "kind": node.kind,
             "name": node.name,

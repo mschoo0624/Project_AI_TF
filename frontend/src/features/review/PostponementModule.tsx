@@ -77,11 +77,11 @@ function SubmissionDetails({ item, rules, definitions, refresh }: { item: Submis
   </section>
 }
 
-async function loadPendingSubmissions() {
-  return (await loadSubmissions()).filter(item => item.status === 'pending')
+async function loadPendingSubmissions(signal?: AbortSignal) {
+  return (await loadSubmissions(signal)).filter(item => item.status === 'pending')
 }
 
-export default function PostponementModule({ initialSelectedId }: { initialSelectedId?: string | null }) {
+export default function PostponementModule({ initialSelectedId, active = true }: { initialSelectedId?: string | null; active?: boolean }) {
   const [file, setFile] = useState<File | null>(null)
   const [militaryNumber, setMilitaryNumber] = useState('')
   const [person, setPerson] = useState<MatchedPerson | null>(null)
@@ -98,6 +98,7 @@ export default function PostponementModule({ initialSelectedId }: { initialSelec
   const [notice, setNotice] = useState('')
   const requestId = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
+  const refreshOnResume = useRef(false)
   const selected = items.find(item => item.id === selectedId)
   const refresh = useCallback(async () => {
     const [loaded, types, rules, definitions] = await Promise.all([loadPendingSubmissions(), request<ApplicationType[]>(`${CLASSIFIER_BASE}/application-types`), request<RuleCatalog>(`${CLASSIFIER_BASE}/verification-rules`), request<FieldDefinitions>(`${CLASSIFIER_BASE}/field-definitions`)])
@@ -105,15 +106,22 @@ export default function PostponementModule({ initialSelectedId }: { initialSelec
     setSelectedId(current => loaded.some(item => item.id === current) ? current : loaded[0]?.id ?? null)
   }, [])
   useEffect(() => {
-    let active = true
-    const timer = window.setInterval(() => {
-      loadPendingSubmissions().then(loaded => { if (active) {
+    if (!active) { refreshOnResume.current = true; return }
+    if (loading) return
+    const controller = new AbortController()
+    let running = false
+    const poll = () => {
+      if (running) return
+      running = true
+      loadPendingSubmissions(controller.signal).then(loaded => { if (!controller.signal.aborted) {
         setItems(loaded)
         setSelectedId(current => loaded.some(item => item.id === current) ? current : loaded[0]?.id ?? null)
-      } }).catch(() => { /* the next poll or manual refresh can recover */ })
-    }, 3000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [])
+      } }).catch(() => { /* the next poll or manual refresh can recover */ }).finally(() => { running = false })
+    }
+    if (refreshOnResume.current) { refreshOnResume.current = false; poll() }
+    const timer = window.setInterval(poll, 3000)
+    return () => { controller.abort(); window.clearInterval(timer) }
+  }, [active, loading])
   useEffect(() => {
     let cancelled = false
     Promise.all([loadPendingSubmissions(), request<ApplicationType[]>(`${CLASSIFIER_BASE}/application-types`), request<RuleCatalog>(`${CLASSIFIER_BASE}/verification-rules`), request<FieldDefinitions>(`${CLASSIFIER_BASE}/field-definitions`)]).then(([submissions, types, rules, definitions]) => {

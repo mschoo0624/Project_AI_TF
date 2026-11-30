@@ -102,7 +102,7 @@ export default function ResourceManagement(
       <OrganizationPage revision={revision} onDataChanged={refreshResourceData} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
-      <ReviewManagement />
+      <ReviewManagement active={activeTab === 'hold'} />
     </div>
     <div className="rm-tab-pane rm-empty-pane" hidden={activeTab !== 'travel'} aria-label="출국자/귀국자 빈 화면" />
     <div id="resource-prosecution" className="rm-tab-pane" hidden={activeTab !== 'prosecution'}>

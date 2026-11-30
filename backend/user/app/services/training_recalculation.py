@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -748,31 +748,61 @@ def recalculate_person(
     }
 
 
-def overlay_progress_with_recalculation(
-    db: Session, person: Person, progress: list[dict[str, object]]
-) -> list[dict[str, object]]:
-    """Project legacy risk metadata using the canonical per-type hour results."""
-    results = db.scalars(select(TrainingYearResult).where(
-        TrainingYearResult.person_id == person.military_number
-    )).all()
-    if not results:
-        return progress
-    by_year: dict[int, list[TrainingYearResult]] = {}
-    for row in results:
-        by_year.setdefault(row.service_year, []).append(row)
-    carryovers = db.scalars(select(TrainingCarryover).where(
-        TrainingCarryover.person_id == person.military_number,
+@dataclass
+class RecalculatedTrainingInputs:
+    results: list[TrainingYearResult] = field(default_factory=list)
+    carryovers: list[TrainingCarryover] = field(default_factory=list)
+    allocations: list[tuple[int, int, int]] = field(default_factory=list)
+
+
+def load_recalculated_training_inputs(
+    db: Session, people: list[Person],
+) -> dict[str, RecalculatedTrainingInputs]:
+    """Load derived records once for this calculation; never cache across requests."""
+    inputs = {person.military_number: RecalculatedTrainingInputs() for person in people}
+    if not inputs:
+        return inputs
+    for row in db.scalars(select(TrainingYearResult).where(
+        TrainingYearResult.person_id.in_(inputs),
+    )).all():
+        inputs[row.person_id].results.append(row)
+    ids = [person_id for person_id, data in inputs.items() if data.results]
+    if not ids:
+        return inputs
+    for row in db.scalars(select(TrainingCarryover).where(
+        TrainingCarryover.person_id.in_(ids),
         or_(
             TrainingCarryover.reason_code.is_(None),
             TrainingCarryover.reason_code != "no_longer_required",
         ),
-    )).all()
+    )).all():
+        inputs[row.person_id].carryovers.append(row)
     allocations = db.execute(
-        select(TrainingCarryoverResolution.carryover_id, Education.education_year, TrainingCarryoverResolution.hours)
+        select(TrainingCarryover.person_id, TrainingCarryoverResolution.carryover_id,
+               Education.education_year, TrainingCarryoverResolution.hours)
         .join(Education, Education.id == TrainingCarryoverResolution.education_id)
         .join(TrainingCarryover, TrainingCarryover.id == TrainingCarryoverResolution.carryover_id)
-        .where(TrainingCarryover.person_id == person.military_number)
+        .where(TrainingCarryover.person_id.in_(ids))
     ).all()
+    for person_id, carryover_id, education_year, hours in allocations:
+        inputs[person_id].allocations.append((carryover_id, education_year, hours))
+    return inputs
+
+
+def overlay_progress_with_recalculation(
+    db: Session, person: Person, progress: list[dict[str, object]],
+    *, inputs: RecalculatedTrainingInputs | None = None,
+) -> list[dict[str, object]]:
+    """Project legacy risk metadata using the canonical per-type hour results."""
+    if inputs is None:
+        inputs = load_recalculated_training_inputs(db, [person])[person.military_number]
+    if not inputs.results:
+        return progress
+    by_year: dict[int, list[TrainingYearResult]] = {}
+    for row in inputs.results:
+        by_year.setdefault(row.service_year, []).append(row)
+    carryovers = inputs.carryovers
+    allocations = inputs.allocations
     allocated_before_year: dict[tuple[int, int], int] = {}
     for carryover_id, education_year, hours in allocations:
         for service_year in range(education_year, len(progress)):
