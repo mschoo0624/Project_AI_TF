@@ -21,6 +21,7 @@ from user.app.copilot.exports import ExportArgs
 from user.app.copilot.filters import PersonFilter
 from user.app.copilot.report import StatusReportArgs
 from user.app.copilot.insights import DataCheckArgs, PersonSummaryArgs, RecentChangesArgs, StatusArgs
+from user.app.copilot.prosecution import ProsecutionDocumentsArgs, ProsecutionPersonArgs
 from user.app.copilot.work_log import WorkLogArgs
 from user.app.copilot.tools import (
 	BulkAssignmentArgs, MoveArgs, ReleaseArgs, SearchMembersArgs, SquadShortageArgs, TransferSquadArgs,
@@ -250,6 +251,31 @@ def person_name(text: str) -> str | None:
 		return None
 	return first
 
+# 고발장: "정태윤 고발장 초안 만들어줘", "고발장 작성 근거 보여줘", "저장된 고발장 목록", "고발장 현황 엑셀로"
+# ("고발 검토 대상"은 사람 목록 조회라 따로 둔다. 여기는 '고발장·고발서'라는 문서를 말할 때만)
+PROSECUTION_DOC_RE = re.compile(r"고발\s*(?:장|서)")
+PROSECUTION_LIST_RE = re.compile(r"목록|리스트|저장된|현황|몇\s*건|전체")
+PROSECUTION_BASIS_RE = re.compile(r"근거|사유|이유|내용|왜")
+PROSECUTION_DRAFT_RE = re.compile(r"작성|만들|초안|써\s*(?:줘|주)|쓰|준비")
+
+
+def _route_prosecution_document(text: str, number: re.Match[str] | None) -> tuple[str, BaseModel] | None:
+	if EXPORT_RE.search(text):
+		return "export_list", ExportArgs(subject="prosecution_documents")
+	if PROSECUTION_LIST_RE.search(text) and not number:
+		return "list_prosecution_documents", ProsecutionDocumentsArgs()
+	first = text.split()[0] if text.split() else ""
+	name = None if number or "고발" in first else person_name(text)
+	person = ProsecutionPersonArgs(name=name, military_number=number.group(0) if number else None)
+	if PROSECUTION_BASIS_RE.search(text):
+		return "show_prosecution_basis", person
+	if PROSECUTION_DRAFT_RE.search(text):
+		return "propose_prosecution_draft", person
+	if person.name or person.military_number:
+		return "show_prosecution_basis", person
+	return "list_prosecution_documents", ProsecutionDocumentsArgs()
+
+
 # 메세지 정리 및 군번 확인
 def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	"""(도구 이름, 인자) / Unparsed(이해 못 한 말) / None(규칙 대상 아님 → LLM)."""
@@ -258,6 +284,8 @@ def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	# 특정 요청을 우선 확인
 	if DATA_CHECK_RE.search(text):
 		return "check_data_issues", DataCheckArgs()
+	if PROSECUTION_DOC_RE.search(text):
+		return _route_prosecution_document(text, number)
 	if WORK_LOG_RE.search(text) and not EXPORT_RE.search(text):
 		return "summarize_work", WorkLogArgs(period=parse_period(text))
 	if CHANGES_RE.search(text):

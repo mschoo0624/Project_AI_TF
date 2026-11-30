@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
 
-from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm
+from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm, prosecution
 from user.app.copilot.common import josa, squad_label
 from user.app.copilot.exports import ExportArgs
 from user.app.copilot.filters import PersonFilter
@@ -158,6 +158,14 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str) -> Turn:
 				tool=name, routed_by=routed_by, trace_id=trace_id), "asked_back", args)
 		args = args.model_copy(update={"military_number": context.ids[0]})
 		used_context = True
+	if name in ("show_prosecution_basis", "propose_prosecution_draft") and isinstance(args, prosecution.ProsecutionPersonArgs) 			and not (args.name or args.military_number) and refers_to_previous(payload.message):
+		# "이 사람 고발장 초안 만들어줘": 직전 답변이 한 사람을 보여줬으면 그 사람이다.
+		context = payload.context
+		if context is None or len(context.ids) != 1:
+			return Turn(ChatResponse(message="누구의 고발장인지 이름이나 군번을 알려 주세요. 예: \"정태윤 고발장 초안 만들어줘\"",
+				tool=name, routed_by=routed_by, trace_id=trace_id), "asked_back", args)
+		args = args.model_copy(update={"military_number": context.ids[0]})
+		used_context = True
 	if name in ("propose_bulk_assignment", "recommend_squad_for_transfer", "propose_release") and refers_to_previous(payload.message):
 		# "저 인원들 편성해줘": 직전 답변의 명단만 대상으로 한다.
 		context = payload.context
@@ -273,6 +281,10 @@ def _run_apply(payload: ApplyRequest, db: Session, actor: User) -> ApplyResponse
 
 
 def _apply(payload: ApplyRequest, db: Session, actor: User) -> str:
+	if payload.kind == "draft_prosecution":
+		if len(payload.person_ids) != 1:
+			raise ValueError("고발장을 만들 대상자를 하나 지정해 주세요.")
+		return prosecution.apply_prosecution_draft(db, payload.person_ids[0], actor)
 	if payload.kind in DECISION_KINDS:
 		return decisions.apply_decisions(db, payload.kind, payload.decision or "", payload.decision_ids, actor)
 	if payload.kind == "move":

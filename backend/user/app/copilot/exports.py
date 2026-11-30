@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from user.app.copilot import work_log
+from user.app.services import prosecution_documents
 from user.app.copilot.approvals import TYPE_NAMES, PendingPostponementsArgs, pending_items
 from user.app.copilot.changes import ChangeKind, Period, changed_people, clock, label_for
 from user.app.copilot.common import ToolResult, josa, squad_label
@@ -43,7 +44,7 @@ _lock = threading.Lock()
 class ExportArgs(PersonFilter):
 	"""조건은 PersonFilter 그대로. 결재 대기 신청 목록도 내보낼 수 있다."""
 
-	subject: Literal["members", "pending_postponements", "changed_people", "status", "work_log"] = Field(
+	subject: Literal["members", "pending_postponements", "changed_people", "status", "work_log", "prosecution_documents"] = Field(
 		default="members",
 		description="members=인원 명단, pending_postponements=결재 대기 보류·연기 신청, changed_people=기간 안에 수정된 인원, status=오늘 현황·보고 숫자 표, work_log=기간 안에 처리한 업무 정리표")
 	period: Period | None = Field(default=None, description="수정된 시점 (changed_people일 때). 오늘·어제·이번 주·최근 7일·이번 달")
@@ -239,7 +240,19 @@ def _work_log(db: Session, args: ExportArgs) -> ToolResult:
 	return _done(f"{period} 처리한 업무", ["업무", "건수", "마지막 처리", "처리한 사람"], rows, [period, "처리한 업무"])
 
 
+def _prosecution_documents(db: Session) -> ToolResult:
+	"""저장된 고발장 현황. 고발장 본문(범죄사실·주민번호 앞자리 등)은 담지 않고 목록 정보만 넣는다."""
+	items = prosecution_documents.list_documents(db)
+	if not items:
+		return ToolResult("저장된 고발장이 없어서 파일을 만들지 않았어요.", conditions=["고발장"])
+	rows = [[item["person_id"], item["name"], item["document_number"], item["version"], item["created_at"][:10], item["updated_at"][:10]]
+		for item in items]
+	return _done("저장된 고발장 현황", ["군번", "이름", "문서번호", "저장 횟수", "만든 날", "수정한 날"], rows, ["고발장", "저장됨"])
+
+
 def export_list(db: Session, args: ExportArgs) -> ToolResult:
+	if args.subject == "prosecution_documents":
+		return _prosecution_documents(db)
 	if args.subject == "work_log":
 		return _work_log(db, args)
 	if args.subject == "status":

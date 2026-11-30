@@ -30,7 +30,7 @@ type SquadOption = { squad_id: number; squad_name: string; current_count: number
 type PlannedAssignment = { person_id: string; name: string; squad_id: number; squad_name: string }
 type PlannedDecision = { id: number; person_id: string; name: string; label: string }
 type Proposal = {
-  kind: 'assign_squad' | 'assign_bulk' | 'release' | 'move' | 'decide_postponement' | 'decide_transfer'
+  kind: 'assign_squad' | 'assign_bulk' | 'release' | 'move' | 'decide_postponement' | 'decide_transfer' | 'draft_prosecution'
   title: string
   decision: 'approve' | 'reject' | 'revoke' | null
   decisions: PlannedDecision[]
@@ -176,6 +176,9 @@ async function fetchConversation(id: string) {
 // 결재 카드(보류·연기 승인/반려, 전입 확정/반려): 분대 편성과 달리 되돌리기가 없고, 승인 권한이 있어야 하는 API로 보냅니다.
 const isDecision = (proposal: Proposal) => proposal.kind === 'decide_postponement' || proposal.kind === 'decide_transfer'
 
+// 고발장 초안 카드: 목록(근거 훈련 요약)만 보여 주고, 승인하면 서버가 초안을 저장합니다. 되돌리기는 없습니다.
+const isProsecutionDraft = (proposal: Proposal) => proposal.kind === 'draft_prosecution'
+
 // 분대를 하나 고르는 카드: 한 사람 편성, 재편성(이동)
 const picksOneSquad = (proposal: Proposal) => proposal.kind === 'assign_squad' || proposal.kind === 'move'
 
@@ -190,7 +193,8 @@ function applyBody(proposal: Proposal, state: ProposalState, traceId?: string) {
     decision_ids: proposal.decisions.map(item => item.id),
     trace_id: traceId ?? null,
     assignments,
-    person_ids: proposal.kind === 'release' ? proposal.assignments.map(item => item.person_id) : [],
+    person_ids: proposal.kind === 'release' ? proposal.assignments.map(item => item.person_id)
+      : isProsecutionDraft(proposal) && proposal.person_id ? [proposal.person_id] : [],
   }
 }
 
@@ -199,6 +203,7 @@ function approveLabel(proposal: Proposal) {
     const verb = proposal.decision === 'reject' ? '반려' : proposal.decision === 'revoke' ? '승인 취소' : proposal.kind === 'decide_transfer' ? '확정' : '승인'
     return `${proposal.decisions.length}건 ${verb}`
   }
+  if (isProsecutionDraft(proposal)) return '초안 저장'
   if (proposal.kind === 'assign_bulk') return `${proposal.assignments.length}명 승인`
   if (proposal.kind === 'release') return `${proposal.assignments.length}명 해제`
   if (proposal.kind === 'move') return '옮기기 승인'
@@ -302,7 +307,7 @@ function ProposalCard({ proposal, state, onSelect, onApprove, onCancel, onUndoSt
     : chosen && proposal.kind === 'move' ? `${chosen.squad_name}(으)로 옮겼습니다.` : state.done?.message
   return <div className="copilot-proposal">
     <strong>{proposal.title}</strong>
-    {isDecision(proposal) ? <DecisionList proposal={proposal} /> : !picksOneSquad(proposal) ? <BulkPlan proposal={proposal} /> : <fieldset disabled={state.status !== 'open'}>
+    {isDecision(proposal) || isProsecutionDraft(proposal) ? <DecisionList proposal={proposal} /> : !picksOneSquad(proposal) ? <BulkPlan proposal={proposal} /> : <fieldset disabled={state.status !== 'open'}>
       <legend hidden>편성할 분대</legend>
       {proposal.options.map((option, index) => <label key={option.squad_id}>
         <input type="radio" name={`proposal-${proposal.person_id}`} checked={state.selected === option.squad_id}
@@ -314,7 +319,7 @@ function ProposalCard({ proposal, state, onSelect, onApprove, onCancel, onUndoSt
     {state.status === 'approved' && <p className="copilot-proposal-done">
       ✓ {doneText}{state.doneAt && <small> · {formatTime(state.doneAt)}</small>}
     </p>}
-    {state.status === 'approved' && !isDecision(proposal) && <UndoBox undo={state.undo} onStart={onUndoStart} onConfirm={onUndoConfirm} onClose={onUndoClose} />}
+    {state.status === 'approved' && !isDecision(proposal) && !isProsecutionDraft(proposal) && <UndoBox undo={state.undo} onStart={onUndoStart} onConfirm={onUndoConfirm} onClose={onUndoClose} />}
     {state.status === 'cancelled' && <p className="copilot-proposal-done">취소했습니다. 변경된 내용은 없습니다.</p>}
     {state.status === 'expired' && <p className="copilot-proposal-done">승인하지 않은 제안이에요. 지금 데이터로 다시 요청해 주세요.</p>}
     {(state.status === 'open' || state.status === 'saving') && <div className="copilot-proposal-actions">

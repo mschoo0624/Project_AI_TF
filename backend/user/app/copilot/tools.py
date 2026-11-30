@@ -20,6 +20,10 @@ from user.app.copilot.decisions import (
 )
 from user.app.copilot.exports import ExportArgs, export_list
 from user.app.copilot.work_log import WorkLogArgs, summarize_work
+from user.app.copilot.prosecution import (
+	ProsecutionDocumentsArgs, ProsecutionPersonArgs, list_prosecution_documents,
+	propose_prosecution_draft, show_prosecution_basis,
+)
 from user.app.copilot.report import StatusReportArgs, draft_status_report
 from user.app.copilot.common import TRANSFER_REGISTRATION, Tool, ToolResult, josa, squad_label
 from user.app.copilot.filters import PersonFilter, resolve_people
@@ -632,6 +636,27 @@ TOOLS: dict[str, Tool] = {
 			args_model=DecideTransferArgs,
 			kind="제안",
 			run=propose_transfer_decision,
+		),
+		Tool(
+			name="show_prosecution_basis",
+			description="고발장을 쓰기 위한 근거(고발 검토 사유, 근거가 되는 불참 훈련의 날짜·차수)를 보고 싶을 때 사용. 예: 정태윤 고발장 작성 근거 보여줘",
+			args_model=ProsecutionPersonArgs,
+			kind="조회",
+			run=show_prosecution_basis,
+		),
+		Tool(
+			name="list_prosecution_documents",
+			description="이미 저장된 고발장 목록을 보고 싶을 때 사용. 예: 저장된 고발장 목록 보여줘",
+			args_model=ProsecutionDocumentsArgs,
+			kind="조회",
+			run=list_prosecution_documents,
+		),
+		Tool(
+			name="propose_prosecution_draft",
+			description="고발 검토 대상자의 고발장 초안을 만들어 저장해 달라고 할 때 사용. 예: 정태윤 고발장 초안 만들어줘",
+			args_model=ProsecutionPersonArgs,
+			kind="제안",
+			run=propose_prosecution_draft,
 		),
 		Tool(
 			name="check_data_issues",
