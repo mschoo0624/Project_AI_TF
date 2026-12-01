@@ -17,6 +17,7 @@ from user.app.models.prosecution_document import ProsecutionDocument
 from user.app.models.training_schedule import TrainingSchedule
 from user.app.models.training_recalculation import TrainingStatusPolicy, TrainingYearResult
 from user.app.models.transfer_intake import TransferIntake
+from user.app.models.travel import TravelAttachment, TravelDecision
 from user.app.models.travel_record import TravelRecord
 from user.app.services.auth import resolve_session
 from user.app.worklog.classification import postponement_label
@@ -39,7 +40,12 @@ _ROUTES = [
     ('PATCH', r'/transfers/(?P<id>\d+)/confirm', 'transfer_in', 'confirm', '전입 승인'),
     ('PATCH', r'/transfers/(?P<id>\d+)/reject', 'transfer_in', 'reject', '전입 반려'),
     ('POST', r'/travel-records', 'travel', 'create', '출입국 기록 등록'),
-    ('PATCH', r'/travel-records/(?P<id>\d+)/status', 'travel', 'status', '출입국 상태 변경'),
+    ('PUT', r'/travel-records/(?P<id>\d+)', 'travel', 'update', '출입국 기록 정정'),
+    ('DELETE', r'/travel-records/(?P<id>\d+)', 'travel', 'delete', '출입국 기록 삭제'),
+    ('POST', r'/travel-records/tasks/confirm', 'travel', 'confirm', '출입국 연기·보류 확정'),
+    ('POST', r'/travel-records/decisions/(?P<decision>\d+)/cancel', 'travel', 'cancel', '출입국 연기·보류 취소'),
+    ('POST', r'/travel-records/(?P<id>\d+)/attachments', 'travel', 'attach', '출입국 증빙 첨부'),
+    ('DELETE', r'/travel-records/attachments/(?P<attachment>\d+)', 'travel', 'detach', '출입국 증빙 삭제'),
     ('POST', r'/postponements', 'postponement', 'submit', '보류·연기 신청 등록'),
     ('PATCH', r'/postponements/(?P<id>\d+)', 'postponement', 'update', '보류·연기 신청 수정'),
     ('PATCH', r'/postponements/(?P<id>\d+)/approve', 'postponement', 'approve', '보류·연기 승인'),
@@ -174,11 +180,22 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
                 entities[f'고발장 {row.id}'] = {'version': row.version, 'number': fields.get('number', '')}
                 numbers.add(row.person_id)
         elif category == 'travel':
-            row = db.get(TravelRecord, int(identifier)) if str(identifier or '').isdigit() else None
-            if row:
+            # 삭제·확정처럼 대상 행이 바뀌는 요청도 비교할 수 있게, 그 사람의 출입국 자료 전체를 담습니다.
+            if params.get('decision'):
+                found = db.get(TravelDecision, int(params['decision']))
+            elif params.get('attachment'):
+                found = db.get(TravelAttachment, int(params['attachment']))
+            else:
+                found = db.get(TravelRecord, int(identifier)) if str(identifier or '').isdigit() else None
+            if found:
+                numbers.add(found.person_id)
+            for row in db.scalars(select(TravelRecord).where(TravelRecord.person_id.in_(numbers))):
                 entities[f'출입국 {row.id}'] = _values(row, ('country', 'departure_date', 'expected_return_date',
                                                             'actual_return_date', 'status'))
-                numbers.add(row.person_id)
+            for row in db.scalars(select(TravelDecision).where(TravelDecision.person_id.in_(numbers))):
+                entities[f'출입국 처리 {row.id}'] = _values(row, ('type', 'status', 'start_date', 'end_date'))
+            for row in db.scalars(select(TravelAttachment).where(TravelAttachment.person_id.in_(numbers))):
+                entities[f'출입국 첨부 {row.id}'] = _values(row, ('filename',))
         elif category == 'organization':
             for row in db.scalars(select(OrganizationNode)).all():
                 entities[f'편제 {row.id}'] = _values(row, ('name', 'kind', 'parent_id', 'squad_id', 'planned_strength'))

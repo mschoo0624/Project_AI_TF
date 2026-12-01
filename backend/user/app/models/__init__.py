@@ -61,6 +61,10 @@ from user.app.models.travel_record import TravelRecord
 
 __all__.append("TravelRecord")
 
+from user.app.models.travel import TravelAttachment, TravelDecision, TravelLink, TravelLog
+
+__all__ += ["TravelAttachment", "TravelDecision", "TravelLink", "TravelLog"]
+
 from user.app.models.unit_schedule import UnitSchedule
 
 __all__.append("UnitSchedule")

@@ -53,7 +53,22 @@ def init_db() -> None:
     training_batch_columns = {
         column["name"]: column for column in inspect(engine).get_columns("training_result_batch")
     }
+    travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
     with engine.begin() as connection:
+        if "departure_date" in travel_columns:
+            for column, ddl in (
+                ("kind", "VARCHAR(10) NOT NULL DEFAULT 'stay'"),
+                ("source", "VARCHAR(20) NOT NULL DEFAULT '수동입력'"),
+                ("role", "VARCHAR(20) NOT NULL DEFAULT ''"),
+                ("organization", "VARCHAR(100) NOT NULL DEFAULT ''"),
+                ("intl_confirmed", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("doc_confirmed", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("doc_memo", "VARCHAR(200) NOT NULL DEFAULT ''"),
+                ("dual_national", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("mma_checked", "BOOLEAN NOT NULL DEFAULT 0"),
+            ):
+                if column not in travel_columns:
+                    connection.execute(text(f"ALTER TABLE travel_record ADD COLUMN {column} {ddl}"))
         if "is_active" not in user_columns:
             connection.execute(text("ALTER TABLE app_user ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
         if "unit_code" not in user_columns:

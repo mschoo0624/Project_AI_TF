@@ -70,6 +70,10 @@ function PersonDetail({ person, onClose }: { person: Person; onClose: () => void
           </div>
           <ReasonList title="판정 근거" items={person.reasons} />
           <ReasonList title="알람" items={person.alerts} alert />
+          {person.travel && <ReasonList title="출입국 직권 처리" items={person.travel.map(item => {
+            const targets = item.trainings.filter(t => t.applied).map(t => `${t.training_type} ${t.round ?? ''}차 ${t.date ?? ''}`)
+            return `${item.type === 'hold' ? '보류' : '연기'} (${item.kind_label}) ${item.start_date} ~ ${item.end_date ?? '진행 중'} · 적용 훈련: ${targets.join(', ') || '아직 없음'} · 처리: ${item.decided_by}`
+          })} />}
           {person.documents.length > 0 && <section className="review-person-documents"><h3>제출 서류</h3>
             <div className="review-document-list">{person.documents.map(doc => <div className="review-document-row" key={doc.id}>
               <div><strong>{doc.type === '—' ? doc.filename : doc.type}</strong><span className="review-muted">{doc.owner}</span>{doc.file_path && <a className="review-document-download" href={`${doc.file_path}?download=true`} download={doc.filename} aria-label={`${doc.filename} 다운로드`}>서류 다운로드</a>}</div>
@@ -103,7 +107,7 @@ function RosterView({ people, onSelect }: { people: Person[]; onSelect: (person:
     <div className="rm-roster-main">
       <RosterHeading>보류·연기 대상자 관리</RosterHeading>
       <RosterSummary metrics={[
-        { label: '전체 대상자', value: `${people.length.toLocaleString('ko-KR')}명`, description: '신청에 연결된 인원', color: 'blue' },
+        { label: '전체 대상자', value: `${people.length.toLocaleString('ko-KR')}명`, description: '신청·출입국 직권 인원', color: 'blue' },
         { label: '보류자', value: `${people.filter(p => p.classification.includes('보류')).length.toLocaleString('ko-KR')}명`, description: '보류 승인 인원', color: 'blue' },
         { label: '연기자', value: `${people.filter(p => p.classification === '연기').length.toLocaleString('ko-KR')}명`, description: '연기 승인 인원', color: 'green' },
         { label: '검토 필요', value: `${people.filter(p => p.pending_count > 0).length.toLocaleString('ko-KR')}명`, description: '검토 대기 신청 인원', color: 'orange' },

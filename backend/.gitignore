@@ -11,6 +11,7 @@ __pycache__/
 !/tests/test_worklog*.py
 /worklogs.sqlite3*
 /db_backups/
+/travel_files/
 !/tests/conftest.py
 !/tests/test_travel_records.py
 !/tests/test_unit_schedules.py

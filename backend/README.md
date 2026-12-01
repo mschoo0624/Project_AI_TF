@@ -273,7 +273,8 @@ uv pip install --python .\.venv\Scripts\python.exe -r .\requirements.txt
 
 - 업무 데이터는 모두 `backend/project_ai_tf.db` 한 파일에 있습니다: 인원·편성·훈련·보류/연기·전입·고발장, 업무일지(`worklog_*`), AI 서류 제출(`submissions`), 출국자/귀국자(`travel_record`), 부대 일정(`unit_schedule`). 새 기능도 별도 SQLite 파일을 만들지 말고 `user.app.database.Base`/`get_db`를 사용합니다. 서류 원본 PDF만 `classifier_agent/data/`에 파일로 둡니다.
 - 예전 `worklogs.sqlite3`·`classifier_agent/data/submissions.sqlite3`·`unit_schedules.db`가 있으면 서버를 끈 상태에서 `backend`에서 `.\.venv\Scripts\python.exe merge_databases.py`를 한 번 실행합니다. 모든 파일을 `db_backups/<시각>/`에 백업한 뒤 행을 복사하고 검증하며, 다시 실행해도 안전합니다. 확인 후 예전 파일은 지워도 됩니다.
-- 출국자/귀국자 상태는 인원 상태와 연결됩니다: `출국자` → `overseas`(국외 체류), `보류자` → `보류` + 결재 대기 보류 신청 생성, `귀국자` → 출국 전 상태로 복원(그 사이 다른 사유로 바뀐 상태는 유지). 변경마다 권한 확인·인원 상태 변경·훈련 재계산·감사 기록을 한 트랜잭션으로 처리하고, 성공하면 업무일지에도 기록합니다.
+- 출국자/귀국자 상태는 인원 상태와 연결됩니다: 국외 체류 중이면 `overseas`(국외 체류), 보류를 확정하면 `보류`, 귀국·해소하면 출국 전 상태로 복원합니다(그 사이 다른 사유로 바뀐 상태는 유지). 상태는 직접 고르지 않고 입력한 날짜와 확정한 처리로 정해집니다. 변경마다 권한 확인·인원 상태 변경·훈련 재계산·감사 기록을 한 트랜잭션으로 처리하고, 성공하면 업무일지에도 기록합니다.
+- 연기·보류는 `/travel-records/overview`의 '처리할 일'을 승인권자가 확정할 때만 반영합니다(14일 합산·365일, 외항선원 90일, 국제선 조종사·승무원). 규칙은 `user/app/services/travel_rules.py`에 있고, 합산 시 국내 체류일 포함 여부 등은 담당 부서 확인이 필요합니다. 증빙 첨부파일은 Git에서 제외되는 `travel_files/`(`TRAVEL_FILES_DIR`)에 저장합니다.
 
 ## Training Recalculation
 

@@ -18,7 +18,19 @@ export type Document = {
   verification?: Verification | null
 }
 
+/** 출국자/귀국자 화면에서 직권으로 확정해 적용 중인 연기·보류 */
+export type TravelTreatment = {
+  id: number; type: 'defer' | 'hold'; kind_label: string; start_date: string; end_date: string | null
+  decided_by: string; note: string
+  trainings: { education_id: number; training_type: string; round: number | null; date: string | null; applied: boolean }[]
+}
+type TravelRosterEntry = {
+  person_id: string; name: string; branch: string; position: string | null; service_year: number | null
+  mobilization_status: string | null; classification: string; decisions: TravelTreatment[]
+}
+
 export type Person = {
+  travel?: TravelTreatment[]
   person_id: string
   name: string
   occupation: string | null
@@ -90,6 +102,37 @@ function toDocument(item: Submission): Document {
     reject_reason: item.status === 'declined' ? item.note : null, verify_reason: item.confirmation_requested ? item.note : null,
     reviewer: null, reviewed_at: item.status === 'approved' ? item.approved_at ?? item.decided_at : item.decided_at, verification: item.verification }
 }
+// 출입국 직권 처리는 제출 서류가 없으므로 명부에 따로 합칩니다.
+async function addTravelPeople(people: Person[], signal?: AbortSignal) {
+  let entries: TravelRosterEntry[] = []
+  let failed = false
+  try {
+    const response = await fetch(`${API_BASE}/travel-records/roster`, { signal, cache: 'no-store' })
+    if (!response.ok) throw new Error(String(response.status))
+    entries = await response.json() as TravelRosterEntry[]
+  } catch (error) {
+    if (signal?.aborted) throw error
+    failed = true // 출입국 자료를 못 읽어도 서류 검토는 계속할 수 있게 합니다.
+  }
+  if (failed) people.forEach(person => person.alerts.push('출입국 직권 처리 자료를 불러오지 못했습니다.'))
+  for (const entry of entries) {
+    const reasons = entry.decisions.map(item =>
+      `출입국 직권 ${item.type === 'hold' ? '보류' : '연기'}: ${item.kind_label} ${item.start_date} ~ ${item.end_date ?? '진행 중'}`)
+    const existing = people.find(person => person.person_id === entry.person_id)
+    if (existing) {
+      existing.travel = entry.decisions
+      existing.reasons = [...existing.reasons, ...reasons]
+      // 서류로 승인된 분류가 없거나, 직권 보류가 있으면 직권 분류를 보여줍니다.
+      if (existing.classification === '일반' || entry.classification === '법규보류') existing.classification = entry.classification
+      continue
+    }
+    people.push({ person_id: entry.person_id, name: entry.name, occupation: entry.position, branch: entry.branch,
+      discharge_year: null, mobilization_designated: ['지정', '동원지정', 'designated'].includes(entry.mobilization_status ?? ''),
+      resource_year: entry.service_year, classification: entry.classification, exemption_type: null, rule_code: '출입국 직권',
+      mobilization: entry.mobilization_status ?? '—', training: '출입국 직권 처리', hours: null, makeup_hours: null,
+      carryover: null, total_hours: null, reasons, alerts: [], pending_count: 0, documents: [], travel: entry.decisions })
+  }
+}
 export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
   const { submissions: loaded, postponements: allRecords } = await loadSubmissionData(signal)
   const submissions = loaded.filter(item => analysisComplete(item) || item.reanalysis)
@@ -114,6 +157,7 @@ export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
       reasons: approved.map(r => `승인된 신청: ${r.reason}`), alerts: approved.length ? ['승인 기록 기준입니다. 실제 적용 기간과 훈련 범위를 확인하세요.'] : [],
       pending_count: docs.filter(s => s.status === 'pending').length, documents: docs.map(toDocument) }
   })
+  await addTravelPeople(people, signal)
   const documents: QueueItem[] = submissions.map(s => ({ ...toDocument(s), submission: s,
     person_id: s.military_number || '대상자 미연결', person_name: byId.get(s.military_number)?.name ?? (s.applicant_name || '성명 미확인'),
     occupation: byId.get(s.military_number)?.position ?? null, waiting_days: Math.max(0, Math.floor((Date.now() - Date.parse(s.created_at)) / 86400000)),

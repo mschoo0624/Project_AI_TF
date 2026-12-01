@@ -220,6 +220,9 @@ def _mobilization_status(
 
 
 def _hold_is_eligible(postponement: Postponement) -> bool:
+    # 출입국 직권 보류는 담당자가 요건을 확인해 확정한 것이라 사유 문구·기간으로 다시 판정하지 않습니다.
+    if postponement.category == "travel.hold":
+        return True
     duration = 0
     if postponement.start_date and postponement.end_date:
         duration = (postponement.end_date - postponement.start_date).days + 1
@@ -239,7 +242,9 @@ def postponement_limit_warnings(
         Postponement.person_id == person_id,
         Postponement.status == "approved",
     )).all()
-    delay_rows = [row for row in rows if (row.type or "").lower() in {"delay", "연기"}]
+    # 국외체류에 따른 직권 연기는 연기 횟수 제한에 넣지 않습니다.
+    delay_rows = [row for row in rows
+                  if (row.type or "").lower() in {"delay", "연기"} and row.category != "travel.defer"]
     if DEFERRAL_COUNTER_SCOPE == "calendar_year":
         delay_rows = [row for row in delay_rows if row.training_year == today.year]
     limited = sum(
