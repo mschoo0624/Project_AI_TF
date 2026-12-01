@@ -10,3 +10,6 @@ __pycache__/
 !/tests/test_page_query_reuse.py
 !/tests/test_worklog*.py
 /worklogs.sqlite3*
+!/tests/test_unit_schedules.py
+/unit_schedules.db
+/dev.db
