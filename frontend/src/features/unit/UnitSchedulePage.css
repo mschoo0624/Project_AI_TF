@@ -1,0 +1,63 @@
+/* ScheduleBoard 컴포넌트(부대 일정·훈련일정 공용)의 달력과 목록 */
+.unit-schedule-layout { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(340px,1fr); align-items:start; gap:18px; }
+.unit-cal-nav { display:flex; align-items:center; gap:8px; margin-bottom:16px; }
+.unit-cal-nav strong { min-width:120px; text-align:center; font-size:19px; }
+.unit-cal-nav button { min-width:34px; height:34px; padding:0 10px; border:1px solid #dce2ed; border-radius:20px; background:#fff; color:#263248; font-size:16px!important; line-height:1; }
+.unit-cal-nav .unit-cal-today { font-size:12px!important; font-weight:600; }
+.unit-cal-nav button:hover { border-color:#b9cdf2; background:#f4f8ff; color:#1764d2; }
+.unit-cal-legend { display:inline-flex; align-items:center; gap:8px; margin-left:auto; color:#52657e; font-size:12px; }
+.unit-cal-legend>span { display:inline-flex; align-items:center; gap:5px; }
+.unit-cal-legend i { width:10px; height:10px; border-radius:3px; }
+.unit-cal { overflow:hidden; border:1px solid #dbe0e9; border-radius:12px; background:#fff; }
+.unit-cal-weekdays { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); border-bottom:1px solid #e1e6ee; background:#f7f9fc; }
+.unit-cal-weekdays span { padding:8px 0; color:#657389; font-size:13px; font-weight:700; text-align:center; }
+.unit-cal-weekdays .is-sun { color:#d14343; }
+.unit-cal-weekdays .is-sat { color:#2260df; }
+.unit-cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); }
+.unit-cal-day { min-width:0; min-height:108px; display:flex; flex-direction:column; gap:4px; padding:5px; border-right:1px solid #e9edf3; border-bottom:1px solid #e9edf3; }
+.unit-cal-day:nth-child(7n) { border-right:0; }
+.unit-cal-day.is-clickable { cursor:pointer; }
+.unit-cal-day.is-clickable:hover { background:#f6f9ff; }
+.unit-cal-day.is-other { background:#fafbfd; }
+.unit-cal-daybar { display:flex; align-items:center; justify-content:space-between; min-height:24px; }
+.unit-cal-daynum { min-width:24px; height:24px; display:inline-grid; place-items:center; padding:0 4px; border-radius:12px; color:#344153; font-size:13px; font-weight:600; }
+.unit-cal-day.is-sun .unit-cal-daynum { color:#d14343; }
+.unit-cal-day.is-sat .unit-cal-daynum { color:#2260df; }
+.unit-cal-day.is-other .unit-cal-daynum { color:#b3bccb; }
+.unit-cal-day.is-today .unit-cal-daynum { background:#2260df; color:#fff; }
+.unit-cal-add { width:22px; height:22px; display:grid; place-items:center; padding:0; border:0; border-radius:11px; background:transparent; color:#1764d2; font-size:13px!important; opacity:0; }
+.unit-cal-day:hover .unit-cal-add, .unit-cal-add:focus-visible { opacity:1; }
+
+.unit-chip { width:100%; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:1px; padding:4px 7px; border:0; border-left:3px solid #0d9488; border-radius:6px; background:#c8f0e9; color:#08514a; text-align:left; }
+.unit-chip.is-upper { border-left-color:#2670ed; background:#e3edff; color:#1c5fc7; }
+.unit-chip.is-training { border-left-color:#7c5cd6; background:#efe9fc; color:#4c3399; }
+.unit-chip.is-scheduled { border-left-color:#2670ed; background:#e3edff; color:#1c5fc7; }
+.unit-chip.is-completed { border-left-color:#2f9e63; background:#e3f5ea; color:#1b6b3f; }
+.unit-chip.is-canceled { border-left-color:#aab2bf; background:#eef0f3; color:#7a8594; }
+.unit-chip.is-canceled strong { text-decoration:line-through; }
+.unit-chip:hover { filter:brightness(.96); }
+.unit-chip strong, .unit-chip small { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.unit-chip strong { font-size:12px; font-weight:700; }
+.unit-chip small { font-size:10.5px; opacity:.85; }
+
+.unit-schedule-list { margin:0; padding:0; list-style:none; }
+.unit-schedule-list button { width:100%; display:grid; grid-template-columns:62px minmax(0,1fr) auto auto; align-items:center; gap:4px 8px; padding:10px 4px; border:0; border-bottom:1px solid #e9edf3; background:none; color:#344153; text-align:left; }
+.unit-schedule-list button:hover { background:#f2f7ff; }
+.unit-schedule-list time { color:#657389; font-size:12px; font-variant-numeric:tabular-nums; }
+.unit-schedule-list strong { overflow:hidden; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
+.unit-schedule-list small { grid-column:2 / -1; color:#8995a5; font-size:11px; }
+
+.unit-detail { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:0 0 18px; }
+.unit-detail dt { margin-bottom:4px; color:#8290a3; font-size:11px; }
+.unit-detail dd { margin:0; font-size:13px; font-weight:600; }
+.unit-detail select { height:32px; padding:0 26px 0 8px; border:1px solid #d7dfeb; border-radius:6px; }
+.unit-detail-title { margin:0 0 8px; font-size:13px; }
+.unit-task-list { margin:0; padding:0; list-style:none; }
+.unit-task-list li { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 2px; border-bottom:1px solid #e9edf3; font-size:13px; }
+.unit-task-list label { display:flex; align-items:center; gap:8px; }
+.unit-task-list label.is-done { color:#8995a5; text-decoration:line-through; }
+.unit-task-list button { border:0; background:none; color:#a53632; font-size:18px; }
+.unit-task-add { display:flex; gap:8px; margin-top:10px; }
+.unit-task-add input { flex:1; min-width:0; height:34px; padding:0 10px; border:1px solid #d7dfeb; border-radius:6px; }
+.unit-task-add button { padding:0 14px; border:1px solid #cfe0fa; border-radius:20px; background:#fff; color:#1764d2; font-size:12px; }
+@media (max-width:1250px) { .unit-schedule-layout { grid-template-columns:minmax(0,1fr); } }

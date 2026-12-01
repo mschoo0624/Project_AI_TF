@@ -6,3 +6,6 @@ __pycache__/
 !/tests/test_prosecution_documents.py
 !/tests/test_worklog*.py
 /worklogs.sqlite3*
+!/tests/test_unit_schedules.py
+/unit_schedules.db
+/dev.db
