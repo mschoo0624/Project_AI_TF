@@ -271,6 +271,8 @@ uv pip install --python .\.venv\Scripts\python.exe -r .\requirements.txt
 
 ## Training Recalculation
 
+화면 조회·집계의 중복 계산 방지 구조와 검증 명령은 [서비스 문서](user/app/services/README.md)를 참고하세요.
+
 Annual training results are rebuilt from source records by the service layer. The rebuild keeps obligation year separate from calendar training year, stores per-type carryover and round state separately, and writes an audit diff. It does not infer an absence from an overdue session. An absence requires a confirmer; write routes derive the actor only from a verified bearer session. Overdue sessions remain unconfirmed and appear in the training-review list.
 
 The SQLite initializer applies additive migrations and creates the status-policy table. It does not delete or reseed the active database. Admin endpoints are `POST /reservists/training/recalculate/{military_number}`, `POST /reservists/training/recalculate-all`, `GET /reservists/training/status-policies`, and `PATCH /reservists/training/status-policies/{status_key}`. The Jan 1 rollover runs through the existing scheduled background loop and has a database year marker.
