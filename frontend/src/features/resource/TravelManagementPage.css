@@ -108,3 +108,12 @@
 .rm-travel-table td:first-child small {
   font-size: 11px;
 }
+
+.rm-travel-error {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #fdecec;
+  color: #b42318;
+  font-size: 14px;
+}

@@ -24,7 +24,7 @@ from user.app.services.training import PARTIAL_HOLD
 from user.app.services.training_summary import current_year_hours, prosecution_reasons
 
 KST = timezone(timedelta(hours=9))
-STATUS_NAMES = {"active": "복무 중", "on_leave": "휴가 중", "inactive": "비활성"}
+STATUS_NAMES = {"active": "복무 중", "on_leave": "휴가 중", "inactive": "비활성", "overseas": "국외 체류", "보류": "보류"}
 POSTPONEMENT_TYPES = {"hold": "보류", "보류": "보류", "delay": "연기", "연기": "연기"}
 POSTPONEMENT_STATUSES = {"pending": "결재 대기", "approved": "승인", "rejected": "반려"}
 HELD_STATUSES = {"hold", "on_hold", "delay", "delayed", "postponed", "보류", "연기"}

@@ -1,0 +1,57 @@
+/* 부대관리 공통 스타일. 자원관리(ResourceManagement.css)의 색·간격을 따릅니다. */
+.unit-page { height:100%; min-height:0; overflow:auto; padding:24px clamp(16px,3vw,38px) 48px; color:#263248; }
+.unit-heading { display:flex; align-items:end; justify-content:space-between; gap:18px; margin-bottom:18px; }
+.unit-heading h1 { margin:4px 0 0; color:#192538; font-size:23px; font-weight: 700;}
+.unit-heading-actions { display:flex; align-items:center; gap:12px; }
+.unit-heading-actions label { display:flex; align-items:center; gap:8px; color:#657389; font-size:12px; }
+.unit-heading-actions select { height:39px; min-width:130px; padding:0 28px 0 14px; border:1px solid #dce2ed; border-radius:23px; background-color:#fff; color:#263248; }
+.unit-breadcrumb { margin:0; color:#718096; font-size:12px; }
+.unit-summary { max-width:920px; margin-bottom:20px; padding:0; }
+.rm-summary-grid .rm-summary-card { height:auto; min-height:118px; }
+.rm-summary-icon.red { color:#c43d35; background:#fff0ef; }
+.unit-card { min-width:0; padding:16px; border:1px solid #dbe0e9; border-radius:12px; background:#fff; }
+.unit-card>h2 { margin:0 0 12px; color:#192538; font-size:15px; }
+.unit-empty { margin:0; padding:24px 8px; color:#8995a5; font-size:13px; text-align:center; }
+.unit-note { margin:12px 2px 0; color:#8995a5; font-size:11px; }
+
+/* 표: 전역 table 규칙 위에 덮어씁니다. */
+.unit-table-wrap { overflow:auto; border:1px solid #dbe0e9; border-radius:12px; background:#fff; }
+.unit-table { width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
+.unit-table th { padding:10px 14px; border-bottom:1px solid #e1e6ee; background:#f7f9fc; color:#657389; font-size:12px; }
+.unit-table td { padding:12px 14px; border-top:0; border-bottom:1px solid #e9edf3; color:#344153; }
+.unit-table td.is-long { min-width:220px; white-space:normal; overflow-wrap:anywhere; }
+.unit-table tbody tr, .unit-table tbody tr:hover { background:#fff; cursor:default; }
+.unit-table tbody tr.is-clickable { cursor:pointer; }
+.unit-table tbody tr.is-clickable:hover { background:#f2f7ff; }
+.unit-table tbody tr.is-repair, .unit-table tbody tr.is-repair:hover { background:#fff8e1; }
+.unit-table tbody tr.is-disposed, .unit-table tbody tr.is-disposed:hover { background:#fff0ef; }
+.unit-table tbody tr.is-overdue, .unit-table tbody tr.is-overdue:hover { background:#fff0ef; }
+.unit-table tbody tr.is-overdue td { color:#b3342e; font-weight:600; }
+.unit-link { padding:0; border:0; background:none; color:inherit; font:inherit; font-weight:600; text-align:left; text-decoration:underline; text-underline-offset:3px; }
+
+.unit-badge { display:inline-block; padding:3px 9px; border-radius:12px; background:#f1f3f7; color:#637087; font-size:11px; font-weight:650; white-space:nowrap; }
+.unit-badge.blue { background:#eaf2ff; color:#2062d7; }
+.unit-badge.teal { background:#c8f0e9; color:#08514a; }
+.unit-badge.green { background:#e5f5ed; color:#167246; }
+.unit-badge.orange { background:#fff3dc; color:#8b5c08; }
+.unit-badge.red { background:#ffe4e1; color:#b3342e; }
+.unit-badge.purple { background:#efe9fc; color:#5b3fb0; }
+
+.unit-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+.unit-toolbar .rm-query-input { display:flex; align-items:center; width:260px; height:39px; margin-left:auto; padding:0 14px; border:1px solid #dce2ed; border-radius:23px; background:#fff; }
+.unit-filter { height:34px; padding:0 14px; border:1px solid #dce2ed; border-radius:20px; background:#fff; color:#536175; font-size:13px!important; }
+.unit-filter.is-active { border-color:#2260df; background:#2260df; color:#fff; font-weight:700; }
+
+/* 모달: 교육훈련 팝업(training-modal)과 같은 모양 */
+.rm-create-person-dialog.unit-dialog { padding:0; border:0; border-radius:14px; box-shadow:0 20px 50px rgba(19,24,32,.28); }
+.rm-create-person-dialog.unit-dialog>header { align-items:center; margin:0; padding:16px 20px; border-bottom:1px solid #e1e6ee; }
+.rm-create-person-dialog.unit-dialog>header span { display:none; }
+.rm-create-person-dialog.unit-dialog>header h2 { margin:0; color:#131820; font-size:18px; font-weight:700; }
+.rm-create-person-dialog.unit-dialog>header button { border:0; background:transparent; color:#657389; font-size:22px; }
+.rm-create-person-dialog.unit-dialog>form { padding:18px 20px 20px; }
+.rm-create-person-dialog.unit-dialog form>footer button { border-radius:20px; }
+.rm-create-person-dialog.unit-dialog .rm-create-person-grid input, .rm-create-person-dialog.unit-dialog .rm-create-person-grid select { border-radius:6px; }
+.unit-dialog .rm-create-person-grid .wide { grid-column:1 / -1; }
+.unit-dialog textarea, .unit-dialog input[type='file'] { width:100%; min-width:0; padding:8px 10px; border:1px solid #d7dfeb; border-radius:5px; background:#fff; color:#263248; font:inherit; font-size:13px; }
+.unit-dialog textarea { resize:vertical; }
+.unit-dialog button:disabled { opacity:.5; cursor:not-allowed; }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { personStatusLabel } from './personStatus'
 
 type Draft = { name: string; military_number: string; unit: string; branch: string; status: string; mobilization_status: string; position: string; specialty: string }
 type Profile = Omit<Draft, 'unit' | 'mobilization_status' | 'position' | 'specialty'> & {
@@ -48,7 +49,7 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
   }
   const field = (key: keyof Draft) => {
     const value = person[key]
-    if (!draft) return key === 'status' ? ({ active: '복무 중', on_leave: '휴가 중', inactive: '비활성' }[person.status] ?? person.status) : value || '미등록'
+    if (!draft) return key === 'status' ? personStatusLabel(person.status) : value || '미등록'
     const choices = key === 'branch' ? options?.branches
       : key === 'status' ? Object.keys(options?.statuses ?? {})
       : key === 'mobilization_status' ? options?.mobilization_statuses

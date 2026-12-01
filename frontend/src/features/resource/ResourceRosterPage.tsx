@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import PersonProfileFields from './PersonProfileFields'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
+import { personStatusLabel } from './personStatus'
 
 type Squad = {
   id: number
@@ -119,7 +120,7 @@ const rosterColumns: { key: SortKey; label: string }[] = [
   { key: 'service_year', label: '연차' }, { key: 'training_remaining', label: '훈련시간' },
 ]
 const rosterCollator = new Intl.Collator('ko', { numeric: true })
-const statusLabel = (status: string) => status === 'active' ? '복무 중' : status === 'on_leave' ? '휴가 중' : status
+const statusLabel = personStatusLabel
 
 type GroupTab = 'none' | 'year' | 'rank' | 'rankYear' | 'branch' | 'specialty'
 const groupTabs: { key: GroupTab; label: string }[] = [
@@ -400,7 +401,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     <td title={person.position ?? undefined}>{person.position ?? '—'}</td>
     <td title={squadLabel(person)}>{squadLabel(person)}</td>
     <td><span className={`rm-status ${person.status === 'active' ? 'active' : 'other'}`}>
-      {person.status === 'active' ? '복무 중' : person.status === 'on_leave' ? '휴가 중' : person.status}
+      {personStatusLabel(person.status)}
     </span></td>
     <td>{person.mobilization_status ?? '—'}</td><td>{person.service_year === null ? '—' : `${person.service_year}년차`}</td>
     <td className="rm-training-hours-cell">{person.training_hours_summary
