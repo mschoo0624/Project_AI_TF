@@ -2,6 +2,8 @@
 
 예비군 업무체계 AITF의 웹 화면입니다. React, TypeScript, Vite를 사용합니다.
 
+페이지별 상세 설명: [대시보드](src/features/dashboard/README.md), [보류·연기](src/features/review/README.md), [일일 업무일지](src/features/worklog/README.md), [고발대상자 관리·고발장 작성](src/features/prosecution/README.md).
+
 ## 개발 환경 실행 (Windows PowerShell)
 
 Node.js와 npm이 설치되어 있어야 합니다. 아래 명령은 **프로젝트 최상위 `AITF` 폴더**에서 실행합니다.

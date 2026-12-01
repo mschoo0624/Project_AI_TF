@@ -1,0 +1,5 @@
+/* 공지사항 게시판 스타일을 6칸으로 바꿉니다. */
+.unit-board .home-notice-table-head, .unit-board .home-notice-table-row { display:grid; grid-template-columns:70px 90px minmax(0,1fr) 130px 110px 110px; align-items:center; }
+.unit-board .home-notice-table-row { padding:12px 8px; }
+.unit-download { padding:5px 12px; border:1px solid #cbd9ed; border-radius:5px; background:#fff; color:#2162c7; font-size:12px!important; }
+.unit-download:hover { background:#edf4ff; }

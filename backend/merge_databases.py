@@ -1,9 +1,12 @@
-"""One-time merge of worklogs.sqlite3 and submissions.sqlite3 into the main business DB.
+"""One-time merge of the old separate SQLite files into the main business DB.
+
+Sources: worklogs.sqlite3, classifier_agent/data/submissions.sqlite3 and
+unit_schedules.db (부대 일정). Missing files are skipped.
 
 Run from backend/ with the API server stopped:
     python merge_databases.py
 
-All three files are backed up to db_backups/<timestamp>/ first. Rows are copied
+The main DB and every source are backed up to db_backups/<timestamp>/ first. Rows are copied
 with their original keys; re-running is safe (already-copied rows are skipped)
 and the transaction is rolled back if any source row differs in the target.
 The old files are left untouched; delete them once you have checked the result.
@@ -25,6 +28,7 @@ BACKEND = Path(__file__).resolve().parent
 TABLES = {
     'worklog': ('worklog_day', 'worklog_event', 'worklog_revision'),
     'submissions': ('submissions',),
+    'unit': ('unit_schedule',),
 }
 
 
@@ -69,9 +73,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--worklog', type=Path, default=BACKEND / 'worklogs.sqlite3')
     parser.add_argument('--submissions', type=Path, default=BACKEND / 'classifier_agent/data/submissions.sqlite3')
+    parser.add_argument('--unit', type=Path, default=BACKEND / 'unit_schedules.db')
     args = parser.parse_args()
     target = main_db_path()
-    sources = {'worklog': args.worklog, 'submissions': args.submissions}
+    sources = {'worklog': args.worklog, 'submissions': args.submissions, 'unit': args.unit}
     backup([target, *sources.values()], BACKEND / 'db_backups' / datetime.now().strftime('%Y%m%d-%H%M%S-%f'))
 
     init_db()
@@ -88,7 +93,7 @@ def main() -> None:
                     copy_tables(db, alias, TABLES[alias])
                 else:
                     print(f'skip    {path} (not found)')
-            for table in TABLES['worklog'] + TABLES['submissions']:
+            for table in (name for names in TABLES.values() for name in names):
                 if db.execute(f'PRAGMA main.foreign_key_check("{table}")').fetchall():
                     raise RuntimeError(f'Foreign key check failed for {table} after merge')
             db.execute('COMMIT')

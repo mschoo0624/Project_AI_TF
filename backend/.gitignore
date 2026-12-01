@@ -13,3 +13,6 @@ __pycache__/
 /db_backups/
 !/tests/conftest.py
 !/tests/test_travel_records.py
+!/tests/test_unit_schedules.py
+/unit_schedules.db
+/dev.db

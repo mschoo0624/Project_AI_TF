@@ -1,0 +1,2 @@
+.unit-equipment-table th:nth-child(3), .unit-equipment-table td:nth-child(3) { text-align:right; }
+.unit-equipment-table th:first-child { width:22%; }

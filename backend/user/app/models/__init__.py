@@ -60,3 +60,7 @@ __all__ += ["CopilotConversation", "CopilotMessage"]
 from user.app.models.travel_record import TravelRecord
 
 __all__.append("TravelRecord")
+
+from user.app.models.unit_schedule import UnitSchedule
+
+__all__.append("UnitSchedule")

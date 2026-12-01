@@ -269,7 +269,15 @@ uv pip install --python .\.venv\Scripts\python.exe -r .\requirements.txt
 
 서버가 실행된 동안 <http://127.0.0.1:8002/docs>에서 API 문서를 확인할 수 있습니다. 종료하려면 서버 터미널에서 `Ctrl + C`를 누릅니다.
 
+## 단일 업무 DB
+
+- 업무 데이터는 모두 `backend/project_ai_tf.db` 한 파일에 있습니다: 인원·편성·훈련·보류/연기·전입·고발장, 업무일지(`worklog_*`), AI 서류 제출(`submissions`), 출국자/귀국자(`travel_record`), 부대 일정(`unit_schedule`). 새 기능도 별도 SQLite 파일을 만들지 말고 `user.app.database.Base`/`get_db`를 사용합니다. 서류 원본 PDF만 `classifier_agent/data/`에 파일로 둡니다.
+- 예전 `worklogs.sqlite3`·`classifier_agent/data/submissions.sqlite3`·`unit_schedules.db`가 있으면 서버를 끈 상태에서 `backend`에서 `.\.venv\Scripts\python.exe merge_databases.py`를 한 번 실행합니다. 모든 파일을 `db_backups/<시각>/`에 백업한 뒤 행을 복사하고 검증하며, 다시 실행해도 안전합니다. 확인 후 예전 파일은 지워도 됩니다.
+- 출국자/귀국자 상태는 인원 상태와 연결됩니다: `출국자` → `overseas`(국외 체류), `보류자` → `보류` + 결재 대기 보류 신청 생성, `귀국자` → 출국 전 상태로 복원(그 사이 다른 사유로 바뀐 상태는 유지). 변경마다 권한 확인·인원 상태 변경·훈련 재계산·감사 기록을 한 트랜잭션으로 처리하고, 성공하면 업무일지에도 기록합니다.
+
 ## Training Recalculation
+
+화면 조회·집계의 중복 계산 방지 구조와 검증 명령은 [서비스 문서](user/app/services/README.md)를 참고하세요.
 
 Annual training results are rebuilt from source records by the service layer. The rebuild keeps obligation year separate from calendar training year, stores per-type carryover and round state separately, and writes an audit diff. It does not infer an absence from an overdue session. An absence requires a confirmer; write routes derive the actor only from a verified bearer session. Overdue sessions remain unconfirmed and appear in the training-review list.
 
