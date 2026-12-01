@@ -1,16 +1,15 @@
-import { useMemo } from 'react'
 import { documentTime } from './api'
 import { fieldGroups, fieldMaxLength, formatTraining, isLinkedField, textFields } from './draft'
-import { documentHtml } from './DraftDocument'
 import type { ProsecutionDraftState } from './useProsecutionDraft'
 import ProsecutionSavedDocuments from './ProsecutionSavedDocuments'
 import ProsecutionPrintDialog from './ProsecutionPrintDialog'
+import useProsecutionPdf from './useProsecutionPdf'
 import templateUrl from '../../assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf?url'
 import './prosecution.css'
 
 export default function ProsecutionDraft({ draft }: { draft: ProsecutionDraftState }) {
   const { form, saved, sources, saving, loading, generated, dirty, canSave, showTemplate, printDocument } = draft
-  const html = useMemo(() => documentHtml(form), [form])
+  const pdf = useProsecutionPdf(generated && !showTemplate ? '/prosecution-documents/preview' : null, form)
 
   return <main className="prosecution-draft">
     <header>
@@ -62,6 +61,7 @@ export default function ProsecutionDraft({ draft }: { draft: ProsecutionDraftSta
               <input value={form[key] ?? ''} readOnly={isLinkedField(key, sources, Boolean(saved))} maxLength={fieldMaxLength(key)}
                 placeholder="확인 후 입력" inputMode={key === 'birth_digits' ? 'numeric' : undefined}
                 onChange={event => draft.changeField(key, event.target.value)} />
+              {key === 'number' && !saved && <small className="prosecution-field-hint">연도별 순번 · 저장 시 확정</small>}
             </label>)}</div>
           </fieldset>)}
           {textFields.map(([key, label]) => <label key={key}>{label}
@@ -88,12 +88,17 @@ export default function ProsecutionDraft({ draft }: { draft: ProsecutionDraftSta
           </div>
         </div>
         {showTemplate ? <iframe title="고발장 원본 양식" src={templateUrl} />
-          : generated ? <iframe title="고발장 초안 미리보기" srcDoc={html} />
+          : generated ? <>
+            {pdf.loading && <p role="status" className="prosecution-draft-empty">원본 양식으로 PDF 미리보기를 만드는 중…</p>}
+            {pdf.error && <div role="alert" className="prosecution-pdf-error"><p>{pdf.error}</p><button type="button" onClick={pdf.reload}>미리보기 다시 불러오기</button></div>}
+            {pdf.url && <iframe key={pdf.url} title="고발장 초안 PDF 미리보기" src={pdf.url} />}
+          </>
             : <p className="prosecution-draft-empty">대상자를 선택하면 연동된 인원·훈련 정보로 초안이 작성됩니다. 저장된 문서는 ‘저장된 고발장’에서 열 수 있습니다.</p>}
       </section>
     </div>
     {draft.savedListOpen && <ProsecutionSavedDocuments onClose={() => draft.setSavedListOpen(false)} onOpen={draft.openSaved} onPrint={draft.printSaved} />}
-    {printDocument && <ProsecutionPrintDialog html={documentHtml(printDocument.fields)} title={printDocument.fields.name || printDocument.person_id}
+    {printDocument && <ProsecutionPrintDialog key={`${printDocument.id}:${printDocument.version}`} documentId={printDocument.id}
+      documentNumber={printDocument.fields.number} title={printDocument.fields.name || printDocument.person_id}
       savedAt={documentTime(printDocument.updated_at)} onClose={draft.closePrint} />}
   </main>
 }

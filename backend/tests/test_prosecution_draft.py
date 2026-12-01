@@ -18,6 +18,7 @@ from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
 from user.app.models.training_schedule import TrainingSchedule, TrainingSession
 from user.app.services.prosecution_draft import draft_sources
+from user.app.services.auth import get_current_user
 
 
 @pytest.fixture
@@ -136,6 +137,9 @@ def test_endpoint_handles_missing_person(db):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: models.User(
+        id=1, username='tester', unit_code='1234', is_active=True,
+    )
     with TestClient(app) as client:
         assert client.get('/reservists/missing/prosecution-draft').status_code == 404
         response = client.get(f'/reservists/{person.military_number}/prosecution-draft')

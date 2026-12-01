@@ -11,6 +11,13 @@ spec.loader.exec_module(build)
 
 
 class BuildTests(unittest.TestCase):
+    def test_prosecution_template_is_packaged_for_backend(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / 'backend'
+            build.copy_prosecution_template(target)
+            source = build.ROOT / 'frontend/src/assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf'
+            self.assertEqual((target / 'user/app/services/templates/prosecution.pdf').read_bytes(), source.read_bytes())
+
     def test_worklog_template_is_packaged_for_backend(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'backend'

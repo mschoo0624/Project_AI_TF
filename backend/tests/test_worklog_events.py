@@ -96,8 +96,12 @@ def test_full_assignment_release_records_every_person_and_excludes_noop(environm
 def test_real_prosecution_router_retries_do_not_duplicate_entry(environment):
     from user.app.api.prosecution_documents import router
     from user.app.services.prosecution_draft import draft_sources
+    from user.app.services.auth import get_current_user
     app, captured, factory = environment
     app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: models.User(
+        id=1, username='tester', unit_code='1234', is_active=True,
+    )
     with factory() as db:
         db.add_all([Education(person_id='test-001', education_year=3, training_year=2020,
                               scheduled_date=date(2020, month, 1), training_type='동원훈련Ⅱ형',
@@ -201,7 +205,7 @@ def test_supported_business_write_routes_use_actual_prefixes():
     routers = [organization.router, postponements.router, prosecution_documents.router, reservists.router,
                reservists.persons_router, squads.router, training.router, training.persons_training_router,
                training_results.router, transfers.router]
-    excluded = {'/postponements/resolve-applicant', '/postponements/verify',
+    excluded = {'/postponements/resolve-applicant', '/postponements/verify', '/prosecution-documents/preview',
                 '/reservists/training-schedules/{schedule_id}/enable-demo-early-save'}
     for router in routers:
         for route in router.routes:

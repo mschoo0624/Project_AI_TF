@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage, jsonBody, prosecutionRequest } from './api'
-import { applySources, createBlankDraft, draftSizeError, fieldsEqual, sameTraining } from './draft'
+import { applySources, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, reconcileAuthoritativeFields, sameTraining } from './draft'
 import type { DraftFields, DraftSources, SavedDocument, Target, Training } from './types'
 import type { ProsecutionQueryState } from './useProsecutionQuery'
 
@@ -23,6 +23,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   const [savedListOpen, setSavedListOpen] = useState(false)
   const [printDocument, setPrintDocument] = useState<SavedDocument | null>(null)
   const clientId = useRef('')
+  const appliedInputs = useRef<{ sources: DraftSources; selected: number[] } | null>(null)
   const saveInFlight = useRef(false)
   const generated = Boolean(form.military_number)
   const dirty = generated && (!saved || !fieldsEqual(form, saved.fields))
@@ -72,6 +73,8 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
 
   useEffect(() => {
     if (!sources || saved || saving || sources.person.military_number !== personId) return
+    if (appliedInputs.current?.sources === sources && appliedInputs.current.selected === selected) return
+    appliedInputs.current = { sources, selected }
     const records = sources.records.filter(record => selected.includes(record.id))
     setForm(current => applySources(current, sources, records))
     setDraftRecords(records)
@@ -99,6 +102,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   }
 
   const changeField = (key: string, value: string) => {
+    if (saveInFlight.current || isLinkedField(key, sources, Boolean(saved))) return
     setNotice('')
     setForm(current => ({ ...current, [key]: key === 'birth_digits' ? value.replace(/\D/g, '').slice(0, 6) : value }))
   }
@@ -111,6 +115,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
 
   const acceptSaved = (document: SavedDocument, message: string, printAfter: boolean) => {
     setSaved(document)
+    setForm(current => reconcileAuthoritativeFields(current, document.fields))
     setDraftRecords(document.training_snapshot)
     setNotice(message)
     if (printAfter) setPrintDocument(document)
@@ -139,7 +144,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
       try {
         const recovered = await prosecutionRequest<SavedDocument>(`/prosecution-documents/${saved?.id ?? clientId.current}`)
         const sameRecords = sameTraining(draftRecords, recovered.training_snapshot)
-        if (fieldsEqual(form, recovered.fields) && sameRecords) {
+        if (fieldsEqual(reconcileAuthoritativeFields(form, recovered.fields), recovered.fields) && sameRecords) {
           acceptSaved(recovered, '서버에 저장된 내용을 확인했습니다.', printAfter)
           return
         }

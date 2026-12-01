@@ -58,19 +58,21 @@ from user.app.services.training import (
 	apply_mobilization_status_change,
 )
 from user.app.services.auth import require_scheduler, require_viewer
+from user.app.services.prosecution_defaults import require_document_actor
 from user.app.services.training_recalculation import recalculate_person
 
 router = APIRouter(prefix="/reservists", tags=["reservists"])
 persons_router = APIRouter(prefix="/persons", tags=["persons"])
 
 
-@router.get("/{military_number}/prosecution-draft", dependencies=[Depends(require_viewer)])
-def prosecution_draft_sources(military_number: str, db: Session = Depends(get_db)):
+@router.get("/{military_number}/prosecution-draft")
+def prosecution_draft_sources(military_number: str, db: Session = Depends(get_db),
+		actor: User = Depends(require_document_actor)):
 	from user.app.services.prosecution_draft import draft_sources
 	person = db.get(Person, military_number)
 	if person is None:
 		raise HTTPException(404, '대상자를 찾을 수 없습니다.')
-	return draft_sources(db, person)
+	return draft_sources(db, person, unit_code=actor.unit_code)
 
 
 @router.get("/prosecution-targets", dependencies=[Depends(require_viewer)])

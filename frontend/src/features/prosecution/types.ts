@@ -18,6 +18,7 @@ export type Training = {
 
 export type DraftSources = {
   person: Target & { rank: string; reserve_unit: string }
+  document_defaults: Record<'number' | 'police' | 'commander' | 'complainant_address' | 'office_phone' | 'mobile_phone', string>
   is_target: boolean
   reasons: string[]
   records: Training[]

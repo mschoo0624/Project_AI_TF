@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from user.app.models.education import Education
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
+from user.app.services import prosecution_defaults
 from user.app.services.training import (
     UNEXCUSED_ABSENCE, _approved_excusal_record_ids, all_training_progress,
 )
@@ -25,8 +26,9 @@ def _reserve_unit(db: Session, person: Person) -> str:
     return ' > '.join(reversed(names)) or person.squad.name
 
 
-def draft_sources(db: Session, person: Person, *, today: date | None = None) -> dict:
-    today = today or date.today()
+def draft_sources(db: Session, person: Person, *, unit_code: str | None = None,
+                  today: date | None = None) -> dict:
+    today = today or prosecution_defaults.korea_today()
     targets = [row for row in all_training_progress(db, person)
                if row.get('prosecution_status') == '고발대상자']
     years = {row['service_year'] for row in targets}
@@ -65,6 +67,7 @@ def draft_sources(db: Session, person: Person, *, today: date | None = None) -> 
             'confirmed_at': confirmed_at.astimezone(timezone.utc).isoformat() if confirmed_at else None,
         })
     return {
+        'document_defaults': prosecution_defaults.document_defaults(db, unit_code=unit_code, today=today),
         'person': {'military_number': person.military_number, 'name': person.name,
                    'rank': person.rank or '', 'reserve_unit': _reserve_unit(db, person)},
         'is_target': bool(targets),

@@ -6,7 +6,9 @@ from user.app.models.annual_status import AnnualStatus
 from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
-from user.app.models.prosecution_document import ProsecutionDocument
+from user.app.models.prosecution_document import (
+    ProsecutionDocument, ProsecutionDocumentCounter, ProsecutionUnitSettings,
+)
 from user.app.models.squad import Squad
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.training_recalculation import (
@@ -35,6 +37,8 @@ __all__ = [
     "Person",
     "Postponement",
     "ProsecutionDocument",
+    "ProsecutionDocumentCounter",
+    "ProsecutionUnitSettings",
     "Squad",
     "TransferIntake",
     "TrainingCarryover",

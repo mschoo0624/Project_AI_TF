@@ -1,6 +1,9 @@
 """Complaint persistence uses synthetic records in a temporary SQLite database."""
-from datetime import date, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timezone
+import hashlib
 import json
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -14,16 +17,23 @@ from user.app.api.prosecution_documents import router
 from user.app.database import get_db
 from user.app.models.education import Education
 from user.app.models.person import Person
-from user.app.models.prosecution_document import ProsecutionDocument
+from user.app.models.prosecution_document import ProsecutionDocument, ProsecutionDocumentCounter
 from user.app.models.training_schedule import TrainingSchedule, TrainingSession
+from user.app.schemas.prosecution_document import DraftCreate
+from user.app.services import prosecution_defaults, prosecution_documents
+from user.app.services.auth import get_current_user
+from user.app.services.prosecution_defaults import korea_today
 from user.app.services.prosecution_draft import draft_sources
 
 
 @pytest.fixture
-def environment(tmp_path):
+def environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(prosecution_defaults, 'korea_today', lambda: date(2026, 12, 1))
     path = tmp_path / 'complaints.sqlite3'
     engine = create_engine(f'sqlite:///{path}', connect_args={'check_same_thread': False})
     models.Person.metadata.create_all(engine)
+    with engine.begin() as connection:
+        prosecution_defaults.seed_unit_settings(connection)
     with Session(engine) as db:
         db.add_all([
             Person(military_number='test-001', name='가상대상자', branch='육군', rank='병장',
@@ -47,6 +57,9 @@ def environment(tmp_path):
         with Session(engine) as db:
             yield db
     app.dependency_overrides[get_db] = dependency
+    app.dependency_overrides[get_current_user] = lambda: models.User(
+        id=1, username='test-reviewer', unit_code='1234', role='approver', is_active=True,
+    )
     payload = {
         'id': str(uuid4()), 'person_id': 'test-001', 'training_record_ids': ids,
         'training_snapshot': snapshot,
@@ -70,7 +83,7 @@ def test_create_list_reload_and_reopen_database(environment):
     assert client.get('/prosecution-documents/' + saved['id']).json() == saved
     listed = client.get('/prosecution-documents').json()
     assert len(listed) == 1 and listed[0]['name'] == '가상대상자'
-    assert listed[0]['document_number'] == '가상-001'
+    assert listed[0]['document_number'] == '2026-01호'
     # A new engine/session proves persistence outside the request and its connection.
     reopened = create_engine(f'sqlite:///{path}')
     with Session(reopened) as db:
@@ -78,6 +91,11 @@ def test_create_list_reload_and_reopen_database(environment):
         assert row is not None and '담당자 작성 내용' in row.fields_json
         assert db.get(Person, 'test-001').name == '가상대상자'
         assert set(db.scalars(select(Education.attendance_status))) == {'무단불참'}
+        following = prosecution_documents.create_document(
+            db, DraftCreate.model_validate({**payload, 'id': str(uuid4())}), 'test-reviewer', unit_code='1234',
+        )
+        assert following['fields']['number'] == '2026-02호'
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 2
     reopened.dispose()
 
 
@@ -160,6 +178,32 @@ def test_duplicate_create_is_idempotent_but_changed_payload_conflicts(environmen
         assert db.scalar(select(func.count()).select_from(ProsecutionDocument)) == 1
 
 
+@pytest.mark.parametrize('exclude_previous_defaults', [False, True])
+def test_legacy_creation_hash_retry_keeps_snapshot_and_missing_unit(environment, exclude_previous_defaults):
+    client, engine, _, payload, _ = environment
+    saved = client.post('/prosecution-documents', json=payload).json()
+    validated = DraftCreate.model_validate(payload)
+    fields = validated.fields
+    if exclude_previous_defaults:
+        fields = {key: value for key, value in fields.items()
+                  if key not in {'number', 'commander', 'complainant_address', 'office_phone', 'mobile_phone'}}
+    previous_content = {
+        'person_id': validated.person_id, 'fields': fields,
+        'training_record_ids': validated.training_record_ids,
+        'training_snapshot': sorted((item.model_dump() for item in validated.training_snapshot), key=lambda item: item['id']),
+    }
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        row.unit_code = None
+        row.creation_hash = hashlib.sha256(prosecution_documents._encode(previous_content).encode('utf-8')).hexdigest()
+        db.commit()
+    retried = client.post('/prosecution-documents', json=payload)
+    assert retried.status_code == 201
+    assert retried.json() == {**saved, 'unit_code': None}
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 1
+
+
 def test_changed_source_rejects_first_save_but_not_completed_request_retry(environment):
     client, engine, _, payload, _ = environment
     with Session(engine) as db:
@@ -229,3 +273,143 @@ def test_identity_immutable_and_missing_document_is_404(environment):
     assert client.put('/prosecution-documents/' + saved['id'], json={'fields': fields, 'version': 1}).status_code == 422
     assert client.get('/prosecution-documents/' + str(uuid4())).status_code == 404
     assert client.get('/prosecution-documents/not-a-uuid').status_code == 422
+
+
+def test_common_fields_are_server_owned_and_retries_ignore_preview_values(environment):
+    client, engine, _, payload, _ = environment
+    expected = {
+        'commander': '김민준', 'complainant_address': '전남광주 북구 설죽로 447',
+        'office_phone': '062-1231-2312', 'mobile_phone': '010-1231-2312', 'police': '광주북부경찰서',
+    }
+    payload['fields'].update({key: '임의 변경' for key in expected})
+    saved = client.post('/prosecution-documents', json=payload).json()
+    assert {key: saved['fields'][key] for key in expected} == expected
+    assert saved['fields']['number'] == '2026-01호'
+    # Refreshing a preview, crossing a year, or receiving server-populated fields
+    # must not turn a response-loss retry into a second save or a conflict.
+    retried = {**payload, 'fields': {**saved['fields'], 'number': '2027-02호'}}
+    response = client.post('/prosecution-documents', json=retried)
+    assert response.status_code == 201 and response.json() == saved
+    updated = client.put('/prosecution-documents/' + saved['id'], json={
+        'version': 1, 'fields': {**payload['fields'], 'number': '2027-99호', 'reason': '수정'},
+    })
+    assert updated.status_code == 200
+    assert updated.json()['fields']['number'] == '2026-01호'
+    assert {key: updated.json()['fields'][key] for key in expected} == expected
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 1
+    following = client.post('/prosecution-documents', json={**payload, 'id': str(uuid4())})
+    assert following.json()['fields']['number'] == '2026-02호'
+
+
+def test_preview_does_not_reserve_number_or_create_counter(environment):
+    client, engine, _, payload, _ = environment
+    with Session(engine) as db:
+        person = db.get(Person, payload['person_id'])
+        for _ in range(3):
+            preview = draft_sources(db, person, unit_code='1234')['document_defaults']
+            assert preview['number'] == '2026-01호'
+            assert preview['commander'] == '김민준'
+            assert preview['complainant_address'] == '전남광주 북구 설죽로 447'
+            assert preview['office_phone'] == '062-1231-2312'
+            assert preview['mobile_phone'] == '010-1231-2312'
+        assert db.scalar(select(func.count()).select_from(ProsecutionDocumentCounter)) == 0
+    assert client.post('/prosecution-documents', json=payload).json()['fields']['number'] == '2026-01호'
+    with Session(engine) as db:
+        assert draft_sources(db, db.get(Person, payload['person_id']))['document_defaults']['number'] == '2026-02호'
+
+
+def test_annual_sequence_rolls_at_korean_midnight_and_retry_keeps_original(environment, monkeypatch):
+    client, engine, _, payload, _ = environment
+    instant = datetime(2026, 12, 31, 14, 59, 59, tzinfo=timezone.utc)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return instant.astimezone(tz)
+    # Restore the real date conversion while controlling its UTC instant.
+    monkeypatch.setattr(prosecution_defaults, 'korea_today', korea_today)
+    monkeypatch.setattr(prosecution_defaults, 'datetime', Clock)
+    first = client.post('/prosecution-documents', json=payload).json()
+    assert first['fields']['number'] == '2026-01호'
+    instant = datetime(2026, 12, 31, 15, 0, tzinfo=timezone.utc)
+    with Session(engine) as db:
+        assert draft_sources(db, db.get(Person, payload['person_id']))['document_defaults']['number'] == '2027-01호'
+    second = client.post('/prosecution-documents', json={**payload, 'id': str(uuid4())}).json()
+    third = client.post('/prosecution-documents', json={**payload, 'id': str(uuid4())}).json()
+    assert second['fields']['number'] == '2027-01호'
+    assert third['fields']['number'] == '2027-02호'
+    assert client.post('/prosecution-documents', json=payload).json() == first
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 1
+        assert db.get(ProsecutionDocumentCounter, 2027).last_number == 2
+
+
+def test_failed_save_rolls_back_allocated_number(environment, monkeypatch):
+    client, engine, _, payload, _ = environment
+    with Session(engine) as db:
+        def fail_commit():
+            raise RuntimeError('synthetic save failure')
+        monkeypatch.setattr(db, 'commit', fail_commit)
+        with pytest.raises(RuntimeError, match='synthetic save failure'):
+            prosecution_documents.create_document(db, DraftCreate.model_validate(payload), 'tester', unit_code='1234')
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ProsecutionDocumentCounter)) == 0
+        assert db.scalar(select(func.count()).select_from(ProsecutionDocument)) == 0
+    saved = client.post('/prosecution-documents', json=payload)
+    assert saved.status_code == 201 and saved.json()['fields']['number'] == '2026-01호'
+
+
+@pytest.mark.parametrize('same_identifier,workers', [(False, 6), (True, 2)])
+def test_concurrent_saves_allocate_unique_numbers_and_duplicate_retry_does_not_consume(
+        environment, monkeypatch, same_identifier, workers):
+    _, engine, _, payload, _ = environment
+    ready = Barrier(workers)
+    allocate = prosecution_documents.allocate_document_number
+    def allocate_after_readers(db):
+        ready.wait(timeout=10)
+        return allocate(db)
+    monkeypatch.setattr(prosecution_documents, 'allocate_document_number', allocate_after_readers)
+    def create(_):
+        request = payload if same_identifier else {**payload, 'id': str(uuid4())}
+        with Session(engine) as db:
+            return prosecution_documents.create_document(db, DraftCreate.model_validate(request), 'tester', unit_code='1234')
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        saved = list(pool.map(create, range(workers)))
+    expected_count = 1 if same_identifier else workers
+    assert {item['fields']['number'] for item in saved} == {
+        f'2026-{number:02d}호' for number in range(1, expected_count + 1)
+    }
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == expected_count
+        assert db.scalar(select(func.count()).select_from(ProsecutionDocument)) == expected_count
+    if same_identifier:
+        assert saved[0] == saved[1]
+
+
+def test_legacy_numbers_seed_counter_and_saved_common_snapshot_changes_only_on_edit(environment):
+    client, engine, _, payload, _ = environment
+    saved = client.post('/prosecution-documents', json=payload).json()
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        old_fields = {**saved['fields'], 'number': '2026-99호', 'commander': '이전 이름',
+                      'complainant_address': '이전 주소', 'office_phone': '이전 사무실', 'mobile_phone': '이전 휴대폰'}
+        row.fields_json = json.dumps(old_fields, ensure_ascii=False)
+        # Simulate a database created before the annual counter existed.
+        db.delete(db.get(ProsecutionDocumentCounter, 2026))
+        db.commit()
+    before = client.get('/prosecution-documents/' + saved['id']).json()
+    assert before['fields'] == old_fields
+    with Session(engine) as db:
+        assert draft_sources(db, db.get(Person, payload['person_id']))['document_defaults']['number'] == '2026-100호'
+        assert db.get(ProsecutionDocumentCounter, 2026) is None
+    following = client.post('/prosecution-documents', json={**payload, 'id': str(uuid4())})
+    assert following.json()['fields']['number'] == '2026-100호'
+    assert client.get('/prosecution-documents/' + saved['id']).json()['fields'] == old_fields
+    updated = client.put('/prosecution-documents/' + saved['id'], json={'version': 1, 'fields': old_fields})
+    assert updated.status_code == 200 and updated.json()['fields']['number'] == '2026-99호'
+    assert updated.json()['fields']['commander'] == '김민준'
+    assert updated.json()['fields']['complainant_address'] == '전남광주 북구 설죽로 447'
+    assert updated.json()['fields']['office_phone'] == '062-1231-2312'
+    assert updated.json()['fields']['mobile_phone'] == '010-1231-2312'
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 100

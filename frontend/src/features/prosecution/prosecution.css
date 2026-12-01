@@ -50,6 +50,7 @@
 .prosecution-draft-editor fieldset { min-width:0; margin:12px 0; padding:12px; border:1px solid var(--prosecution-line); border-radius:6px; background:#fff; }
 .prosecution-draft-editor legend { padding:0 5px; color:#35445a; font-size:13px; font-weight:600; }
 .prosecution-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; }
+.prosecution-field-hint { color:#697a90; font-size:11px; }
 .prosecution-draft-editor .prosecution-training-choice { flex-direction:row; align-items:flex-start; gap:8px; padding:8px; margin:0; border-bottom:1px solid #e9eef5; }
 .prosecution-draft-editor .prosecution-training-choice:last-child { border-bottom:0; }
 .prosecution-training-choice:hover { background:#f5f9ff; }
@@ -64,6 +65,13 @@
 .prosecution-preview-toolbar small { display:block; margin-top:5px; color:#697a90; font-size:11px; }
 .prosecution-draft-preview iframe { display:block; flex:1; width:100%; min-height:0; border:0; background:#fff; }
 .prosecution-draft-empty { display:grid; flex:1; place-items:center; margin:0; padding:25px; background:#fff; color:#66768a; text-align:center; }
+.prosecution-pdf-error { display:flex; flex:1; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:25px; background:#fff; color:#a52a2a; text-align:center; }
+.prosecution-pdf-error p { white-space:pre-wrap; overflow-wrap:anywhere; }
+.prosecution-print-actions { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.prosecution-print-actions button+button { margin-left:0; }
+.prosecution-pdf-download { display:inline-block; padding:8px 13px; border:1px solid #cbd7e8; border-radius:7px; background:#fff; color:#25476a; text-decoration:none; white-space:nowrap; }
+.prosecution-pdf-download:hover { border-color:#a6c2e3; background:#f0f5fc; }
+.prosecution-pdf-download:focus-visible { outline:2px solid var(--prosecution-blue,#087af4); outline-offset:1px; }
 .prosecution-save-notice { flex:none; padding:10px 13px; margin:0 0 13px; border:1px solid #b6d8c7; border-radius:6px; background:#f0faf4; color:#226243; }
 .prosecution-modal { width:min(94vw,1100px); max-height:92vh; padding:0; border:1px solid #cbd1d8; border-radius:8px; background:#fff; color:#192638; font-size:12px; box-shadow:0 20px 70px #152d4a55; }
 .prosecution-modal[open] { display:flex; flex-direction:column; }

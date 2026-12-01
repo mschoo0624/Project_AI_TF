@@ -66,7 +66,10 @@ function VisualBar({ summary, size }: { summary: TrainingHoursSummary; size: Pro
     aria-label={ariaLabel}
   >
     {needsReview(summary) ? <span className="training-hours-review-fill" /> : showProgressScale
-      ? <span className="training-hours-progress-marker" aria-hidden="true" />
+      ? <>
+        <span className="training-hours-year-fill" style={{ width: `${progressPercent}%` }} aria-hidden="true" />
+        <span className="training-hours-progress-marker" aria-hidden="true" />
+      </>
       : <>
         {segments.map(([kind, hours]) => hours > 0 && <span
           key={kind}

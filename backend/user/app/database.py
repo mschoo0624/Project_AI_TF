@@ -37,6 +37,9 @@ def init_db() -> None:
     }
     audit_columns = {column["name"] for column in inspect(engine).get_columns("audit_log")}
     copilot_message_columns = {column["name"] for column in inspect(engine).get_columns("copilot_message")}
+    prosecution_document_columns = {
+        column["name"] for column in inspect(engine).get_columns("prosecution_document")
+    }
     transfer_intake_columns = {
         column["name"] for column in inspect(engine).get_columns("transfer_intake")
     }
@@ -47,6 +50,10 @@ def init_db() -> None:
         column["name"]: column for column in inspect(engine).get_columns("training_result_batch")
     }
     with engine.begin() as connection:
+        if "unit_code" not in prosecution_document_columns:
+            connection.execute(text("ALTER TABLE prosecution_document ADD COLUMN unit_code VARCHAR(20)"))
+        from user.app.services.prosecution_defaults import seed_unit_settings
+        seed_unit_settings(connection)
         if "is_active" not in user_columns:
             connection.execute(text("ALTER TABLE app_user ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
         if "unit_code" not in user_columns:

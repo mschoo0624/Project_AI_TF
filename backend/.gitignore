@@ -4,6 +4,9 @@ __pycache__/
 /tests/*
 !/tests/test_prosecution_draft.py
 !/tests/test_prosecution_documents.py
+!/tests/test_prosecution_pdf.py
+!/tests/test_prosecution_pdf_api.py
+!/tests/test_prosecution_unit_settings.py
 !/tests/test_prosecution_target_queries.py
 !/tests/test_training_query_reuse.py
 !/tests/test_training_list_queries.py

@@ -61,6 +61,13 @@ def copy_worklog_template(target):
     shutil.copy2(source, destination)
 
 
+def copy_prosecution_template(target):
+    source = ROOT / 'frontend/src/assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf'
+    destination = target / 'user/app/services/templates/prosecution.pdf'
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+
+
 def main():
     if sys.platform != 'win32':
         raise SystemExit('This build targets the existing Windows development PC.')
@@ -91,6 +98,7 @@ def main():
     excluded = [p.relative_to(public).as_posix() for p in public.rglob('*') if p.is_file() and p.relative_to(public).as_posix() not in included]
     target = resources / 'backend'
     copy_worklog_template(target)
+    copy_prosecution_template(target)
     # Package allowlist: no legacy agent, evaluation runs, source DBs, venvs or caches.
     patterns = {
         'user': ['**/*.py'],
