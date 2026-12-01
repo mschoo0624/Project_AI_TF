@@ -99,7 +99,7 @@ else {
     fs.rmSync(data, { recursive: true, force: true });
     fs.cpSync(path.join(bundle, 'seed'), data, { recursive: true });
     const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    const restored = ['business.sqlite3', 'classifier/submissions.sqlite3'].filter(name => fs.existsSync(path.join(bundle, 'seed', name)))
+    const restored = ['business.sqlite3'].filter(name => fs.existsSync(path.join(bundle, 'seed', name)))
       .every(name => digest(path.join(bundle, 'seed', name)) === digest(path.join(data, name)));
     if (!restored) throw new Error('시연 DB 초기 상태 복원에 실패했습니다.');
     await progress(20, '초기 데이터 복원 완료');

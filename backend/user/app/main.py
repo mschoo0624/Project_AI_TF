@@ -23,6 +23,7 @@ from user.app.api.training import (
 )
 from user.app.api.training_results import router as training_results_router
 from user.app.api.transfers import router as transfers_router
+from user.app.api.travel import router as travel_router
 from user.app.copilot import llm as copilot_llm
 from user.app.copilot.router import router as copilot_router
 from classifier_agent.API import router as classifier_router, start_analysis_service, stop_analysis_service
@@ -55,6 +56,7 @@ app.include_router(worklogs_router)
 app.include_router(training_router)
 app.include_router(persons_training_router)
 app.include_router(transfers_router)
+app.include_router(travel_router)
 app.include_router(copilot_router)
 app.include_router(classifier_router, prefix="/classifier-api", tags=["classifier"])
 app.include_router(rag_server.router, prefix="/rag-api", tags=["rag"])

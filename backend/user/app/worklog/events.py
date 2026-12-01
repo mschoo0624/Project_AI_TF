@@ -17,6 +17,7 @@ from user.app.models.prosecution_document import ProsecutionDocument
 from user.app.models.training_schedule import TrainingSchedule
 from user.app.models.training_recalculation import TrainingStatusPolicy, TrainingYearResult
 from user.app.models.transfer_intake import TransferIntake
+from user.app.models.travel_record import TravelRecord
 from user.app.services.auth import resolve_session
 from user.app.worklog.classification import postponement_label
 
@@ -37,6 +38,8 @@ _ROUTES = [
     ('POST', r'/transfers', 'transfer_in', 'submit', '전입 접수'),
     ('PATCH', r'/transfers/(?P<id>\d+)/confirm', 'transfer_in', 'confirm', '전입 승인'),
     ('PATCH', r'/transfers/(?P<id>\d+)/reject', 'transfer_in', 'reject', '전입 반려'),
+    ('POST', r'/travel-records', 'travel', 'create', '출입국 기록 등록'),
+    ('PATCH', r'/travel-records/(?P<id>\d+)/status', 'travel', 'status', '출입국 상태 변경'),
     ('POST', r'/postponements', 'postponement', 'submit', '보류·연기 신청 등록'),
     ('PATCH', r'/postponements/(?P<id>\d+)', 'postponement', 'update', '보류·연기 신청 수정'),
     ('PATCH', r'/postponements/(?P<id>\d+)/approve', 'postponement', 'approve', '보류·연기 승인'),
@@ -111,6 +114,8 @@ LABELS = {
     'enabled': '사용 여부', 'prosecution_kind': '고발 구분',
     'applicant_name': '신청자 성명', 'verification_result': '검증 결과', 'application_type': '신청 유형',
     'origin_type': '출신 구분', 'notes': '훈련 비고',
+    'country': '출국 국가', 'departure_date': '출국일', 'expected_return_date': '귀국 예정일',
+    'actual_return_date': '실제 귀국일',
 }
 
 
@@ -167,6 +172,12 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
             if row:
                 fields = json.loads(row.fields_json)
                 entities[f'고발장 {row.id}'] = {'version': row.version, 'number': fields.get('number', '')}
+                numbers.add(row.person_id)
+        elif category == 'travel':
+            row = db.get(TravelRecord, int(identifier)) if str(identifier or '').isdigit() else None
+            if row:
+                entities[f'출입국 {row.id}'] = _values(row, ('country', 'departure_date', 'expected_return_date',
+                                                            'actual_return_date', 'status'))
                 numbers.add(row.person_id)
         elif category == 'organization':
             for row in db.scalars(select(OrganizationNode)).all():

@@ -21,6 +21,13 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
+def main_db_path() -> Path:
+    """File behind the business engine; the worklog and classifier stores share it."""
+    if engine.url.get_backend_name() != "sqlite" or not engine.url.database or engine.url.database == ":memory:":
+        raise RuntimeError("Shared stores need a file-based SQLite DATABASE_URL")
+    return Path(engine.url.database)
+
+
 def init_db() -> None:
     """Import models and create any missing SQLite tables."""
     from user.app import models  # noqa: F401

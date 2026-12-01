@@ -1,8 +1,22 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import { apiBase, authenticatedFetch } from '../training/auth'
 import './TravelManagementPage.css'
 
 type TravelStatus = '출국자' | '보류자' | '귀국자'
+
+type TravelRecordResponse = {
+  id: number
+  military_number: string
+  name: string
+  country: string
+  departure_date: string
+  expected_return_date: string | null
+  actual_return_date: string | null
+  status: TravelStatus
+  person_status: string
+  hold_postponement_id: number | null
+}
 
 type TravelRecord = {
   id: number
@@ -13,18 +27,23 @@ type TravelRecord = {
   expectedReturnDate: string
   actualReturnDate: string
   status: TravelStatus
+  holdPostponementId: number | null
 }
 
-const initialRecords: TravelRecord[] = [
-  { id: 1, name: '김민준', serviceNumber: '24-1024', country: '미국', departureDate: '2026-03-12', expectedReturnDate: '2026-12-20', actualReturnDate: '', status: '출국자' },
-  { id: 2, name: '이서준', serviceNumber: '23-0815', country: '일본', departureDate: '2025-11-02', expectedReturnDate: '2026-11-15', actualReturnDate: '2026-11-14', status: '귀국자' },
-  { id: 3, name: '박지훈', serviceNumber: '24-0318', country: '독일', departureDate: '2026-01-10', expectedReturnDate: '2027-01-05', actualReturnDate: '', status: '출국자' },
-  { id: 4, name: '최도윤', serviceNumber: '22-1142', country: '캐나다', departureDate: '2025-10-01', expectedReturnDate: '2026-10-10', actualReturnDate: '2026-10-08', status: '귀국자' },
-  { id: 5, name: '정하준', serviceNumber: '24-0671', country: '호주', departureDate: '2026-06-18', expectedReturnDate: '2026-12-30', actualReturnDate: '', status: '출국자' },
-  { id: 6, name: '윤서연', serviceNumber: '23-0922', country: '영국', departureDate: '2025-12-01', expectedReturnDate: '2026-12-05', actualReturnDate: '', status: '보류자' },
-]
+const toRecord = (item: TravelRecordResponse): TravelRecord => ({
+  id: item.id, name: item.name, serviceNumber: item.military_number, country: item.country,
+  departureDate: item.departure_date, expectedReturnDate: item.expected_return_date ?? '',
+  actualReturnDate: item.actual_return_date ?? '', status: item.status, holdPostponementId: item.hold_postponement_id,
+})
 
-const today = '2026-11-30'
+const errorDetail = async (response: Response, fallback: string) => {
+  try {
+    const body = await response.json() as { detail?: unknown }
+    return typeof body.detail === 'string' ? body.detail : fallback
+  } catch { return fallback }
+}
+
+const koreaToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)
 const dateDiffInclusive = (start: string, end: string) => {
   if (!start || !end) return 0
   const from = new Date(`${start}T00:00:00`).getTime()
@@ -33,8 +52,17 @@ const dateDiffInclusive = (start: string, end: string) => {
 }
 const formatDate = (value: string) => value ? value.replaceAll('-', '.') : '—'
 
-export default memo(function TravelManagementPage() {
-  const [records, setRecords] = useState(initialRecords)
+export default memo(function TravelManagementPage({ revision = 0, onDataChanged }: {
+  revision?: number
+  onDataChanged?: () => void
+} = {}) {
+  const today = koreaToday()
+  const [records, setRecords] = useState<TravelRecord[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [savingId, setSavingId] = useState<number | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState('')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('전체')
   const [countryFilter, setCountryFilter] = useState('전체')
@@ -44,8 +72,35 @@ export default memo(function TravelManagementPage() {
     expectedReturnDate: '', actualReturnDate: '',
   })
 
-  const updateStatus = (id: number, status: TravelStatus) => {
-    setRecords(current => current.map(record => record.id === id ? { ...record, status } : record))
+  useEffect(() => {
+    const controller = new AbortController()
+    authenticatedFetch(`${apiBase()}/travel-records`, { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error(await errorDetail(response, '출입국 기록을 불러오지 못했습니다.'))
+        return response.json() as Promise<TravelRecordResponse[]>
+      })
+      .then(items => { setRecords(items.map(toRecord)); setError('') })
+      .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)) })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [revision])
+
+  const updateStatus = async (id: number, status: TravelStatus) => {
+    setSavingId(id)
+    setError('')
+    try {
+      const response = await authenticatedFetch(`${apiBase()}/travel-records/${id}/status`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }),
+      })
+      if (!response.ok) throw new Error(await errorDetail(response, '상태를 변경하지 못했습니다.'))
+      const saved = toRecord(await response.json() as TravelRecordResponse)
+      setRecords(current => current.map(record => record.id === id ? saved : record))
+      onDataChanged?.()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setSavingId(null)
+    }
   }
   const { rows, countries, overseasCount, returnedCount, nearLimitCount, holdCount } = useMemo(() => {
     const countries = new Set<string>()
@@ -69,7 +124,7 @@ export default memo(function TravelManagementPage() {
     rows.sort((a, b) => Number(a.hasReturned) - Number(b.hasReturned)
       || b.departureDate.localeCompare(a.departureDate))
     return { rows, countries: ['전체', ...countries], overseasCount, returnedCount, nearLimitCount, holdCount }
-  }, [records])
+  }, [records, today])
   const filteredRecords = useMemo(() => {
     const search = query.toLowerCase()
     return rows.filter(record =>
@@ -95,11 +150,32 @@ export default memo(function TravelManagementPage() {
     URL.revokeObjectURL(url)
   }
 
-  const submitRecord = (event: FormEvent<HTMLFormElement>) => {
+  const closeForm = () => { setShowForm(false); setFormError('') }
+
+  const submitRecord = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    setRecords(current => [{ ...draft, id: Math.max(0, ...current.map(record => record.id)) + 1, status: draft.actualReturnDate ? '귀국자' : '출국자' }, ...current])
-    setShowForm(false)
-    setDraft({ name: '', serviceNumber: '', country: '미국', departureDate: today, expectedReturnDate: '', actualReturnDate: '' })
+    setSubmitting(true)
+    setFormError('')
+    try {
+      const response = await authenticatedFetch(`${apiBase()}/travel-records`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          military_number: draft.serviceNumber.trim(), name: draft.name.trim(), country: draft.country,
+          departure_date: draft.departureDate, expected_return_date: draft.expectedReturnDate || null,
+          actual_return_date: draft.actualReturnDate || null,
+        }),
+      })
+      if (!response.ok) throw new Error(await errorDetail(response, '출입국 기록을 등록하지 못했습니다.'))
+      const saved = toRecord(await response.json() as TravelRecordResponse)
+      setRecords(current => [saved, ...current])
+      closeForm()
+      setDraft({ name: '', serviceNumber: '', country: '미국', departureDate: koreaToday(), expectedReturnDate: '', actualReturnDate: '' })
+      onDataChanged?.()
+    } catch (reason) {
+      setFormError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return <main className="rm-travel-page">
@@ -139,8 +215,9 @@ export default memo(function TravelManagementPage() {
     <section className="rm-travel-table-card">
       <div className="rm-travel-table-heading">
         <h2>출입국 기록</h2>
-        <span>상태는 표에서 바로 변경할 수 있습니다 · {records.length}건</span>
+        <span>상태 변경은 인원 상태·보류 신청·훈련 집계에 바로 반영됩니다 · {records.length}건</span>
       </div>
+      {error && <p role="alert" className="rm-travel-error">{error}</p>}
       <div className="rm-travel-table-scroll">
         <table className="rm-travel-table">
           <thead><tr>
@@ -157,11 +234,12 @@ export default memo(function TravelManagementPage() {
                 <td>{record.hasReturned ? '' : formatDate(record.expectedReturnDate)}</td>
                 <td>{formatDate(record.actualReturnDate)}</td>
                 <td><strong className="rm-travel-days">{days}일</strong></td>
-                <td>{status === '귀국자' ? '귀국 처리' : status === '보류자' ? '훈련 보류' : '훈련 연기'}</td>
+                <td>{status === '귀국자' ? '귀국 처리' : status === '보류자' ? (record.holdPostponementId ? '훈련 보류 · 결재 연동' : '훈련 보류') : '훈련 연기'}</td>
                 <td>
                   <label className={`rm-travel-status-control ${status === '귀국자' ? 'is-returned' : status === '보류자' ? 'is-hold' : 'is-abroad'}`}>
                     <span className="sr-only">{record.name} 상태 변경</span>
-                    <select aria-label={`${record.name} 관리 상태 변경`} value={status} onChange={event => updateStatus(record.id, event.target.value as TravelStatus)}>
+                    <select aria-label={`${record.name} 관리 상태 변경`} value={status} disabled={savingId === record.id}
+                      onChange={event => void updateStatus(record.id, event.target.value as TravelStatus)}>
                       <option value="출국자">출국자</option><option value="보류자">보류자</option><option value="귀국자">귀국자</option>
                     </select>
                     <span aria-hidden="true">⌄</span>
@@ -169,21 +247,21 @@ export default memo(function TravelManagementPage() {
                 </td>
               </tr>
             })}
-            {filteredRecords.length === 0 && <tr><td colSpan={8} className="rm-travel-empty">검색 조건에 맞는 기록이 없습니다.</td></tr>}
+            {filteredRecords.length === 0 && <tr><td colSpan={8} className="rm-travel-empty">{loading ? '불러오는 중…' : records.length === 0 ? '등록된 출입국 기록이 없습니다.' : '검색 조건에 맞는 기록이 없습니다.'}</td></tr>}
           </tbody>
         </table>
       </div>
     </section>
 
     <aside className="rm-travel-guideline">
-      <div><strong>365일 기준 안내</strong><p>출국일과 귀국일 모두 해외 체류일수에 포함됩니다. 국내 체류가 14일 이내인 재출국은 체류 기간이 이어지는 것으로 계산하며, 365일 이상 연속 해외 체류 시 보류자 전환 여부를 검토합니다. 관리 상태는 담당자가 직접 변경할 수 있습니다.</p></div>
-      <small>※ 화면 확인용 예시 데이터입니다. 실제 행정 처리 전 관련 규정과 연동 데이터를 확인하세요.</small>
+      <div><strong>365일 기준 안내</strong><p>출국일과 귀국일 모두 해외 체류일수에 포함됩니다. 국내 체류가 14일 이내인 재출국은 체류 기간이 이어지는 것으로 계산하며, 365일 이상 연속 해외 체류 시 보류자 전환 여부를 검토합니다. 보류자로 바꾸면 보류자/연기자 화면에 결재 대기 보류 신청이 생성되고, 귀국자로 바꾸면 출국 전 인원 상태로 돌아갑니다.</p></div>
+      <small>※ 실제 행정 처리 전 관련 규정을 확인하세요.</small>
     </aside>
 
-    {showForm && <div className="rm-travel-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowForm(false) }}>
+    {showForm && <div className="rm-travel-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) closeForm() }}>
       <section className="rm-travel-modal" role="dialog" aria-modal="true" aria-labelledby="rm-travel-modal-title">
-        <header><div><p>출입국 관리</p><h2 id="rm-travel-modal-title">출입국 기록 등록</h2></div><button type="button" aria-label="닫기" onClick={() => setShowForm(false)}>×</button></header>
-        <form onSubmit={submitRecord}>
+        <header><div><p>출입국 관리</p><h2 id="rm-travel-modal-title">출입국 기록 등록</h2></div><button type="button" aria-label="닫기" onClick={closeForm}>×</button></header>
+        <form onSubmit={event => void submitRecord(event)}>
           <div className="rm-travel-form-grid">
             <label>이름<input required value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} placeholder="홍길동" /></label>
             <label>군번<input required value={draft.serviceNumber} onChange={event => setDraft({ ...draft, serviceNumber: event.target.value })} placeholder="24-0000" /></label>
@@ -192,7 +270,8 @@ export default memo(function TravelManagementPage() {
             <label>귀국 예정일<input required type="date" value={draft.expectedReturnDate} onChange={event => setDraft({ ...draft, expectedReturnDate: event.target.value })} /></label>
             <label>실제 귀국일 <small>미귀국 상태라면 비워두세요.</small><input type="date" value={draft.actualReturnDate} onChange={event => setDraft({ ...draft, actualReturnDate: event.target.value })} /></label>
           </div>
-          <footer><button type="button" onClick={() => setShowForm(false)}>취소</button><button type="submit">기록 추가</button></footer>
+          {formError && <p role="alert" className="rm-travel-error">{formError}</p>}
+          <footer><button type="button" onClick={closeForm}>취소</button><button type="submit" disabled={submitting}>{submitting ? '등록 중…' : '기록 추가'}</button></footer>
         </form>
       </section>
     </div>}

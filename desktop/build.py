@@ -130,16 +130,17 @@ def main():
     snapshot(backend / 'project_ai_tf.db', seed / 'business.sqlite3')
     classifier = backend / 'classifier_agent/data'
     (seed / 'classifier').mkdir(parents=True)
-    if (classifier / 'submissions.sqlite3').exists():
-        snapshot(classifier / 'submissions.sqlite3', seed / 'classifier/submissions.sqlite3')
-        with closing(sqlite3.connect(seed / 'classifier/submissions.sqlite3')) as db:
-            for (identifier,) in db.execute('SELECT id FROM submissions'):
-                if Path(identifier).name != identifier:
-                    raise RuntimeError('Unsafe submission ID')
-                pdf = classifier / (identifier + '.pdf')
-                if not pdf.exists():
-                    raise RuntimeError(f'Submission original PDF missing: {identifier}')
-                shutil.copy2(pdf, seed / 'classifier' / pdf.name)
+    # Submission rows live in the business DB; only their original PDFs are separate files.
+    with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
+        has_submissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='submissions'").fetchone()
+        identifiers = [row[0] for row in db.execute('SELECT id FROM submissions')] if has_submissions else []
+    for identifier in identifiers:
+        if Path(identifier).name != identifier:
+            raise RuntimeError('Unsafe submission ID')
+        pdf = classifier / (identifier + '.pdf')
+        if not pdf.exists():
+            raise RuntimeError(f'Submission original PDF missing: {identifier}')
+        shutil.copy2(pdf, seed / 'classifier' / pdf.name)
     config = {'python': str(backend / '.venv/Scripts/python.exe'), 'ollama': shutil.which('ollama'),
               'classifierModel': 'qwen3:4b-instruct', 'chatModel': 'qwen2.5:7b'}
     local = DESKTOP / 'runtime.local.json'
@@ -155,7 +156,7 @@ def main():
     for name in ('processed/laws.jsonl', 'index/embeddings.npy', 'index/index_info.json'):
         if not (target / 'RAG/data' / name).exists():
             raise RuntimeError(f'RAG data missing: resources/backend/RAG/data/{name}')
-    manifest = {'builtAt': stamp, 'initialState': 'snapshot of current business and classifier databases',
+    manifest = {'builtAt': stamp, 'initialState': 'snapshot of the business database (includes classifier submissions)',
                 'includedPublicFiles': included, 'excludedPublicFiles': excluded, 'warnings': warnings}
     (resources / 'build-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     out = ROOT / 'dist-desktop' / stamp
