@@ -1,0 +1,19 @@
+"""Keep unit/API tests independent of running Ollama and business servers."""
+
+import urllib.request
+
+import httpx
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def block_live_http(monkeypatch):
+    def reject(*args, **kwargs):
+        pytest.fail("Live HTTP is disabled in tests; supply a mock response or an in-process TestClient.")
+
+    async def reject_async(*args, **kwargs):
+        reject()
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reject)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject_async)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", reject)

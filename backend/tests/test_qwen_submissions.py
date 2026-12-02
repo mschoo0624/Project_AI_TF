@@ -11,6 +11,7 @@ from backend.classifier_agent import API as api
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv('CLASSIFIER_DATA_DIR', str(tmp_path/'store'))
+    monkeypatch.setenv('WORKLOG_DB_PATH', str(tmp_path/'worklogs.sqlite3'))
     def extract(path, application_type, **kwargs):
         assert Path(path).read_bytes() == b'%PDF-fixture'
         return {'application_type': application_type, 'document_id': 'fixture', 'fields': {},
@@ -91,6 +92,8 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
     rag.start_loading = lambda: None
     monkeypatch.setitem(sys.modules, 'RAG.legalrag.server', rag)
     main = importlib.import_module('user.app.main')
+    monkeypatch.setattr(main.copilot_llm, 'warm_up', lambda: None)
+    monkeypatch.setattr('user.app.worklog.middleware.capture_state', lambda *args: None)
     for name in ('init_db', 'initialize_prediction_cache', 'initialize_attendance_cache', '_reconcile_due_training_records'):
         monkeypatch.setattr(main, name, lambda: None)
     pending = enqueue(client)
@@ -216,6 +219,7 @@ def test_wrong_person_and_failed_extraction_cleanup(client, monkeypatch):
 
 
 def test_business_link_and_decision_are_persisted(client, monkeypatch):
+    import httpx
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
     from sqlalchemy import create_engine
     from sqlalchemy.orm import Session
@@ -231,13 +235,19 @@ def test_business_link_and_decision_are_persisted(client, monkeypatch):
         service = FastAPI(); service.include_router(business.router)
         service.dependency_overrides[get_db] = lambda: db
         monkeypatch.setattr(business, 'get_submission', lambda id: client.get(f'/submissions/{id}').json())
+        def response_payload(response):
+            # Match the production client's exception type, independent of TestClient's HTTP transport.
+            response = httpx.Response(response.status_code, content=response.content,
+                                      request=httpx.Request(response.request.method, str(response.request.url)))
+            response.raise_for_status()
+            return response.json()
         def decide(id, decision, note=None):
             response = client.post(f'/submissions/{id}/decision', json={'decision': decision, 'note': note})
-            response.raise_for_status(); return response.json()
+            return response_payload(response)
         monkeypatch.setattr(business, 'decide_submission', decide)
         def verify(documents, context, id=None):
             response = client.post(f'/submissions/{id}/verify', json={'context': context})
-            response.raise_for_status(); return response.json()
+            return response_payload(response)
         monkeypatch.setattr(business, 'verify_documents', verify)
         app = TestClient(service); item = upload(client)
         assert app.post('/postponements', json={'person_id': '22-1', 'reason': 'missing type'}).status_code == 422
@@ -247,7 +257,6 @@ def test_business_link_and_decision_are_persisted(client, monkeypatch):
             'subject_name': {'value': '홍길동', 'status': 'observed'}}}}
         with monkeypatch.context() as patch:
             patch.setattr(business, 'get_submission', lambda id: unresolved)
-            import httpx
             linked = []
             def identity(url, json, timeout):
                 linked.append(json)

@@ -127,13 +127,10 @@ JSON 스키마로 출력을 제한하고, 형식·근거 검증이 실패한 항
 ## 검증
 
 ```powershell
-backend/.venv/Scripts/python.exe -m pytest backend/tests/test_layout_extraction.py backend/tests/test_qwen_extraction.py backend/tests/test_pdf_extract.py backend/tests/test_verification.py backend/tests/test_qwen_submissions.py -q
+backend/.venv/Scripts/python.exe -m pytest backend/tests/test_layout_extraction.py backend/tests/test_qwen_extraction.py backend/tests/test_pdf_extract.py backend/tests/test_verification.py backend/tests/test_medical_verification.py backend/tests/test_qwen_submissions.py backend/classifier_agent/evaluation/test_scoring.py -q
 ```
 
 [Qwen 평가 실행기](evaluation/README.md)는 운영 구현과 분리된 고정 입력 평가용이다.
 
-2026-10-06 연동 확인: 기존 시연용 `medical.pdf`를 질병 유형 22개 항목으로
-6회 호출했다. 성명·군번·병명·치료기간 등을 추출했으며 원문에 없는 인용은
-`invalid`로 차단하고 전체 결과를 `needs_review`로 반환했다.
-이는 연결 및 방어 검증 확인이며 22개 항목 전체의 정확도 평가가 아니다.
-추출/API 자동 테스트 9개와 평가기 테스트 5개가 통과했다.
+자동 테스트는 모의 모델 응답과 임시 저장소를 사용한다. 실제 Ollama 추론이나
+업무 DB 변경 없이 PDF 좌표, 추출 근거, 검증 규칙, 제출·검토 상태 전이를 검사한다.

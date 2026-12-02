@@ -9,21 +9,20 @@ export type ProsecutionQueryState<T> = {
 }
 
 export function useProsecutionQuery<T>(path: string, revision = 0): ProsecutionQueryState<T> {
-  const [data, setData] = useState<T | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
   const [retryRevision, setRetryRevision] = useState(0)
+  const queryKey = JSON.stringify([path, revision, retryRevision])
+  const [result, setResult] = useState<{ key: string; data: T | null; error: string } | null>(null)
+  const current = result?.key === queryKey ? result : null
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true)
-    setError('')
     prosecutionRequest<T>(path, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setData(result) })
-      .catch(cause => { if (!controller.signal.aborted) setError(errorMessage(cause)) })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+      .then(data => { if (!controller.signal.aborted) setResult({ key: queryKey, data, error: '' }) })
+      .catch(cause => {
+        if (!controller.signal.aborted) setResult({ key: queryKey, data: null, error: errorMessage(cause) })
+      })
     return () => controller.abort()
-  }, [path, revision, retryRevision])
+  }, [path, queryKey])
 
-  return { data, loading, error, reload: () => setRetryRevision(value => value + 1) }
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? '', reload: () => setRetryRevision(value => value + 1) }
 }

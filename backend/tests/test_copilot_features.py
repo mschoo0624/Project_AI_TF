@@ -1,19 +1,21 @@
 """Copilot: 편성 해제, 빈자리 부족 안내, 변경 기록, 이상 데이터, 현황, 개인 요약, 교육 미달."""
 
-from sqlalchemy import create_engine, func, select
+from sqlalchemy import create_engine, event, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from user.app.copilot.insights import PersonSummaryArgs, StatusArgs
+from user.app.copilot.insights import PersonSummaryArgs, StatusArgs, person_summary
 from user.app.copilot.router import apply, chat
 from user.app.copilot.rules import Unparsed, route
 from user.app.copilot.schemas import ApplyRequest, ChatRequest
 from user.app.copilot.tools import ReleaseArgs, SearchMembersArgs
 from user.app.models.audit_log import AuditLog
+from user.app.models.annual_status import AnnualStatus
 from user.app.models.education import Education
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import Squad
+from user.app.models.training_recalculation import TrainingCarryover, TrainingYearResult
 from user.app.services.training import all_training_progress
 from user.app.services.training_summary import current_year_hours
 
@@ -245,12 +247,22 @@ def test_fast_training_hours_match_existing_progress() -> None:
 		add_person(db, "y3", service_year=3, squad_id=1),
 		add_person(db, "y5", service_year=5),
 		add_person(db, "officer", rank="중위", service_year=4),
+		add_person(db, "late-officer", rank="중위", service_year=10),
+		add_person(db, "unknown", service_year=2, squad_id=1),
+		add_person(db, "student", service_year=1),
+		add_person(db, "partial", service_year=2),
 	]
+	people[-3].mobilization_status = None
+	people[-2].mobilization_status = "학생예비군"
+	db.add(AnnualStatus(person_id="student", service_year=1,
+		mobilization_status="학생예비군", semester_completed=False))
 	db.add_all([
 		Education(person_id="y1", education_year=1, training_hours=10, attendance_status="completed"),
 		Education(person_id="y3", education_year=2, training_hours=28, attendance_status="completed"),
 		Education(person_id="y3", education_year=3, training_hours=0, attendance_status="unexcused_absence"),
 		Education(person_id="y5", education_year=5, training_hours=20, attendance_status="completed"),
+		Education(person_id="partial", education_year=2, training_hours=7, attendance_status="참석"),
+		Education(person_id="partial", education_year=2, training_hours=10, attendance_status="completed", source_kind="estimated"),
 	])
 	db.commit()
 
@@ -260,6 +272,47 @@ def test_fast_training_hours_match_existing_progress() -> None:
 		item = fast[person.military_number]
 		assert (item.required, item.completed, item.remaining) == (
 			slow["required_hours"], slow["completed_hours"], slow["remaining_hours"]), person.military_number
+		assert item.carryover == slow["carryover_hours"]
+		assert item.needs_review_reason == slow["needs_review_reason"]
+	assert "확인 필요" in person_summary(db, PersonSummaryArgs(military_number="unknown")).message
+
+
+def test_training_summary_uses_saved_credits_carryover_and_constant_queries() -> None:
+	db = make_session()
+	seed(db)
+	people = [add_person(db, f"saved-{index}", service_year=7) for index in range(12)]
+	for person in people:
+		db.add(TrainingYearResult(person_id=person.military_number, service_year=7,
+			training_type="기본훈련", required_hours=8, counted_hours=2, credited_hours=3))
+		db.add(TrainingCarryover(person_id=person.military_number, origin_year=6,
+			training_type="작계훈련", original_hours=4, remaining_hours=4))
+	db.commit()
+	for person in people:
+		_ = person.military_number
+	queries = []
+	def count_queries(conn, cursor, statement, parameters, context, executemany):
+		if statement.lstrip().upper().startswith("SELECT"):
+			queries.append(statement)
+	event.listen(db.bind, "before_cursor_execute", count_queries)
+	try:
+		assert current_year_hours(db, []) == {}
+		assert queries == []
+		counts = []
+		for count in (1, len(people)):
+			queries.clear()
+			result = current_year_hours(db, people[:count])
+			counts.append(len(queries))
+			assert len(result) == count
+			for item in result.values():
+				assert (item.required, item.completed, item.credited, item.carryover, item.remaining) == (8, 2, 3, 4, 7)
+		assert counts[0] == counts[1] == 6
+	finally:
+		event.remove(db.bind, "before_cursor_execute", count_queries)
+	row = db.scalar(select(TrainingYearResult).where(TrainingYearResult.person_id == "saved-0"))
+	row.credited_hours = 6
+	db.commit()
+	assert current_year_hours(db, people[:1])["saved-0"].remaining == 4
+	db.close()
 
 
 def test_training_shortfall_status_and_person_summary() -> None:

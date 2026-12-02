@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react'
 
-type Draft = { name: string; military_number: string; unit: string; branch: string; status: string; mobilization_status: string; position: string; specialty: string }
-type Profile = Omit<Draft, 'unit' | 'mobilization_status' | 'position' | 'specialty'> & {
+const additionalFields = ['callup_unit', 'assembly_time', 'response_time', 'address'] as const
+type AdditionalField = typeof additionalFields[number]
+type Draft = { name: string; military_number: string; unit: string; branch: string; status: string; mobilization_status: string; position: string; specialty: string } & Record<AdditionalField, string>
+type Profile = Omit<Draft, 'unit' | 'mobilization_status' | 'position' | 'specialty' | AdditionalField> & Record<AdditionalField, string | null> & {
   unit: string | null; mobilization_status: string | null; position: string | null; specialty: string | null
   rank: string | null; service_year: number | null
 }
 type Options = { branches: string[]; statuses: Record<string, string>; mobilization_statuses: string[]; specialties: Record<string, string[]> }
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
-const labels: Record<keyof Draft, string> = { name: '성명', military_number: '군번', unit: '소속 부대', branch: '군별', status: '상태', mobilization_status: '동원 상태', position: '직책', specialty: '주특기' }
+const labels: Record<keyof Draft, string> = { name: '성명', military_number: '군번', unit: '소속 부대', branch: '군별', status: '상태', mobilization_status: '동원구분', position: '직책', specialty: '주특기', callup_unit: '소집부대', assembly_time: '집결일시', response_time: '응소시간', address: '주소' }
 
 export default function PersonProfileFields({ person, squadName, onSaved }: { person: Profile; squadName: string; onSaved: (person: Profile) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -30,7 +32,9 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
     setBusy(true); setError(''); setFields({})
     try {
       const response = await fetch(`${API_BASE}/persons/${encodeURIComponent(person.military_number)}/profile`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft),
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          ...draft, ...Object.fromEntries(additionalFields.map(key => [key, draft[key].trim() || null])),
+        }),
       })
       if (!response.ok) {
         const data = await response.json() as { detail?: string | { fields?: Partial<Record<keyof Draft, string>> } }
@@ -48,7 +52,10 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
   }
   const field = (key: keyof Draft) => {
     const value = person[key]
-    if (!draft) return key === 'status' ? ({ active: '복무 중', on_leave: '휴가 중', inactive: '비활성' }[person.status] ?? person.status) : value || '미등록'
+    if (!draft) {
+      if (key === 'status') return { active: '복무 중', on_leave: '휴가 중', inactive: '비활성' }[person.status] ?? person.status
+      return value || (additionalFields.some(field => field === key) ? '' : '미등록')
+    }
     const choices = key === 'branch' ? options?.branches
       : key === 'status' ? Object.keys(options?.statuses ?? {})
       : key === 'mobilization_status' ? options?.mobilization_statuses
@@ -58,7 +65,7 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
     return <>{choices ? <select {...props}>
       {!choices.includes(draft[key]) && <option value={draft[key]}>{draft[key] || '미등록'}</option>}
       {choices.map(choice => <option key={choice} value={choice}>{key === 'status' ? options?.statuses[choice] : choice}</option>)}
-    </select> : <input {...props} maxLength={key === 'military_number' ? 50 : 100} list={key === 'specialty' ? 'profile-specialties' : undefined} />}
+    </select> : <input {...props} maxLength={key === 'military_number' ? 50 : key === 'address' ? 255 : 100} list={key === 'specialty' ? 'profile-specialties' : undefined} />}
     {fields[key] && <small id={`profile-error-${key}`} className="rm-profile-field-error">{fields[key]}</small>}</>
   }
   return <form className="rm-profile-form" onSubmit={event => { event.preventDefault(); void save() }}>
@@ -69,17 +76,20 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
       // Cancel activation before editing replaces this control with a submit button.
       event.preventDefault()
       setFields({}); setError('')
-      setDraft({ name: person.name, military_number: person.military_number, unit: person.unit ?? '', branch: person.branch, status: person.status, mobilization_status: person.mobilization_status ?? '', position: person.position ?? '', specialty: person.specialty ?? '' })
+      setDraft({ name: person.name, military_number: person.military_number, unit: person.unit ?? '', branch: person.branch, status: person.status, mobilization_status: person.mobilization_status ?? '', position: person.position ?? '', specialty: person.specialty ?? '',
+        callup_unit: person.callup_unit ?? '', assembly_time: person.assembly_time ?? '', response_time: person.response_time ?? '', address: person.address ?? '' })
     }}>수정</button>}</div>
     {error && <p className="rm-profile-error" role="alert">{error}</p>}
     <dl className="rm-detail-fields">
       {(draft ? ['name', 'military_number', 'unit'] as const : ['unit'] as const)
         .map(key => <div key={key}><dt>{labels[key]}</dt><dd>{field(key)}</dd></div>)}
+      {(['callup_unit', 'assembly_time', 'response_time'] as const).map(key => <div key={key}><dt>{labels[key]}</dt><dd>{field(key)}</dd></div>)}
       <div><dt>편성 분대</dt><dd>{squadName}{draft && <small className="rm-profile-readonly">수정 불가</small>}</dd></div>
       <div><dt>군별</dt><dd>{field('branch')}</dd></div>
       <div><dt>계급</dt><dd>{person.rank ?? '미등록'}{draft && <small className="rm-profile-readonly">수정 불가</small>}</dd></div>
       {(['status', 'mobilization_status', 'position', 'specialty'] as const).map(key => <div key={key}><dt>{labels[key]}</dt><dd>{field(key)}</dd></div>)}
       <div><dt>연차</dt><dd>{person.service_year === null ? '미등록' : `${person.service_year}년차`}{draft && <small className="rm-profile-readonly">수정 불가</small>}</dd></div>
+      <div><dt>주소</dt><dd>{field('address')}</dd></div>
     </dl>
     <datalist id="profile-specialties">{[...new Set(Object.values(options?.specialties ?? {}).flat())].map(code => <option key={code} value={code} />)}</datalist>
   </form>

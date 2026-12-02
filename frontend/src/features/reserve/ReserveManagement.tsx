@@ -141,8 +141,10 @@ function ReserveManagement() {
   const [selectedPerson, setSelectedPerson] = useState<Person | null>(null)
   const [progress, setProgress] = useState<TrainingProgress[]>([])
   const [records, setRecords] = useState<TrainingRecord[]>([])
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState('')
+  const [detailResult, setDetailResult] = useState<{ key: string; error: string } | null>(null)
+  const detailKey = `${selectedId}:${refreshKey}`
+  const detailLoading = Boolean(selectedId && detailResult?.key !== detailKey)
+  const detailError = detailResult?.key === detailKey ? detailResult.error : ''
   const [detailTab, setDetailTab] = useState<DetailTab>('profile')
   const [editingPerson, setEditingPerson] = useState(false)
   const [personForm, setPersonForm] = useState<Partial<Person>>({})
@@ -180,25 +182,26 @@ function ReserveManagement() {
   useEffect(() => {
     if (!selectedId) return
     const controller = new AbortController()
-    setDetailLoading(true); setDetailError('')
     Promise.all([
       fetch(`${API_BASE}/persons/${selectedId}`, { signal: controller.signal }),
       fetch(`${API_BASE}/reservists/${selectedId}/training-hours`, { signal: controller.signal }),
     ]).then(async ([p, t]) => {
       if (!p.ok) throw new Error(await responseError(p, '상세 정보를 불러오지 못했습니다.'))
       if (!t.ok) throw new Error(await responseError(t, '훈련 정보를 불러오지 못했습니다.'))
-      setSelectedPerson(await p.json() as Person)
+      const person = await p.json() as Person
       const td = await t.json() as { progress: TrainingProgress[]; records: TrainingRecord[] }
+      if (controller.signal.aborted) return
+      setSelectedPerson(person)
       setProgress(td.progress ?? []); setRecords(td.records ?? [])
-    }).catch(e => { if (!controller.signal.aborted) setDetailError(e instanceof Error ? e.message : '상세 정보를 불러오지 못했습니다.') })
-      .finally(() => { if (!controller.signal.aborted) setDetailLoading(false) })
+      setDetailResult({ key: detailKey, error: '' })
+    }).catch(e => { if (!controller.signal.aborted) setDetailResult({ key: detailKey, error: e instanceof Error ? e.message : '상세 정보를 불러오지 못했습니다.' }) })
     return () => controller.abort()
-  }, [selectedId, refreshKey])
+  }, [selectedId, detailKey])
 
 
 
   const openDetail = (p: Person) => { setSelectedId(p.military_number); setDetailTab('profile'); setActionError('') }
-  const closeDetail = () => { setSelectedId(null); setSelectedPerson(null); setProgress([]); setRecords([]); setEditingPerson(false); setEditingRecord(null); setAddingRecord(false); setRecordForm(null); setActionError('') }
+  const closeDetail = () => { setSelectedId(null); setSelectedPerson(null); setDetailResult(null); setProgress([]); setRecords([]); setEditingPerson(false); setEditingRecord(null); setAddingRecord(false); setRecordForm(null); setActionError('') }
 
   const savePerson = async () => {
     if (!selectedId) return

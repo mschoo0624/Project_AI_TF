@@ -2,9 +2,24 @@
 
 from datetime import date
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-class PersonBase(BaseModel):
+
+class PersonMobilizationFields(BaseModel):
+	callup_unit: str | None = Field(default=None, max_length=100)
+	assembly_time: str | None = Field(default=None, max_length=100)
+	response_time: str | None = Field(default=None, max_length=100)
+	address: str | None = Field(default=None, max_length=255)
+
+	@field_validator("callup_unit", "assembly_time", "response_time", "address", mode="before")
+	@classmethod
+	def empty_to_none(cls, value):
+		if isinstance(value, str):
+			return value.strip() or None
+		return value
+
+
+class PersonBase(PersonMobilizationFields):
 	name: str
 	branch: str
 	rank: str | None = None
@@ -47,7 +62,7 @@ class PersonCreate(PersonBase):
 		description="이전 부대 이수 훈련 시간 (null이면 신규, > 0 이면 예비군 전입)",
 	)
 
-class PersonUpdate(BaseModel):
+class PersonUpdate(PersonMobilizationFields):
 	name: str | None = None
 	branch: str | None = None
 	rank: str | None = None
@@ -62,7 +77,7 @@ class PersonUpdate(BaseModel):
 	status: str | None = None
 	squad_id: int | None = None
 
-class PersonProfileUpdate(BaseModel):
+class PersonProfileUpdate(PersonMobilizationFields):
 	model_config = ConfigDict(extra="forbid")
 	military_number: str
 	name: str

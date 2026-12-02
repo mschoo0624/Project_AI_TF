@@ -19,6 +19,7 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   submission: Submission; onHighlight: (proof: Proof[]) => void; onDone: (label: string, changed: boolean) => void; onOpenAnalysis: (id: string) => void
 }) {
   const [item, setItem] = useState(submission)
+  const [previousSubmission, setPreviousSubmission] = useState(submission)
   const [definitions, setDefinitions] = useState<FieldDefinitions>({})
   const [comparison, setComparison] = useState<Comparison | null>(null)
   const [busy, setBusy] = useState(false)
@@ -26,21 +27,25 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   const [note, setNote] = useState('')
   const [number, setNumber] = useState('')
   const [showProvisions, setShowProvisions] = useState(false)
-  const [trainingOverlap, setTrainingOverlap] = useState(false)
+  const [overlapResult, setOverlapResult] = useState<{ id: string; extraction: Submission['extraction']; overlaps: boolean } | null>(null)
+  if (submission !== previousSubmission) {
+    setPreviousSubmission(submission)
+    if (submission.review_revision > item.review_revision || submission.analysis_state !== item.analysis_state || submission.status !== item.status || (!item.military_number && submission.military_number)) setItem(submission)
+  }
+  const itemId = item.id
+  const extraction = item.extraction
+  const complete = analysisComplete(item)
+  const trainingOverlap = complete && overlapResult?.id === itemId && overlapResult.extraction === extraction && overlapResult.overlaps
   useEffect(() => {
     const controller = new AbortController()
-    setTrainingOverlap(false)
-    if (analysisComplete(item)) {
-      request<{ overlaps: boolean }>(`${CLASSIFIER_BASE}/submissions/${item.id}/training-overlap?start=${DEMO_TRAINING_START}&end=${DEMO_TRAINING_END}`, { signal: controller.signal })
-        .then(result => { if (!controller.signal.aborted) setTrainingOverlap(result.overlaps) })
+    if (complete) {
+      request<{ overlaps: boolean }>(`${CLASSIFIER_BASE}/submissions/${itemId}/training-overlap?start=${DEMO_TRAINING_START}&end=${DEMO_TRAINING_END}`, { signal: controller.signal })
+        .then(result => { if (!controller.signal.aborted) setOverlapResult({ id: itemId, extraction, overlaps: result.overlaps }) })
         .catch(() => { /* Missing or unavailable date evidence remains 확인 필요. */ })
     }
     return () => controller.abort()
-  }, [item.id, item.extraction, item.analysis_state])
+  }, [itemId, extraction, complete])
   const trainingDates = <div className="review-db-comparison"><strong>확인된 훈련 날짜</strong><p>{DEMO_TRAINING_DATES} <span className={trainingOverlap ? 'review-match' : 'review-institution-unverified'}>{trainingOverlap ? '날짜 겹침' : '확인 필요'}</span></p></div>
-  useEffect(() => {
-    setItem(current => submission.review_revision > current.review_revision || submission.analysis_state !== current.analysis_state || submission.status !== current.status || (!current.military_number && submission.military_number) ? submission : current)
-  }, [submission])
   useEffect(() => {
     let active = true
     Promise.all([request<FieldDefinitions>(`${CLASSIFIER_BASE}/field-definitions`), request<Comparison>(`${API_BASE}/postponements/submissions/${item.id}/review-context`)])

@@ -18,6 +18,10 @@ type ResourcePerson = {
   branch: string
   rank: string | null
   unit: string | null
+  callup_unit: string | null
+  assembly_time: string | null
+  response_time: string | null
+  address: string | null
   specialty: string | null
   origin_type: string | null
   registration_type: string | null
@@ -90,6 +94,10 @@ type CreatePersonForm = {
   branch: string
   rank: string
   unit: string
+  callup_unit: string
+  assembly_time: string
+  response_time: string
+  address: string
   specialty: string
   service_year: number
   position: string
@@ -106,6 +114,7 @@ const initialCreatePersonForm: CreatePersonForm = {
   military_number: '', name: '', branch: '육군', rank: '병장', unit: '', specialty: '',
   service_year: 1, position: '소총수', mobilization_status: '동원미지정', status: 'active',
   previous_training_hours: '',
+  callup_unit: '', assembly_time: '', response_time: '', address: '',
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -537,6 +546,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         military_number: createPersonForm.military_number.trim(),
         name: createPersonForm.name.trim(),
         unit: createPersonForm.unit.trim() || null,
+        callup_unit: createPersonForm.callup_unit.trim() || null,
+        assembly_time: createPersonForm.assembly_time.trim() || null,
+        response_time: createPersonForm.response_time.trim() || null,
+        address: createPersonForm.address.trim() || null,
         specialty: createPersonForm.specialty.trim() || null,
         previous_training_hours: previousHours ? Number(previousHours) : null,
       }
@@ -744,12 +757,16 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           <div className="rm-create-person-grid">
             <label>군번 *<input autoFocus required value={createPersonForm.military_number} onChange={event => setCreatePersonForm(form => ({ ...form, military_number: event.target.value }))} /></label>
             <label>이름 *<input required value={createPersonForm.name} onChange={event => setCreatePersonForm(form => ({ ...form, name: event.target.value }))} /></label>
-            <label>군종<select value={createPersonForm.branch} onChange={event => setCreatePersonForm(form => ({ ...form, branch: event.target.value }))}>{personBranches.map(branch => <option key={branch}>{branch}</option>)}</select></label>
+            <label>군별<select value={createPersonForm.branch} onChange={event => setCreatePersonForm(form => ({ ...form, branch: event.target.value }))}>{personBranches.map(branch => <option key={branch}>{branch}</option>)}</select></label>
             <label>계급<select value={createPersonForm.rank} onChange={event => setCreatePersonForm(form => ({ ...form, rank: event.target.value }))}>{personRanks.map(rank => <option key={rank}>{rank}</option>)}</select></label>
             <label>복무연차<input type="number" min="1" max="8" required value={createPersonForm.service_year} onChange={event => setCreatePersonForm(form => ({ ...form, service_year: Number(event.target.value) }))} /></label>
-            <label>동원상태<select value={createPersonForm.mobilization_status} onChange={event => setCreatePersonForm(form => ({ ...form, mobilization_status: event.target.value }))}>{personMobilizationStatuses.filter(status => createPersonForm.service_year > 4 || status !== '해당없음').map(status => <option key={status}>{status}</option>)}</select></label>
+            <label>동원구분<select value={createPersonForm.mobilization_status} onChange={event => setCreatePersonForm(form => ({ ...form, mobilization_status: event.target.value }))}>{personMobilizationStatuses.filter(status => createPersonForm.service_year > 4 || status !== '해당없음').map(status => <option key={status}>{status}</option>)}</select></label>
             <label>직책 *<input required value={createPersonForm.position} onChange={event => setCreatePersonForm(form => ({ ...form, position: event.target.value }))} /></label>
             <label>소속부대<input value={createPersonForm.unit} onChange={event => setCreatePersonForm(form => ({ ...form, unit: event.target.value }))} /></label>
+            <label>소집부대<input maxLength={100} value={createPersonForm.callup_unit} onChange={event => setCreatePersonForm(form => ({ ...form, callup_unit: event.target.value }))} /></label>
+            <label>집결일시<input maxLength={100} value={createPersonForm.assembly_time} onChange={event => setCreatePersonForm(form => ({ ...form, assembly_time: event.target.value }))} /></label>
+            <label>응소시간<input maxLength={100} value={createPersonForm.response_time} onChange={event => setCreatePersonForm(form => ({ ...form, response_time: event.target.value }))} /></label>
+            <label>주소<input maxLength={255} value={createPersonForm.address} onChange={event => setCreatePersonForm(form => ({ ...form, address: event.target.value }))} /></label>
             <label>주특기<input value={createPersonForm.specialty} onChange={event => setCreatePersonForm(form => ({ ...form, specialty: event.target.value }))} /></label>
             <label>이전 훈련시간<input type="number" min="0" step="1" value={createPersonForm.previous_training_hours} onChange={event => setCreatePersonForm(form => ({ ...form, previous_training_hours: event.target.value }))} /><small>이수시간이 있으면 전입 인원으로 등록됩니다.</small></label>
             <label>상태<select value={createPersonForm.status} onChange={event => setCreatePersonForm(form => ({ ...form, status: event.target.value }))}><option value="active">복무 중</option><option value="on_leave">휴가 중</option></select></label>

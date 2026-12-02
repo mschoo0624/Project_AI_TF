@@ -36,16 +36,19 @@ function EventRows({ events }: { events: WorkLogEvent[] }) {
 }
 
 function PdfView({ path, filename }: { path: string; filename: string }) {
-  const [url, setUrl] = useState('')
-  const [error, setError] = useState('')
+  const [result, setResult] = useState({ path: '', url: '', error: '' })
+  const url = result.path === path ? result.url : ''
+  const error = result.path === path ? result.error : ''
   useEffect(() => {
     const controller = new AbortController()
     let objectUrl = ''
-    setUrl(''); setError('')
     workLogPdf(path, controller.signal).then(blob => {
       if (controller.signal.aborted) return
-      objectUrl = URL.createObjectURL(blob); setUrl(objectUrl)
-    }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)) })
+      objectUrl = URL.createObjectURL(blob)
+      setResult({ path, url: objectUrl, error: '' })
+    }).catch(cause => {
+      if (!controller.signal.aborted) setResult({ path, url: '', error: errorText(cause) })
+    })
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [path])
   return <div className="worklog-pdf-view">
@@ -73,7 +76,7 @@ export default function WorkLogManagement() {
   const [refreshKey, setRefreshKey] = useState(0)
   const notesDirty = useRef(false)
   const selectedRef = useRef(selectedDate)
-  selectedRef.current = selectedDate
+  useEffect(() => { selectedRef.current = selectedDate }, [selectedDate])
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
@@ -204,14 +207,14 @@ export default function WorkLogManagement() {
           <button type="button" className={view === 'events' ? 'is-active' : ''} onClick={() => setView('events')}>현재 작성본</button>
           <button type="button" className={view === 'pdf' ? 'is-active' : ''} disabled={!detail?.revisions.length} onClick={() => setView('pdf')}>저장한 PDF</button>
         </div></div>
-        {view === 'template' ? <PdfView path="/template" filename="일일 업무일지 양식.pdf" />
+        {view === 'template' ? <PdfView key="template" path="/template" filename="일일 업무일지 양식.pdf" />
           : !detail ? <p className="worklog-message">{error ? '업무일지를 불러오지 못했습니다.' : '업무일지를 불러오는 중입니다…'}</p>
             : view === 'pdf' && savedRevision ? <>
               <div className="worklog-document-toolbar"><select aria-label="저장한 업무일지 버전" value={revision ?? ''} onChange={event => setRevision(Number(event.target.value))}>
                 {detail.revisions.map(item => <option key={item.revision} value={item.revision}>{item.revision}차 · {displayTimestamp(item.confirmed_at)} · {item.event_count}건</option>)}
               </select></div>
               <p className="worklog-saved-note">{displayTimestamp(savedRevision.confirmed_at)} 확인 · {savedRevision.event_count}건{detail.has_unconfirmed_changes ? ' · 추가 업무 확인 필요' : ''}</p>
-              <PdfView path={`/${detail.date}/revisions/${savedRevision.revision}/pdf`} filename={`${detail.date}_업무일지_${savedRevision.revision}차.pdf`} />
+              <PdfView key={`${detail.date}-${savedRevision.revision}`} path={`/${detail.date}/revisions/${savedRevision.revision}/pdf`} filename={`${detail.date}_업무일지_${savedRevision.revision}차.pdf`} />
             </> : <WorkLogPreview key={detail.date} date={detail.date} notes={notes} eventId={detail.last_event_id} refreshKey={refreshKey} />}
       </aside>
     </div>

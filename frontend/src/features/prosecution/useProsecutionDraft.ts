@@ -8,17 +8,20 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   const targets = targetsQuery.data ?? []
   const { loading: listLoading, error: listError } = targetsQuery
   const [personId, setPersonId] = useState('')
-  const [sources, setSources] = useState<DraftSources | null>(null)
+  const [sourceResult, setSourceResult] = useState<{ key: string; data: DraftSources | null; error: string } | null>(null)
   const [selected, setSelected] = useState<number[]>([])
   const [form, setForm] = useState<DraftFields>(createBlankDraft)
   const [draftRecords, setDraftRecords] = useState<Training[]>([])
   const [saved, setSaved] = useState<SavedDocument | null>(null)
   const [saving, setSaving] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [detailError, setDetailError] = useState('')
   const [saveError, setSaveError] = useState('')
   const [notice, setNotice] = useState('')
   const [retryRevision, setRetryRevision] = useState(0)
+  const sourceKey = JSON.stringify([personId, revision, retryRevision])
+  const currentSource = sourceResult?.key === sourceKey ? sourceResult : null
+  const sources = currentSource?.data ?? null
+  const loading = Boolean(personId && !currentSource)
+  const detailError = currentSource?.error ?? ''
   const [showTemplate, setShowTemplate] = useState(false)
   const [savedListOpen, setSavedListOpen] = useState(false)
   const [printDocument, setPrintDocument] = useState<SavedDocument | null>(null)
@@ -50,26 +53,21 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   }, [dirty, saving])
 
   useEffect(() => {
+    if (!personId) return
     const controller = new AbortController()
-    setSources(null)
-    setDetailError('')
-    if (!personId) {
-      setLoading(false)
-      return () => controller.abort()
-    }
-    setLoading(true)
     prosecutionRequest<DraftSources>(`/reservists/${encodeURIComponent(personId)}/prosecution-draft`, { signal: controller.signal })
       .then(data => {
         if (controller.signal.aborted) return
-        setSources(data)
+        setSourceResult({ key: sourceKey, data, error: '' })
         setSelected(current => clientId.current
           ? current.filter(id => data.records.some(record => record.id === id))
           : data.records.map(record => record.id))
       })
-      .catch(cause => { if (!controller.signal.aborted) setDetailError(errorMessage(cause)) })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+      .catch(cause => {
+        if (!controller.signal.aborted) setSourceResult({ key: sourceKey, data: null, error: errorMessage(cause) })
+      })
     return () => controller.abort()
-  }, [personId, revision, retryRevision])
+  }, [personId, sourceKey])
 
   useEffect(() => {
     if (!sources || saved || saving || sources.person.military_number !== personId) return
@@ -91,7 +89,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
     setSaved(null)
     setDraftRecords([])
     setSelected([])
-    setSources(null)
+    setSourceResult(null)
     setSaveError('')
     setNotice('')
     setShowTemplate(false)

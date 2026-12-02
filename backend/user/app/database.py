@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "project_ai_tf.db"
@@ -19,6 +19,19 @@ engine: Engine = create_engine(
 )
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+def ensure_person_detail_columns(connection: Connection) -> None:
+    """Add optional personnel fields without populating or replacing values."""
+    existing = {column["name"] for column in inspect(connection).get_columns("person")}
+    for name, column_type in {
+        "callup_unit": "VARCHAR(100)",
+        "assembly_time": "VARCHAR(100)",
+        "response_time": "VARCHAR(100)",
+        "address": "VARCHAR(255)",
+    }.items():
+        if name not in existing:
+            connection.execute(text(f"ALTER TABLE person ADD COLUMN {name} {column_type}"))
 
 
 def init_db() -> None:
@@ -50,6 +63,7 @@ def init_db() -> None:
         column["name"]: column for column in inspect(engine).get_columns("training_result_batch")
     }
     with engine.begin() as connection:
+        ensure_person_detail_columns(connection)
         if "unit_code" not in prosecution_document_columns:
             connection.execute(text("ALTER TABLE prosecution_document ADD COLUMN unit_code VARCHAR(20)"))
         from user.app.services.prosecution_defaults import seed_unit_settings

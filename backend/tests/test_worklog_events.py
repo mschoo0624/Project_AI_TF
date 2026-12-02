@@ -74,6 +74,33 @@ def test_success_failure_noop_and_deleted_identity(environment):
         assert captured[1]['action'] == 'personnel.delete'
 
 
+def test_additional_person_fields_each_trigger_worklog_and_noop_does_not(environment):
+    app, captured, factory = environment
+    @app.patch('/persons/{number}')
+    def edit(number: str, values: dict):
+        with factory() as db:
+            row = db.get(Person, number)
+            for field, value in values.items():
+                setattr(row, field, value)
+            db.commit()
+            return {'military_number': number}
+    fields = {
+        'callup_unit': ('소집부대', '가상소집부대'),
+        'assembly_time': ('집결일시', 'M+1일 14시'),
+        'response_time': ('응소시간', '6H 이내'),
+        'address': ('주소', '가상주소'),
+    }
+    with TestClient(app) as client:
+        for count, (field, (label, value)) in enumerate(fields.items(), start=1):
+            assert client.patch('/persons/test-001', json={field: value}).status_code == 200
+            assert client.patch('/persons/test-001', json={field: value}).status_code == 200
+            assert len(captured) == count
+            assert captured[-1]['category'] == 'personnel'
+            assert captured[-1]['details']['변경 항목'] == [
+                {'대상': '인원 test-001', '항목': label, '이전': None, '이후': value},
+            ]
+
+
 def test_full_assignment_release_records_every_person_and_excludes_noop(environment):
     app, captured, factory = environment
     @app.post('/squads/assignments/reset')

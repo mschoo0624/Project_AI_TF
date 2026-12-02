@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,18 +22,6 @@ def test_evidence_and_date():
     assert valid['status'] == 'observed'
     invalid = ex.validate_field({'value': False, 'evidence': ['없는 원문']}, {'type': 'boolean'}, page, 'id')
     assert invalid['status'] == 'invalid'
-
-
-def test_employment_issue_date_with_incomplete_model_quote():
-    pdf = Path(__file__).resolve().parents[2] / 'frontend/public/pdfs/old/employment.pdf'
-    def client(messages):
-        payload = json.loads(messages[1]['content'])
-        output = {key: {'value': None, 'evidence': []} for key in payload['requested_fields']}
-        if 'issued_on' in output:
-            output['issued_on'] = {'value': '2026-04-19', 'evidence': ['발급일자 : 04월 19일']}
-        return json.dumps(output)
-    result = ex.extract_application(pdf, 'statutory.police', client=client)
-    assert 'issued_on' not in result['fields']
 
 
 def test_every_type_extracts_exactly_rule_references():

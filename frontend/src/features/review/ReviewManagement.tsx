@@ -142,17 +142,15 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   const [view, setView] = useState<'pending' | 'completed'>('pending')
   const source = view === 'pending' ? queue : completed
   const listTitle = view === 'pending' ? '검토 대상자 목록' : '처리 완료 문서'
-  const [items, setItems] = useState<QueuedRow[]>(() => queue.map(item => ({ ...item, done: null })))
-  const [selectedId, setSelectedId] = useState<string | null>(queue[0]?.id ?? null)
+  const [done, setDone] = useState<Record<string, string>>({})
+  const items = useMemo<QueuedRow[]>(() => source.map(item => ({ ...item, done: done[item.id] ?? null })), [source, done])
+  const [requestedId, setSelectedId] = useState<string | null>(queue[0]?.id ?? null)
+  const selectedId = source.some(item => item.id === requestedId && !done[item.id]) ? requestedId : source.find(item => !done[item.id])?.id ?? null
   const [search, setSearch] = useState('')
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [page, setPage] = useState(1)
   const [showReview, setShowReview] = useState(false)
   const [highlights, setHighlights] = useState<Proof[]>([])
-  useEffect(() => {
-    setItems(previous => source.map(item => ({ ...item, done: previous.find(row => row.id === item.id)?.done ?? null })))
-    setSelectedId(current => source.some(item => item.id === current) ? current : source[0]?.id ?? null)
-  }, [source])
   const pageSize = 20
   const selected = items.find(item => item.id === selectedId) ?? null
   const filtered = useMemo(() => {
@@ -166,7 +164,7 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   const left = items.filter(item => !item.done).length
   const onDone = (label: string, changed: boolean, message?: string) => {
     if (!selectedId) return
-    setItems(prev => prev.map(item => item.id === selectedId ? { ...item, done: label } : item))
+    setDone(current => ({ ...current, [selectedId]: label }))
     const next = items.find(item => item.id !== selectedId && !item.done)
     setSelectedId(next?.id ?? null)
     void message
@@ -176,7 +174,7 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   const changeView = (next: 'pending' | 'completed') => {
     if (next === view) return
     const rows = next === 'pending' ? queue : completed
-    setView(next); setItems(rows.map(item => ({ ...item, done: null })))
+    setView(next); setDone({})
     setSelectedId(rows[0]?.id ?? null); setCheckedIds([]); setPage(1); setHighlights([])
   }
 

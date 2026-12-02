@@ -81,6 +81,9 @@ def save_profile(
             setattr(person, field, values[field])
         person.unit = values["unit"] or None
         person.specialty = code
+        for field in ("callup_unit", "assembly_time", "response_time", "address"):
+            if field in values:
+                setattr(person, field, values[field] or None)
         if "discharge_date" in values:
             person.discharge_date = values["discharge_date"]
         if "callup_release_date" in values:

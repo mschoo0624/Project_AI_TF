@@ -368,7 +368,7 @@ function App() {
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />
-  : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} onDataChanged={() => setDataRevision(value => value + 1)} />
+  : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
             : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void logoutSession()} onGoWorklog={() => navigate('worklog')} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
         </div>
@@ -981,9 +981,11 @@ function PopulationForecast() {
 
 function AuthGate() {
   const [auth, setAuth] = useState(readAuth)
-  const [checking, setChecking] = useState(() => readAuth() !== null)
-  const [sessionError, setSessionError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [session, setSession] = useState<{ token: string; retry: number; error: string } | null>(null)
+  const token = auth?.token
+  const checking = Boolean(token && (session?.token !== token || session.retry !== retry))
+  const sessionError = !token || checking ? '' : session?.error ?? ''
 
   useEffect(() => {
     const refresh = () => setAuth(readAuth())
@@ -993,21 +995,20 @@ function AuthGate() {
 
   // 저장된 토큰이 아직 유효한지 서버에 확인
   useEffect(() => {
-    if (!auth) { setChecking(false); return }
+    if (!token) return
     let cancelled = false
-    setChecking(true)
-    setSessionError('')
     authenticatedFetch(`${apiBase()}/auth/me`)
       .then(async res => {
         if (!res.ok) throw new Error('서버에 연결할 수 없습니다.')
         const me = await res.json() as { username: string }
+        if (cancelled) return
         // 개발 모드에선 만료 토큰도 200 + 'unauthenticated'로 와서 직접 걸러줌
         if (me.username === 'unauthenticated') clearAuth()
+        setSession({ token, retry, error: '' })
       })
-      .catch(e => { if (!cancelled) setSessionError(e instanceof Error ? e.message : '세션 확인에 실패했습니다.') })
-      .finally(() => { if (!cancelled) setChecking(false) })
+      .catch(e => { if (!cancelled) setSession({ token, retry, error: e instanceof Error ? e.message : '세션 확인에 실패했습니다.' }) })
     return () => { cancelled = true }
-  }, [auth?.token, retry])
+  }, [token, retry])
 
   if (!auth || checking || sessionError) {
     return <TrainingLoginPage checkingSession={checking} sessionError={sessionError} onRetry={() => setRetry(v => v + 1)} />

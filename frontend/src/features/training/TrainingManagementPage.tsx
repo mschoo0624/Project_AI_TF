@@ -181,7 +181,7 @@ export default function TrainingManagementPage({
   const setTab = (next: TrainingTab) => { setInnerTab(next); onTabChange?.(next) }
   const [schedules, setSchedules] = useState<Schedule[]>([])
   const [people, setPeople] = useState<Person[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [revision, setRevision] = useState(0)
@@ -191,7 +191,6 @@ export default function TrainingManagementPage({
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true)
     Promise.all([
       authenticatedFetch(`${API}/reservists/training-schedules`, { signal: controller.signal }),
       authenticatedFetch(`${API}/persons`, { signal: controller.signal }),
@@ -200,6 +199,7 @@ export default function TrainingManagementPage({
       if (!peopleResponse.ok) throw new Error(await apiError(peopleResponse, '대상자 목록을 불러오지 못했습니다.'))
       const nextSchedules = await scheduleResponse.json() as Schedule[]
       const nextPeople = await peopleResponse.json() as Person[]
+      if (controller.signal.aborted) return
       setSchedules(nextSchedules)
       setPeople(nextPeople)
       setError('')
@@ -209,7 +209,7 @@ export default function TrainingManagementPage({
     return () => controller.abort()
   }, [revision])
 
-  const refresh = () => setRevision(value => value + 1)
+  const refresh = () => { setLoading(true); setRevision(value => value + 1) }
   const activeTab = focusScheduleId !== null || tab === 'assignment' ? 'schedule' : tab
   const assignmentOpenId = assignmentModalId ?? (tab === 'assignment' ? '' : null)
   const closeAssignment = () => { setAssignmentModalId(null); if (tab === 'assignment') setTab('schedule') }
@@ -395,21 +395,25 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
   const [lifecycleError, setLifecycleError] = useState('')
   const [lifecycleMessage, setLifecycleMessage] = useState('')
   const [lifecycleBusy, setLifecycleBusy] = useState(false)
+  const [handledFocusId, setHandledFocusId] = useState<number | null>(null)
 
   // 다른 화면에서 특정 일정으로 이동해 온 경우: 해당 월로 이동하고 상세 팝업을 엽니다.
-  useEffect(() => {
-    if (focusScheduleId === null) return
-    const target = schedules.find(schedule => schedule.id === focusScheduleId)
-    if (!target) return
-    const firstDate = target.sessions[0]?.session_date
+  const focusTarget = schedules.find(schedule => schedule.id === focusScheduleId)
+  if (focusScheduleId === null && handledFocusId !== null) {
+    setHandledFocusId(null)
+  } else if (focusTarget && handledFocusId !== focusScheduleId) {
+    setHandledFocusId(focusScheduleId)
+    const firstDate = focusTarget.sessions[0]?.session_date
     if (firstDate) {
       const parsed = new Date(`${firstDate.slice(0, 10)}T12:00:00`)
       setCursor({ year: parsed.getFullYear(), month: parsed.getMonth() })
     }
     setView('calendar')
-    setDetailId(target.id)
-    onFocusHandled?.()
-  }, [focusScheduleId, schedules, onFocusHandled])
+    setDetailId(focusTarget.id)
+  }
+  useEffect(() => {
+    if (focusScheduleId !== null && handledFocusId === focusScheduleId) onFocusHandled?.()
+  }, [focusScheduleId, handledFocusId, onFocusHandled])
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, { schedule: Schedule; index: number }[]>()
@@ -439,9 +443,6 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
   const goToday = () => { const now = new Date(); setCursor({ year: now.getFullYear(), month: now.getMonth() }) }
 
   const detail = schedules.find(schedule => schedule.id === detailId) ?? null
-  useEffect(() => {
-    if (detailId !== null && !schedules.some(schedule => schedule.id === detailId)) setDetailId(null)
-  }, [detailId, schedules])
 
   const openDetail = (scheduleId: number) => { setLifecycleError(''); setDetailId(scheduleId) }
 
@@ -577,28 +578,30 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
 
 function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialScheduleId, lockSchedule = false }: { schedules: Schedule[]; people: Person[]; canWrite: boolean; onAssigned: () => void; initialScheduleId?: string; lockSchedule?: boolean }) {
   const [scheduleId, setScheduleId] = useState(initialScheduleId ?? '')
+  const activeScheduleId = scheduleId || (schedules[0] ? String(schedules[0].id) : '')
+  const [rosterScheduleId, setRosterScheduleId] = useState(activeScheduleId)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [assignedIds, setAssignedIds] = useState<Set<string>>(() => new Set())
   const [assignmentTargets, setAssignmentTargets] = useState<Map<string, AssignmentTarget>>(() => new Map())
   const [group, setGroup] = useState<AssignmentGroup>('all')
   const [groupValue, setGroupValue] = useState<string | null>(null)
-  const [rosterLoading, setRosterLoading] = useState(false)
+  const [rosterLoading, setRosterLoading] = useState(Boolean(activeScheduleId))
   const [review, setReview] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const activeScheduleId = scheduleId || (schedules[0] ? String(schedules[0].id) : '')
   const activeSchedule = schedules.find(schedule => String(schedule.id) === activeScheduleId)
 
+  if (rosterScheduleId !== activeScheduleId) {
+    setRosterScheduleId(activeScheduleId)
+    setAssignedIds(new Set())
+    setAssignmentTargets(new Map())
+    setRosterLoading(Boolean(activeScheduleId))
+    setError('')
+  }
   useEffect(() => {
-    if (!activeScheduleId) {
-      setAssignedIds(new Set())
-      setAssignmentTargets(new Map())
-      setRosterLoading(false)
-      return
-    }
+    if (!activeScheduleId) return
     const controller = new AbortController()
-    setRosterLoading(true)
     Promise.all([
       authenticatedFetch(`${API}/reservists/training-schedules/${activeScheduleId}/roster`, { signal: controller.signal }),
       authenticatedFetch(`${API}/reservists/training-schedules/${activeScheduleId}/assignment-candidates`, { signal: controller.signal }),
@@ -677,7 +680,7 @@ function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialS
   return <section className="training-section">
     <header><h2>훈련부과 대상 편성</h2><span>대상자를 지정해 훈련일정에 배정합니다.</span></header>
     <div className="training-toolbar">
-      {!lockSchedule && <label className="training-field">일정<select value={activeScheduleId} onChange={event => { setScheduleId(event.target.value); setAssignedIds(new Set()); setAssignmentTargets(new Map()); setRosterLoading(Boolean(event.target.value)); setSelected(new Set()); setGroup('all'); setGroupValue(null); setReview(false); setError('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>}
+      {!lockSchedule && <label className="training-field">일정<select value={activeScheduleId} onChange={event => { setScheduleId(event.target.value); setSelected(new Set()); setGroup('all'); setGroupValue(null); setReview(false); setError('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>}
       <label className="training-field training-search">군번 또는 이름 검색<input value={query} onChange={event => { setQuery(event.target.value); setGroupValue(null) }} /></label>
     </div>
     {activeSchedule && <div className="training-assignment-summary"><strong>{activeSchedule.training_type} · {activeSchedule.service_year}년차{isTypeIISchedule(activeSchedule.training_type) ? ` · ${activeSchedule.training_round}차` : ''}</strong>{isTypeIISchedule(activeSchedule.training_type) && <span>선택한 차수와 대상자의 현재 차수가 일치하는 경우에만 부과할 수 있습니다.</span>}<span>훈련 대상 {cohort.length}명</span><span>목록 선택 가능 {cohort.length}명</span><span>부과 가능 {assignableCount}명</span><span>이미 부과 {assignedIds.size}명</span></div>}
@@ -750,6 +753,37 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   const selectedHistoryPersonId = historyRoster.some(person => person.military_number === historyPersonId)
     ? historyPersonId
     : historyRoster[0]?.military_number ?? ''
+  const [rosterSource, setRosterSource] = useState({ view, selectedSchedule, rosterRevision })
+  const [pendingSchedules, setPendingSchedules] = useState(schedules)
+  const [historySource, setHistorySource] = useState({ view, personId: selectedHistoryPersonId })
+
+  if (rosterSource.view !== view || rosterSource.selectedSchedule !== selectedSchedule || rosterSource.rosterRevision !== rosterRevision) {
+    setRosterSource({ view, selectedSchedule, rosterRevision })
+    setRoster([])
+    setReviewing(false)
+    setBatchKey(null)
+    setError('')
+    setHistoryRoster([])
+    setHistoryPersonId('')
+    setHistoryRosterLoading(view === 'person' && selectedSchedule !== undefined)
+    setHistoryRosterError('')
+    if (rosterSource.rosterRevision !== rosterRevision) {
+      setWorklistsLoading(true)
+      setWorklistsError('')
+    }
+  }
+  if (pendingSchedules !== schedules) {
+    setPendingSchedules(schedules)
+    setPendingAssignmentCandidates(null)
+    setPendingAssignmentsLoading(true)
+    setPendingAssignmentError('')
+  }
+  if (historySource.view !== view || historySource.personId !== selectedHistoryPersonId) {
+    setHistorySource({ view, personId: selectedHistoryPersonId })
+    setHistory(null)
+    setHistoryLoading(view === 'person' && Boolean(selectedHistoryPersonId))
+    setHistoryError('')
+  }
   const hourPresets = buildTrainingHourPresets(selectedSchedule?.sessions ?? [])
   const eventHours = selectedSchedule?.sessions.reduce((total, session) => total + session.credited_hours, 0) ?? 0
   const selectedHourPreset = hourPresets.find(preset => preset.day_number === bulkPresetDay) ?? hourPresets.at(-1)
@@ -773,17 +807,14 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   const changedRows = roster.filter(row => row.selected && row.result)
 
   useEffect(() => {
-    if (view !== 'session') return
-    if (!selectedSchedule) {
-      setRoster([])
-      return
-    }
+    if (view !== 'session' || !selectedSchedule) return
     const controller = new AbortController()
     authenticatedFetch(`${API}/reservists/training-schedules/${selectedSchedule.id}/roster`, { signal: controller.signal })
       .then(async rosterResponse => {
       if (!rosterResponse.ok) throw new Error(await apiError(rosterResponse, '훈련 결과 명단을 불러오지 못했습니다.'))
       return await rosterResponse.json() as { roster: RosterRow[] }
     }).then(rosterData => {
+      if (controller.signal.aborted) return
       setRoster(rosterData.roster.map(row => ({
         ...row,
         selected: row.attendance_status === 'scheduled' || row.result_status === '결과 미입력',
@@ -798,18 +829,16 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
       setError('')
     }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '훈련 결과를 불러오지 못했습니다.') })
     return () => controller.abort()
-  }, [view, selectedScheduleId, schedules, rosterRevision])
+  }, [view, selectedSchedule, rosterRevision])
 
   useEffect(() => {
     const controller = new AbortController()
-    setWorklistsLoading(true)
-    setWorklistsError('')
     authenticatedFetch(`${API}/reservists/training-results/worklists`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error(await apiError(response, '결과 확인 목록을 불러오지 못했습니다.'))
         return await response.json() as Worklists
       })
-      .then(setWorklists)
+      .then(data => { if (!controller.signal.aborted) setWorklists(data) })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) setWorklistsError(cause instanceof Error ? cause.message : '결과 확인 목록을 불러오지 못했습니다.')
       })
@@ -820,10 +849,8 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   useEffect(() => {
     const controller = new AbortController()
     const scheduled = schedules.filter(schedule => schedule.status === 'scheduled')
-    setPendingAssignmentsLoading(true)
-    setPendingAssignmentError('')
     loadPendingAssignmentCandidates(scheduled, controller.signal)
-      .then(setPendingAssignmentCandidates)
+      .then(data => { if (!controller.signal.aborted) setPendingAssignmentCandidates(data) })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
           setPendingAssignmentCandidates(null)
@@ -835,20 +862,8 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   }, [schedules])
 
   useEffect(() => {
-    if (view !== 'person') return
-    if (!selectedSchedule) {
-      setHistoryRoster([])
-      setHistory(null)
-      setHistoryRosterError('')
-      setHistoryRosterLoading(false)
-      return
-    }
+    if (view !== 'person' || !selectedSchedule) return
     const controller = new AbortController()
-    setHistoryRoster([])
-    setHistory(null)
-    setHistoryPersonId('')
-    setHistoryRosterLoading(true)
-    setHistoryRosterError('')
     authenticatedFetch(`${API}/reservists/training-schedules/${selectedSchedule.id}/roster`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error(await apiError(response, '훈련 명단을 불러오지 못했습니다.'))
@@ -864,21 +879,13 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
       })
       .finally(() => { if (!controller.signal.aborted) setHistoryRosterLoading(false) })
     return () => controller.abort()
-  }, [view, selectedScheduleId, rosterRevision])
+  }, [view, selectedSchedule, rosterRevision])
 
   useEffect(() => {
     if (view !== 'person') return
     const personId = selectedHistoryPersonId
-    if (!personId) {
-      setHistory(null)
-      setHistoryLoading(false)
-      setHistoryError('')
-      return
-    }
+    if (!personId) return
     const controller = new AbortController()
-    setHistoryLoading(true)
-    setHistory(null)
-    setHistoryError('')
     authenticatedFetch(`${API}/reservists/training-results/people/${encodeURIComponent(personId)}`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error(await apiError(response, '개인별 훈련 이력을 불러오지 못했습니다.'))
@@ -1096,7 +1103,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
       </> : <>
       <header><h2>훈련 결과 명단</h2><button type="button" onClick={() => void downloadCsv()}>CSV 내보내기</button></header>
       <div className="training-toolbar">
-        <label className="training-field">훈련일정<select id="training-result-schedule-select" value={selectedScheduleId} onChange={event => { setScheduleId(event.target.value); setRoster([]); setResultsGroup('all'); setResultsBranch(null); setCustomBulkHoursSelected(false); setBulkPresetDay(null); setError(''); setMessage('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
+        <label className="training-field">훈련일정<select id="training-result-schedule-select" value={selectedScheduleId} onChange={event => { setScheduleId(event.target.value); setResultsGroup('all'); setResultsBranch(null); setCustomBulkHoursSelected(false); setBulkPresetDay(null); setError(''); setMessage('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
       </div>
       {!canWrite && <p className="training-note">결과 입력과 확인에는 scheduler 권한이 필요합니다.</p>}
       {selectedSchedule && <div className="training-session-summary"><strong>{selectedSchedule.title}</strong><span>{selectedSchedule.service_year}년차{isTypeIISchedule(selectedSchedule.training_type) ? ' · 개인별 차수 자동' : ''} · {roster.length}명</span><span>완료 {roster.filter(row => row.result_status !== '결과 미입력' && row.attendance_status !== 'scheduled').length} · 결과 미입력 {worklists.missing_results.filter(row => row.schedule_title === selectedSchedule.title).length}</span>{selectedSchedule.demo_early_save_enabled && <span className="training-demo-save-state">DEMO 조기 저장 1회 가능</span>}{selectedSchedule.demo_early_save_used && <span className="training-demo-save-state is-used">DEMO 조기 저장 사용 완료</span>}</div>}

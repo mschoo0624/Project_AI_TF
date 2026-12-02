@@ -1,6 +1,7 @@
 """Explicit, read-only business-DB evaluation of the two user-provided PDFs.
 
-Run as a module; never creates submissions or changes business records.
+Run explicitly as a module; this makes real Qwen requests, not automatic unit tests.
+Never creates submissions or changes business records.
 """
 from pathlib import Path
 import argparse
