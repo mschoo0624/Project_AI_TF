@@ -80,9 +80,9 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
                 <td title={person.prosecution_reason ?? undefined}><span className="rm-prosecution-badge">{person.prosecution_reason ?? '훈련 요건 충족'}</span><small>{person.target_years.map(year => `${year}년차`).join(', ')}</small></td>
                 <td>{person.consecutive_unexcused_absences}회</td>
                 <td className="rm-prosecution-action">
-                  <button type="button" className="rm-btn rm-btn-primary rm-prosecution-write" aria-label={`${person.name} 고발서작성`} disabled={writingDisabled}
+                  <button type="button" className="rm-btn rm-btn-primary rm-prosecution-write" aria-label={`${person.name} 고발장 작성`} disabled={writingDisabled}
                     onClick={event => { event.stopPropagation(); onWrite(person.military_number) }}
-                    onKeyDown={event => event.stopPropagation()}>고발서작성</button>
+                    onKeyDown={event => event.stopPropagation()}>고발장 작성</button>
                 </td>
               </tr>)
               : filteredReview.slice(offset, offset + PAGE_SIZE).map(person => <tr key={person.military_number}>

@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage, jsonBody, prosecutionRequest } from './api'
 import { applySources, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, reconcileAuthoritativeFields, sameTraining, updateDraftFields } from './draft'
-import type { DraftFields, DraftSources, SavedDocument, Target, Training } from './types'
-import type { ProsecutionQueryState } from './useProsecutionQuery'
+import type { DraftFields, DraftSources, SavedDocument, Training } from './types'
 
-export default function useProsecutionDraft(revision: number, targetsQuery: ProsecutionQueryState<Target[]>) {
-  const targets = targetsQuery.data ?? []
-  const { loading: listLoading, error: listError } = targetsQuery
+export default function useProsecutionDraft(revision: number) {
   const [personId, setPersonId] = useState('')
   const [sourceResult, setSourceResult] = useState<{ key: string; data: DraftSources | null; error: string } | null>(null)
   const [selected, setSelected] = useState<number[]>([])
   const [form, setForm] = useState<DraftFields>(createBlankDraft)
+  const [previewFields, setPreviewFields] = useState<DraftFields | null>(null)
   const [draftRecords, setDraftRecords] = useState<Training[]>([])
   const [saved, setSaved] = useState<SavedDocument | null>(null)
   const [saving, setSaving] = useState(false)
@@ -31,6 +29,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   const generated = Boolean(form.military_number)
   const dirty = generated && (!saved || !fieldsEqual(form, saved.fields))
   const limitError = saved ? '' : draftSizeError(form, draftRecords)
+  const canPreview = generated && !saving && !limitError && Boolean(saved || !loading)
   const canSave = generated && !saving && !limitError && Boolean(saved || (!loading && sources?.is_target && draftRecords.length))
 
   useEffect(() => {
@@ -83,9 +82,10 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
 
   const selectPerson = (id: string) => {
     if (saveInFlight.current) return false
-    if (id && id === (saved?.person_id ?? personId)) return true
+    if (id && !saved && id === personId) return true
     if (!discard()) return false
     setForm(createBlankDraft())
+    setPreviewFields(null)
     setSaved(null)
     setDraftRecords([])
     setSelected([])
@@ -109,6 +109,12 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
     setNotice('')
     setSaveError('')
     setSelected(current => checked ? [...current, id] : current.filter(value => value !== id))
+  }
+
+  const createPreview = () => {
+    if (!canPreview || saveInFlight.current) return
+    setPreviewFields({ ...form })
+    setShowTemplate(false)
   }
 
   const acceptSaved = (document: SavedDocument, message: string, printAfter: boolean) => {
@@ -169,6 +175,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
     const document = await prosecutionRequest<SavedDocument>(`/prosecution-documents/${id}`)
     setSaved(document)
     setForm({ ...createBlankDraft(), ...document.fields })
+    setPreviewFields(null)
     setDraftRecords(document.training_snapshot)
     setShowTemplate(false)
     setSaveError('')
@@ -183,14 +190,12 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   }
 
   return {
-    targets, personId, sources, selected, form, draftRecords, saved, generated, dirty,
-    saving, loading, listLoading, listError, detailError, saveError, limitError, notice, canSave,
+    sources, selected, form, draftRecords, saved, generated, dirty,
+    saving, loading, detailError, saveError, limitError, notice, canSave, canPreview,
+    previewFields, createPreview,
     showTemplate, savedListOpen, printDocument,
     selectPerson, changeField, toggleTraining, save, openSaved, printSaved,
-    reload: () => {
-      targetsQuery.reload()
-      setRetryRevision(value => value + 1)
-    },
+    reload: () => setRetryRevision(value => value + 1),
     toggleTemplate: () => setShowTemplate(value => !value),
     setSavedListOpen,
     closePrint: () => setPrintDocument(null),
