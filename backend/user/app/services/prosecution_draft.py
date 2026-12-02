@@ -7,10 +7,18 @@ from sqlalchemy.orm import Session
 from user.app.models.education import Education
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
+from user.app.models.prosecution_document import ProsecutionDocument
 from user.app.services import prosecution_defaults
 from user.app.services.training import (
     UNEXCUSED_ABSENCE, _approved_excusal_record_ids, all_training_progress,
 )
+
+
+def repeat_status(db: Session, person_id: str, *, exclude_id: str | None = None) -> str:
+    query = select(ProsecutionDocument.id).where(ProsecutionDocument.person_id == person_id)
+    if exclude_id is not None:
+        query = query.where(ProsecutionDocument.id != exclude_id)
+    return 'repeat' if db.scalar(query.limit(1)) is not None else 'first'
 
 
 def _reserve_unit(db: Session, person: Person) -> str:
@@ -68,6 +76,7 @@ def draft_sources(db: Session, person: Person, *, unit_code: str | None = None,
         })
     return {
         'document_defaults': prosecution_defaults.document_defaults(db, unit_code=unit_code, today=today),
+        'repeat': repeat_status(db, person.military_number),
         'person': {'military_number': person.military_number, 'name': person.name,
                    'rank': person.rank or '', 'reserve_unit': _reserve_unit(db, person)},
         'is_target': bool(targets),

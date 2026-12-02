@@ -50,6 +50,7 @@ def test_sources_use_confirmed_records_without_inventing_private_details(db):
     person, records = target(db)
     result = draft_sources(db, person, today=date(2026, 11, 23))
     assert result['is_target'] is True
+    assert result['repeat'] == 'first'
     assert [row['id'] for row in result['records']] == [row.id for row in records]
     assert result['records'][0]['dates'] == ['2026-01-01']
     assert result['person']['reserve_unit'] == ''

@@ -17,7 +17,7 @@ from user.app.services.auth import get_current_user
 
 
 UNIT_FIELDS = ('commander', 'complainant_address', 'office_phone', 'mobile_phone', 'police')
-SERVER_OWNED_FIELDS = frozenset({'number', *UNIT_FIELDS})
+SERVER_OWNED_FIELDS = frozenset({'number', 'repeat', *UNIT_FIELDS})
 KOREA_TIMEZONE = timezone(timedelta(hours=9))
 
 

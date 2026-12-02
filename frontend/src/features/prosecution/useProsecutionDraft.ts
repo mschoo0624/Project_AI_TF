@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage, jsonBody, prosecutionRequest } from './api'
-import { applySources, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, reconcileAuthoritativeFields, sameTraining } from './draft'
+import { applySources, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, reconcileAuthoritativeFields, sameTraining, updateDraftFields } from './draft'
 import type { DraftFields, DraftSources, SavedDocument, Target, Training } from './types'
 import type { ProsecutionQueryState } from './useProsecutionQuery'
 
@@ -102,7 +102,7 @@ export default function useProsecutionDraft(revision: number, targetsQuery: Pros
   const changeField = (key: string, value: string) => {
     if (saveInFlight.current || isLinkedField(key, sources, Boolean(saved))) return
     setNotice('')
-    setForm(current => ({ ...current, [key]: key === 'birth_digits' ? value.replace(/\D/g, '').slice(0, 6) : value }))
+    setForm(current => updateDraftFields(current, { [key]: key === 'birth_digits' ? value.replace(/\D/g, '').slice(0, 6) : value }))
   }
 
   const toggleTraining = (id: number, checked: boolean) => {

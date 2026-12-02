@@ -21,6 +21,7 @@ export type DraftSources = {
   document_defaults: Record<'number' | 'police' | 'commander' | 'complainant_address' | 'office_phone' | 'mobile_phone', string>
   is_target: boolean
   reasons: string[]
+  repeat: 'first' | 'repeat'
   records: Training[]
 }
 

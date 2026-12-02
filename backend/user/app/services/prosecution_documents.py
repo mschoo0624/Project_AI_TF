@@ -15,7 +15,7 @@ from user.app.schemas.prosecution_document import DraftCreate, DraftUpdate
 from user.app.services.prosecution_defaults import (
     SERVER_OWNED_FIELDS, UNIT_FIELDS, allocate_document_number, apply_document_defaults,
 )
-from user.app.services.prosecution_draft import draft_sources
+from user.app.services.prosecution_draft import draft_sources, repeat_status
 
 
 def _encode(value) -> str:
@@ -26,11 +26,18 @@ def _timestamp() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _detail(row: ProsecutionDocument) -> dict:
+def _stored_repeat(db: Session, row: ProsecutionDocument, fields: dict[str, str]) -> str:
+    value = fields.get('repeat')
+    return value if value in {'first', 'repeat'} else repeat_status(db, row.person_id, exclude_id=row.id)
+
+
+def _detail(db: Session, row: ProsecutionDocument) -> dict:
     snapshot = json.loads(row.training_snapshot_json)
+    fields = json.loads(row.fields_json)
+    fields['repeat'] = _stored_repeat(db, row, fields)
     return {
         'id': row.id, 'person_id': row.person_id, 'unit_code': row.unit_code,
-        'fields': json.loads(row.fields_json),
+        'fields': fields,
         'training_record_ids': [item['id'] for item in snapshot], 'training_snapshot': snapshot,
         'version': row.version, 'created_at': row.created_at, 'updated_at': row.updated_at,
     }
@@ -65,7 +72,7 @@ def list_documents(db: Session, *, unit_code: str) -> list[dict]:
 
 
 def get_document(db: Session, identifier: UUID, *, unit_code: str) -> dict:
-    return _detail(_stored(db, identifier, unit_code=unit_code))
+    return _detail(db, _stored(db, identifier, unit_code=unit_code))
 
 
 def _existing_creation(db: Session, identifier: str, creation_hashes: set[str], unit_code: str) -> dict | None:
@@ -74,7 +81,7 @@ def _existing_creation(db: Session, identifier: str, creation_hashes: set[str], 
         return None
     if existing.creation_hash not in creation_hashes or existing.unit_code not in (None, unit_code):
         raise HTTPException(409, '동일한 저장 요청에 다른 내용이 있습니다. 저장된 문서를 다시 불러오세요.')
-    return _detail(existing)
+    return _detail(db, existing)
 
 
 def create_document(db: Session, payload: DraftCreate, username: str, *, unit_code: str) -> dict:
@@ -93,12 +100,16 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
     legacy_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
     # Before unit settings existed, police remained a caller-owned field.
     creation_content['fields'] = {key: value for key, value in payload.fields.items()
-                                  if key not in SERVER_OWNED_FIELDS or key == 'police'}
+                                  if key not in SERVER_OWNED_FIELDS or key in {'police', 'repeat'}}
     previous_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
+    # Unit defaults were server-owned before the repeat flag became automatic.
+    creation_content['fields'] = {key: value for key, value in payload.fields.items()
+                                  if key not in SERVER_OWNED_FIELDS or key == 'repeat'}
+    unit_defaults_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
     creation_content['fields'] = {key: value for key, value in payload.fields.items()
                                   if key not in SERVER_OWNED_FIELDS}
     creation_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
-    creation_hashes = {creation_hash, previous_hash, legacy_hash}
+    creation_hashes = {creation_hash, unit_defaults_hash, previous_hash, legacy_hash}
     # Retry committed requests before checking eligibility, which may have changed.
     if existing := _existing_creation(db, identifier, creation_hashes, unit_code):
         return existing
@@ -115,6 +126,9 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
     now = _timestamp()
     try:
         fields = apply_document_defaults(db, payload.fields, number=allocate_document_number(db), unit_code=unit_code)
+        # Number allocation holds the write lock, so simultaneous saves cannot
+        # both treat the same person's first complaint as a first document.
+        fields['repeat'] = repeat_status(db, payload.person_id)
         row = ProsecutionDocument(
             id=identifier, person_id=payload.person_id, unit_code=unit_code, fields_json=_encode(fields),
             training_snapshot_json=_encode(current_snapshot),
@@ -132,7 +146,7 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
         db.rollback()
         raise
     db.refresh(row)
-    return _detail(row)
+    return _detail(db, row)
 
 
 def update_document(db: Session, identifier: UUID, payload: DraftUpdate, username: str, *, unit_code: str) -> dict:
@@ -146,6 +160,7 @@ def update_document(db: Session, identifier: UUID, payload: DraftUpdate, usernam
         # snapshot instead of assigning the editing account's unit to history.
         fields = {**payload.fields, 'number': stored_fields.get('number', ''),
                   **{key: stored_fields.get(key, '') for key in UNIT_FIELDS}}
+    fields['repeat'] = _stored_repeat(db, row, stored_fields)
     # Atomically reject stale edits instead of overwriting another screen.
     result = db.execute(update(ProsecutionDocument).where(
         ProsecutionDocument.id == str(identifier), ProsecutionDocument.version == payload.version,
@@ -156,4 +171,4 @@ def update_document(db: Session, identifier: UUID, payload: DraftUpdate, usernam
         raise HTTPException(409, '다른 화면에서 고발장이 변경되었습니다. 저장된 문서를 다시 불러오세요.')
     db.commit()
     db.refresh(row)
-    return _detail(row)
+    return _detail(db, row)

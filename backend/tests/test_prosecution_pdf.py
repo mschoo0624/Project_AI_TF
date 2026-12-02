@@ -95,8 +95,12 @@ def test_generated_three_record_draft_fits_without_extra_pages(fields):
         period='2026.01.01, 02.01, 03.01',
         summary='2026.01.01 동원훈련Ⅱ형 1차; 2026.02.01 동원훈련Ⅱ형 2차; 2026.03.01 동원훈련Ⅱ형 3차 무단불참.',
         law='예비군법 제15조제9항제1호',
-        reason='홍길동의 선택한 훈련에서 무단불참으로 확정된 기록을 근거로 고발을 검토합니다.\n'
-               '소집통지서 전달 및 불참 사유 등 제출 근거를 확인하여 내용을 보완하십시오.',
+    )
+    fields['reason'] = (
+        f"피고발인 {fields['name']}(군번: {fields['military_number']})은 {fields['reserve_unit']} 소속으로, "
+        f"{fields['delivered_at']} 전달자 {fields['deliverer']}가 수령자 {fields['recipient']}에게 전달한 소집통지서에 따른 "
+        f"{fields['period']} {fields['location']}에서 실시한 훈련에 무단불참하였습니다.\n"
+        f"이에 {fields['law']} 위반({fields['offense']})으로 고발합니다."
     )
     with pymupdf.open(stream=render_document(fields), filetype='pdf') as document:
         assert len(document) == 1

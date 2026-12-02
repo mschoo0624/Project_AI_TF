@@ -70,7 +70,7 @@ export default function ProsecutionDraft({ draft }: { draft: ProsecutionDraftSta
               onChange={event => draft.changeField(key, event.target.value)} />
           </label>)}
           <label>7. 관련 사건의 초범 또는 재범 여부
-            <select disabled={saving} value={form.repeat} onChange={event => draft.changeField('repeat', event.target.value)}>
+            <select disabled value={form.repeat}>
               <option value="">미확인</option><option value="first">초범</option><option value="repeat">재범</option>
             </select>
           </label>

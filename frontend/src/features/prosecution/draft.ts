@@ -11,7 +11,7 @@ export const fieldGroups: { title: string; fields: Field[] }[] = [
 
 export const textFields: Field[] = [['summary', '범죄사실요약'], ['reason', '5. 고발이유'], ['evidence', '6. 증거자료']]
 const linkedFields = new Set(['name', 'rank', 'reserve_unit', 'military_number', 'period'])
-const authoritativeFields = ['number', 'police', 'commander', 'complainant_address', 'office_phone', 'mobile_phone']
+const authoritativeFields = ['number', 'police', 'commander', 'complainant_address', 'office_phone', 'mobile_phone', 'repeat']
 
 export function createBlankDraft(): DraftFields {
   const fields = [...fieldGroups.flatMap(group => group.fields), ...textFields, ['repeat', '']]
@@ -54,14 +54,29 @@ export function trainingLaw(records: Training[]) {
   return [...new Set(clauses.filter(Boolean))].join(', ')
 }
 
+export function complaintReason(fields: DraftFields): string {
+  const value = (key: string) => fields[key]?.trim() ?? ''
+  return `피고발인 ${value('name')}(군번: ${value('military_number')})은 ${value('reserve_unit')} 소속으로, `
+    + `${value('delivered_at')} 전달자 ${value('deliverer')}가 수령자 ${value('recipient')}에게 전달한 소집통지서에 따른 `
+    + `${value('period')} ${value('location')}에서 실시한 훈련에 무단불참하였습니다.\n`
+    + `이에 ${value('law')} 위반(${value('offense')})으로 고발합니다.`
+}
+
+export function updateDraftFields(current: DraftFields, changes: DraftFields): DraftFields {
+  const next = { ...current, ...changes }
+  const automatic = (!current.military_number && !current.reason) || current.reason === complaintReason(current)
+  if (!('reason' in changes) && automatic) next.reason = complaintReason(next)
+  return next
+}
+
 export function applySources(current: DraftFields, sources: DraftSources, records: Training[], now = new Date()): DraftFields {
   const dates = [...new Set(records.flatMap(record => record.dates))].sort()
   const facts = records.map(record => [compactDates(record.dates), record.training_type, `${record.training_round}차`]
     .filter(Boolean).join(' '))
-  return {
-    ...current,
+  return updateDraftFields(current, {
     ...sources.person,
     ...sources.document_defaults,
+    repeat: sources.repeat,
     rank: sources.person.rank || current.rank,
     reserve_unit: sources.person.reserve_unit || current.reserve_unit,
     period: compactDates(dates),
@@ -69,8 +84,7 @@ export function applySources(current: DraftFields, sources: DraftSources, record
     date: current.date || `${now.getFullYear()}년 ${now.getMonth() + 1}월 ${now.getDate()}일`,
     offense: current.offense || '예비군 훈련 불참',
     law: trainingLaw(records),
-    reason: current.reason || `${sources.person.name}의 선택한 훈련에서 무단불참으로 확정된 기록을 근거로 고발을 검토합니다.\n소집통지서 전달 및 불참 사유 등 제출 근거를 확인하여 내용을 보완하십시오.`,
-  }
+  })
 }
 
 export function draftSizeError(form: DraftFields, records: Training[]) {

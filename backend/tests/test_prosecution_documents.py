@@ -178,15 +178,18 @@ def test_duplicate_create_is_idempotent_but_changed_payload_conflicts(environmen
         assert db.scalar(select(func.count()).select_from(ProsecutionDocument)) == 1
 
 
-@pytest.mark.parametrize('exclude_previous_defaults', [False, True])
-def test_legacy_creation_hash_retry_keeps_snapshot_and_missing_unit(environment, exclude_previous_defaults):
+@pytest.mark.parametrize('hash_version', ['complete', 'before_unit_settings', 'before_automatic_repeat'])
+def test_legacy_creation_hash_retry_keeps_snapshot_and_missing_unit(environment, hash_version):
     client, engine, _, payload, _ = environment
     saved = client.post('/prosecution-documents', json=payload).json()
     validated = DraftCreate.model_validate(payload)
     fields = validated.fields
-    if exclude_previous_defaults:
+    if hash_version != 'complete':
+        excluded = {'number', 'commander', 'complainant_address', 'office_phone', 'mobile_phone'}
+        if hash_version == 'before_automatic_repeat':
+            excluded.add('police')
         fields = {key: value for key, value in fields.items()
-                  if key not in {'number', 'commander', 'complainant_address', 'office_phone', 'mobile_phone'}}
+                  if key not in excluded}
     previous_content = {
         'person_id': validated.person_id, 'fields': fields,
         'training_record_ids': validated.training_record_ids,
@@ -319,6 +322,86 @@ def test_preview_does_not_reserve_number_or_create_counter(environment):
         assert draft_sources(db, db.get(Person, payload['person_id']))['document_defaults']['number'] == '2026-02호'
 
 
+def test_repeat_uses_saved_person_history_and_cannot_be_overridden(environment):
+    client, engine, _, payload, _ = environment
+    with Session(engine) as db:
+        assert draft_sources(db, db.get(Person, payload['person_id']))['repeat'] == 'first'
+    first = client.post('/prosecution-documents', json={
+        **payload, 'fields': {**payload['fields'], 'repeat': 'repeat'},
+    }).json()
+    assert first['fields']['repeat'] == 'first'
+    with Session(engine) as db:
+        assert draft_sources(db, db.get(Person, payload['person_id']))['repeat'] == 'repeat'
+    second = client.post('/prosecution-documents', json={
+        **payload, 'id': str(uuid4()), 'fields': {**payload['fields'], 'repeat': 'first'},
+    }).json()
+    assert second['fields']['repeat'] == 'repeat'
+    assert client.get('/prosecution-documents/' + first['id']).json()['fields']['repeat'] == 'first'
+    # A response-loss retry can carry a refreshed preview flag without creating a document.
+    assert client.post('/prosecution-documents', json=payload).json() == first
+    for saved, attempted in ((first, 'repeat'), (second, 'first')):
+        response = client.put('/prosecution-documents/' + saved['id'], json={
+            'version': saved['version'], 'fields': {**saved['fields'], 'repeat': attempted},
+        })
+        assert response.status_code == 200
+        assert response.json()['fields']['repeat'] == saved['fields']['repeat']
+
+
+def test_repeat_matches_military_number_across_units_not_name(environment):
+    client, engine, _, payload, _ = environment
+    first = client.post('/prosecution-documents', json=payload).json()
+    with Session(engine) as db:
+        other = db.get(Person, 'test-002')
+        other.name = first['fields']['name']
+        db.commit()
+        source = draft_sources(db, other, unit_code='1234')
+        assert source['repeat'] == 'first'
+        request = {
+            **payload, 'id': str(uuid4()), 'person_id': other.military_number,
+            'fields': {**payload['fields'], 'name': other.name, 'military_number': other.military_number},
+            'training_record_ids': [item['id'] for item in source['records']],
+            'training_snapshot': source['records'],
+        }
+        other_saved = prosecution_documents.create_document(
+            db, DraftCreate.model_validate(request), 'tester', unit_code='1234',
+        )
+        assert other_saved['fields']['repeat'] == 'first'
+        same_person = prosecution_documents.create_document(
+            db, DraftCreate.model_validate({**payload, 'id': str(uuid4())}), 'other-unit', unit_code='9999',
+        )
+        assert same_person['fields']['repeat'] == 'repeat'
+
+
+@pytest.mark.parametrize('has_other_document', [False, True])
+@pytest.mark.parametrize('legacy_value', [None, ''])
+def test_legacy_repeat_excludes_itself_and_read_does_not_write(environment, legacy_value, has_other_document):
+    client, engine, _, payload, _ = environment
+    saved = client.post('/prosecution-documents', json=payload).json()
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        fields = json.loads(row.fields_json)
+        if legacy_value is None:
+            fields.pop('repeat')
+        else:
+            fields['repeat'] = legacy_value
+        row.fields_json = prosecution_documents._encode(fields)
+        original = row.fields_json
+        db.commit()
+    if has_other_document:
+        response = client.post('/prosecution-documents', json={**payload, 'id': str(uuid4())})
+        assert response.status_code == 201
+    expected = 'repeat' if has_other_document else 'first'
+    reopened = client.get('/prosecution-documents/' + saved['id']).json()
+    assert reopened['fields']['repeat'] == expected
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        assert row.fields_json == original and row.version == 1
+    response = client.put('/prosecution-documents/' + saved['id'], json={
+        'version': 1, 'fields': {**reopened['fields'], 'repeat': 'first' if has_other_document else 'repeat'},
+    })
+    assert response.status_code == 200 and response.json()['fields']['repeat'] == expected
+
+
 def test_annual_sequence_rolls_at_korean_midnight_and_retry_keeps_original(environment, monkeypatch):
     client, engine, _, payload, _ = environment
     instant = datetime(2026, 12, 31, 14, 59, 59, tzinfo=timezone.utc)
@@ -379,6 +462,8 @@ def test_concurrent_saves_allocate_unique_numbers_and_duplicate_retry_does_not_c
     assert {item['fields']['number'] for item in saved} == {
         f'2026-{number:02d}호' for number in range(1, expected_count + 1)
     }
+    assert all(item['fields']['repeat'] == ('first' if item['fields']['number'] == '2026-01호' else 'repeat')
+               for item in saved)
     with Session(engine) as db:
         assert db.get(ProsecutionDocumentCounter, 2026).last_number == expected_count
         assert db.scalar(select(func.count()).select_from(ProsecutionDocument)) == expected_count

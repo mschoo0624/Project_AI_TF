@@ -7,7 +7,7 @@ const source = readFileSync(new URL('./draft.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const { applySources, createBlankDraft, isLinkedField, trainingLaw } = await import(
+const { applySources, complaintReason, createBlankDraft, isLinkedField, trainingLaw, updateDraftFields } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`,
 )
 
@@ -19,7 +19,7 @@ const sources = {
   person: { name: '가상대상자', military_number: 'test-001', rank: '병장', reserve_unit: '가상동대' },
   document_defaults: { number: '2026-01호', police: '광주북부경찰서', commander: '김민준',
     complainant_address: '전남광주 북구 설죽로 447', office_phone: '062-1231-2312', mobile_phone: '010-1231-2312' },
-  is_target: true, reasons: [], records: [],
+  is_target: true, reasons: [], repeat: 'first', records: [],
 }
 
 test('training selection determines the specific law, including Type I aliases', () => {
@@ -41,6 +41,10 @@ test('summary includes actual missed dates, type and round without inventing not
   assert.equal(form.police, '광주북부경찰서')
   for (const key of ['location', 'delivered_at', 'deliverer', 'recipient']) assert.equal(form[key], '')
   assert.equal(isLinkedField('police', sources, false), true)
+  assert.equal(form.repeat, 'first')
+  assert.equal(isLinkedField('repeat', sources, false), true)
+  assert.equal(isLinkedField('repeat', sources, true), true)
+  assert.equal(applySources(form, { ...sources, repeat: 'repeat' }, [record('기본훈련')]).repeat, 'repeat')
 })
 
 test('changing selection refreshes the clause and keeps sparse dates separate across years', () => {
@@ -51,8 +55,43 @@ test('changing selection refreshes the clause and keeps sparse dates separate ac
   assert.equal(changed.period, '2025.12.31, 2026.01.01, 01.10')
   assert.equal(changed.summary, '2025.12.31, 2026.01.01, 01.10 기본훈련 3차 무단불참.')
   assert.equal(changed.evidence, '담당자 입력 자료')
+  assert.ok(changed.reason.includes(changed.period))
+  assert.ok(changed.reason.includes(changed.law))
+  assert.ok(!changed.reason.includes(initial.law))
   const empty = applySources(changed, sources, [])
   assert.equal(empty.summary, '')
   assert.equal(empty.period, '')
   assert.equal(empty.law, '')
+})
+
+test('reason uses the table values and leaves missing values empty', () => {
+  const initial = applySources(createBlankDraft(), sources, [record('기본훈련', ['2026-10-05'], 3)])
+  const filled = updateDraftFields(initial, {
+    delivered_at: '2026.09.01 14:00', deliverer: '가상전달자', recipient: '가상수령자', location: '가상훈련장',
+  })
+  assert.equal(filled.reason,
+    '피고발인 가상대상자(군번: test-001)은 가상동대 소속으로, '
+    + '2026.09.01 14:00 전달자 가상전달자가 수령자 가상수령자에게 전달한 소집통지서에 따른 '
+    + '2026.10.05 가상훈련장에서 실시한 훈련에 무단불참하였습니다.\n'
+    + '이에 예비군법 제15조제9항제1호 위반(예비군 훈련 불참)으로 고발합니다.')
+  const cleared = updateDraftFields(filled, { delivered_at: '', deliverer: '', recipient: '', location: '' })
+  assert.ok(cleared.reason.includes('전달자 가 수령자 에게'))
+  assert.ok(cleared.reason.includes('2026.10.05 에서'))
+  for (const value of ['2026.09.01', '가상전달자', '가상수령자', '가상훈련장', '미입력', '확인 필요', '보완하십시오']) {
+    assert.ok(!cleared.reason.includes(value))
+  }
+  assert.equal(complaintReason(createBlankDraft()),
+    '피고발인 (군번: )은  소속으로,  전달자 가 수령자 에게 전달한 소집통지서에 따른 '
+    + ' 에서 실시한 훈련에 무단불참하였습니다.\n이에  위반()으로 고발합니다.')
+})
+
+test('manual and intentionally cleared reasons survive table and training changes', () => {
+  const initial = applySources(createBlankDraft(), sources, [record('기본훈련')])
+  for (const reason of ['담당자가 직접 작성한 고발이유', '']) {
+    const manual = updateDraftFields(initial, { reason })
+    const edited = updateDraftFields(manual, { location: '변경한 훈련장' })
+    const changed = applySources(edited, sources, [record('동원훈련Ⅰ형', ['2026-11-01'])])
+    assert.equal(changed.reason, reason)
+    assert.equal(changed.location, '변경한 훈련장')
+  }
 })
