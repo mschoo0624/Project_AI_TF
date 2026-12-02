@@ -31,10 +31,10 @@ def test_summary_uses_unique_people_and_current_service_year():
             Education(person_id='1', education_year=1, training_hours=0, attendance_status='unexcused_absence', training_round=1, confirmed_by='unit-test'),
             Education(person_id='1', education_year=1, training_hours=0, attendance_status='unexcused_absence', training_round=3, confirmed_by='unit-test'),
             Education(person_id='4', education_year=2, training_hours=8, attendance_status='completed'),
-            Postponement(person_id='2', reason='test', training_year=1, status='approved'),
-            Postponement(person_id='2', reason='duplicate', training_year=1, status='approved'),
-            Postponement(person_id='0', reason='pending', training_year=1, status='pending'),
-            Postponement(person_id='4', reason='past', training_year=1, status='approved'),
+            Postponement(person_id='2', reason='test', training_year=date.today().year, status='approved'),
+            Postponement(person_id='2', reason='duplicate', training_year=date.today().year, status='approved'),
+            Postponement(person_id='0', reason='pending', training_year=date.today().year, status='pending'),
+            Postponement(person_id='4', reason='past', training_year=date.today().year - 1, status='approved'),
         ])
         db.commit()
         result = dashboard_summary(db)
@@ -43,11 +43,12 @@ def test_summary_uses_unique_people_and_current_service_year():
         assert result['prosecution_people'] == 1
         assert result['absent_people'] == 1
         assert result['training_targets'] == 4
-        assert result['training_completed'] == 1
-        # The dashboard must agree with the detailed training page, including carryover.
+        assert result['training_completed'] == 2
+        # Completion is current-year only; historical debt stays in detailed progress.
         progress = [all_training_progress(db, person)[person.service_year] for person in people]
         assert result['training_targets'] == sum(p['required_hours'] > 0 for p in progress)
-        assert result['training_completed'] == sum(p['required_hours'] > 0 and p['completed'] for p in progress)
+        assert result['training_completed'] == sum(p['required_hours'] > 0 and p['unmet_required_hours'] == 0
+                                                  and p['training_status'] != 'NEEDS_REVIEW' for p in progress)
         assert result['prosecution_people'] == sum(p['prosecution_risk'] for p in progress)
 
 

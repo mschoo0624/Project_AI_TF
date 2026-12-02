@@ -50,6 +50,12 @@ export default function ResourceManagement(
   const refreshResourceData = () => setRevision(value => value + 1)
 
   useEffect(() => {
+    const refresh = () => setRevision(value => value + 1)
+    window.addEventListener('review-data-changed', refresh)
+    return () => window.removeEventListener('review-data-changed', refresh)
+  }, [])
+
+  useEffect(() => {
     const controller = new AbortController()
     fetch(`${API_BASE}/transfers`, { signal: controller.signal })
       .then(async response => {

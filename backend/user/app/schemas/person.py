@@ -1,6 +1,7 @@
 """Person request and response schemas."""
 
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -100,3 +101,4 @@ class TrainingHoursSummary(BaseModel):
 
 class PersonRosterRead(PersonRead):
 	training_hours_summary: TrainingHoursSummary | None = None
+	operational_statuses: list[Literal["보류", "편성 가능", "편성 완료", "연기", "고발대상자"]] = Field(default_factory=list)
