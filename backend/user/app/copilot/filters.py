@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from user.app.copilot.common import TRANSFER_REGISTRATION, Branch, Category, Rank, josa, squad_label
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
-from user.app.services.assignment import is_assignable
+from user.app.services.person_status import assignment_blockers
 from user.app.services.person_search import PersonSearch, search_people, squad_ids_for_platoon
 from user.app.services.training_summary import YearHours, current_year_hours, prosecution_reasons
 
@@ -34,7 +34,7 @@ class PersonFilter(BaseModel):
 	rank: Rank | None = None
 	service_year: int | None = Field(default=None, ge=0, le=8, description="연차. 예: '0년차' → 0")
 	assigned: bool | None = Field(default=None, description="true=편성된 인원, false=미편성 인원")
-	not_assignable: bool = Field(default=False, description="편성 대상이 아닌 인원만(0년차·비활성·연차 미등록)")
+	not_assignable: bool = Field(default=False, description="편성 대상이 아닌 인원만(동원미지정·현재 보류/연기·0년차·비활성·연차/직책 미등록)")
 	transfer_only: bool = Field(default=False, description="예비군 전입자만")
 	training: Training | None = Field(
 		default=None, description="shortfall=올해 교육 시간을 못 채운 인원, prosecution=고발 검토 대상자")
@@ -119,7 +119,8 @@ def resolve_people(db: Session, condition: PersonFilter) -> Resolved:
 	if condition.service_year is not None:
 		people = [person for person in people if person.service_year == condition.service_year]
 	if condition.not_assignable:
-		people = [person for person in people if not is_assignable(person)]
+		blocked = assignment_blockers(db, people)
+		people = [person for person in people if person.military_number in blocked]
 
 	result = Resolved(people=people, notes=notes, applied=condition)
 	if condition.training:

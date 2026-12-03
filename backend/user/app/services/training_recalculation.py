@@ -742,6 +742,9 @@ def recalculate_person(
         after_data=json.dumps(after, ensure_ascii=False, sort_keys=True),
         created_at=now,
     ))
+    from user.app.services.assignment import reconcile_assignment_eligibility
+    reconcile_assignment_eligibility(db, [person], actor_user_id=actor_user_id,
+                                    actor_label=actor_label, today=today)
     return {
         "person_id": person_id,
         "from_year": max(1, from_year),
@@ -944,11 +947,15 @@ def recalculate_all_people(
 
 
 def run_jan1_rollover(db: Session, today: date | None = None) -> int:
-    """Advance cached service years once on Jan 1 and rebuild each person's state."""
+    """Advance once per year, catching missed boundaries when a prior run is recorded."""
     if os.getenv("TRAINING_ROLLOVER_ENABLED", "true").lower() not in {"1", "true", "yes"}:
         return 0
     today = today or _today_korea()
-    if today.month != 1 or today.day != 1:
+    last_year = db.scalar(select(TrainingRolloverRun.calendar_year)
+                          .order_by(TrainingRolloverRun.calendar_year.desc()).limit(1))
+    if last_year is not None and last_year >= today.year:
+        return 0
+    if (today.month != 1 or today.day != 1) and last_year is None:
         return 0
     if db.get_bind().dialect.name == "sqlite":
         db.execute(text("BEGIN IMMEDIATE"))
@@ -963,7 +970,7 @@ def run_jan1_rollover(db: Session, today: date | None = None) -> int:
         next_year = (
             service_year_for_date(base_date, today)
             if base_date is not None
-            else previous_year + 1
+            else previous_year + (today.year - last_year if last_year is not None else 1)
         )
         if person.service_year != next_year:
             person.service_year = next_year
@@ -1001,3 +1008,20 @@ def recalculate_ended_holds(db: Session, today: date | None = None) -> int:
             row.hold_ended_recalculated_at = now
     db.flush()
     return len(rows)
+
+
+def reconcile_scheduled_training(db: Session, today: date | None = None) -> None:
+    """Run the same periodic maintenance in production and isolated tests; caller commits."""
+    from user.app.services.assignment import reconcile_assignment_eligibility
+    from user.app.services.training import reconcile_all_due_training_absences
+
+    today = today or _today_korea()
+    run_jan1_rollover(db, today)
+    for person in db.scalars(select(Person)):
+        base_date = _base_date(person)
+        if base_date is not None and person.service_year != service_year_for_date(base_date, today):
+            recalculate_person(db, person.military_number, max(1, person.service_year or 0),
+                               "rollover", "system: dated service year reconciliation", today)
+    reconcile_all_due_training_absences(db, today)
+    recalculate_ended_holds(db, today)
+    reconcile_assignment_eligibility(db, today=today)

@@ -31,6 +31,7 @@ from user.app.copilot.insights import KST, collect_status
 from user.app.copilot.schemas import Download
 from user.app.models.person import Person
 from user.app.services.assignment import personnel_category
+from user.app.services.person_status import operational_status_labels, operational_statuses
 
 TTL_SECONDS = 15 * 60
 MAX_FILES = 20
@@ -154,7 +155,8 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 
 	people.sort(key=lambda person: person.military_number)
 	squads: dict[int, str] = {}
-	headers = ["군번", "이름", "군별", "계급", "구분", "연차", "직책", "소속", "동원 상태"]
+	headers = ["군번", "이름", "군별", "계급", "구분", "연차", "직책", "소속", "동원 상태", "상태"]
+	statuses = operational_statuses(db, people)
 	extra: list[str] = []
 	if training == "shortfall":
 		extra = ["필요 시간", "이수 시간", "남은 시간", "이월 시간"]
@@ -168,6 +170,7 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 			person.military_number, person.name, person.branch, person.rank, personnel_category(person.rank),
 			person.service_year, person.position, squads.get(person.squad_id, "미편성") if person.squad_id is not None else "미편성",
 			person.mobilization_status,
+			" · ".join(operational_status_labels(statuses[person.military_number])),
 		]
 		if resolved is not None and extra:
 			hours = resolved.hours.get(person.military_number)

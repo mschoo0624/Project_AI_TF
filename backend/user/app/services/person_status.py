@@ -1,56 +1,184 @@
 """Operational badges shared by the roster and main dashboard."""
 
+from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from user.app.models.person import Person
-from user.app.services.assignment import is_assignable
+from user.app.models.transfer_intake import TransferIntake
+from user.app.schemas.person import OperationalStatus
 from user.app.services.training import (
-    PARTIAL_HOLD, TrainingInputs, UNEXCUSED_ABSENCE, all_training_progress, load_training_inputs,
+    DESIGNATED, NON_DESIGNATED, PARTIAL_HOLD, STUDENT, TrainingInputs,
+    UNEXCUSED_ABSENCE, all_training_progress, load_training_inputs,
 )
 from user.app.services.training_recalculation import _hold_is_eligible, _today_korea
+
+
+def operational_status_labels(statuses: list[OperationalStatus]) -> list[str]:
+    labels = {"편성 가능": "편성 대상", "고발대상자": "고발 검토 대상"}
+    return [labels.get(status, status) for status in statuses]
+
+
+def _mobilization_kind(value: str | None) -> str | None:
+    for aliases, label in ((DESIGNATED, "동원지정"), (NON_DESIGNATED, "동원미지정"),
+                           (STUDENT, "학생예비군"), (PARTIAL_HOLD, "일부보류")):
+        if value in aliases:
+            return label
+    return value
+
+
+def _current_mobilization(person: Person, source: TrainingInputs) -> str | None:
+    annual = source.annual.get(person.service_year)
+    return annual.mobilization_status if annual else person.mobilization_status
+
+
+def _mobilization_classifications(person: Person, source: TrainingInputs) -> set[str | None]:
+    return {person.mobilization_status, _current_mobilization(person, source)}
+
+
+def current_review_statuses(person: Person, source: TrainingInputs, today: date) -> list[OperationalStatus]:
+    labels: list[OperationalStatus] = []
+    if (_mobilization_classifications(person, source) & PARTIAL_HOLD
+            or person.status in {"hold", "on_hold", "보류"}):
+        labels.append("보류")
+    if person.status in {"delay", "delayed", "postponed", "연기"}:
+        labels.append("연기")
+    for row in source.approved:
+        if row.training_year is not None and row.training_year != today.year:
+            continue
+        if row.start_date is not None and row.start_date > today:
+            continue
+        if row.end_date is not None and row.end_date < today:
+            continue
+        kind = (row.type or "").lower()
+        is_hold = kind in {"hold", "보류", "법규보류", "방침보류"}
+        label = "보류" if is_hold and _hold_is_eligible(row) else (
+            "연기" if is_hold or kind in {"delay", "연기"} else None
+        )
+        if label and label not in labels:
+            labels.append(label)
+    return labels
+
+
+@dataclass(frozen=True)
+class PersonStatus:
+    labels: tuple[OperationalStatus, ...]
+    assignment_blocker: str | None
+
+
+def resolve_person_status(person: Person, source: TrainingInputs, today: date) -> PersonStatus:
+    """Resolve all eligibility reasons once; prosecution review is deliberately separate."""
+    labels = current_review_statuses(person, source, today)
+    registration_labels: dict[str, OperationalStatus] = {
+        "inactive": "비활성", "on_leave": "휴가 중", "overseas": "국외 체류",
+    }
+    if person.status in registration_labels:
+        labels.append(registration_labels[person.status])
+    elif person.status not in {"active", "hold", "on_hold", "보류", "delay", "delayed", "postponed", "연기"}:
+        labels.append("등록 상태 확인 필요")
+    if person.service_year is None:
+        labels.append("연차 미등록")
+    elif person.service_year == 0:
+        labels.append("0년차")
+    elif person.service_year < 0:
+        labels.append("연차 확인 필요")
+    if not person.position or not person.position.strip():
+        labels.append("직책 미등록")
+    if _mobilization_classifications(person, source) & STUDENT:
+        labels.append("학생예비군")
+    return PersonStatus(tuple(labels), " · ".join(labels) if labels else None)
+
+
+def assignment_blockers(
+    db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
+    today: date | None = None,
+) -> dict[str, str]:
+    today = today or _today_korea()
+    inputs = inputs if inputs is not None else load_training_inputs(db, people)
+    blocked: dict[str, str] = {}
+    for person in people:
+        source = inputs[person.military_number]
+        state = resolve_person_status(person, source, today)
+        if state.assignment_blocker is not None:
+            blocked[person.military_number] = state.assignment_blocker
+    return blocked
+
+
+def prosecution_review_people(
+    db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
+) -> set[str]:
+    inputs = inputs if inputs is not None else load_training_inputs(db, people)
+    return {
+        person.military_number for person in people
+        if any(record.attendance_status in UNEXCUSED_ABSENCE and record.confirmed_by
+               for record in inputs[person.military_number].records)
+        and any(item.get("prosecution_status") == "고발대상자"
+                for item in all_training_progress(db, person, inputs=inputs[person.military_number]))
+    }
+
+
+def transfer_review_warning(db: Session, transfer: TransferIntake) -> bool:
+    """Preview the same review predicate without registering the pending transfer."""
+    from user.app.models.education import Education
+    from user.app.schemas.transfer_intake import TransferPersonDetails, TransferTrainingRecord
+
+    person = Person(**TransferPersonDetails.model_validate(transfer.person_details).model_dump())
+    source = load_training_inputs(db, [person])[person.military_number]
+    source.records = []
+    source.records_by_year = {}
+    for record_id, data in enumerate(transfer.training_records, start=1):
+        record = TransferTrainingRecord.model_validate(data)
+        # The shared rules compare record IDs; preserve import order without inserting rows.
+        education = Education(
+            id=record_id,
+            person_id=person.military_number, education_year=record.service_year,
+            training_year=record.training_year, training_type=record.training_type,
+            training_round=record.training_round, training_hours=record.training_hours,
+            attendance_status=record.attendance_status, confirmed_by=record.confirmed_by,
+            source_kind="transfer",
+        )
+        source.records.append(education)
+        source.records_by_year.setdefault(record.service_year, []).append(education)
+    return person.military_number in prosecution_review_people(
+        db, [person], inputs={person.military_number: source},
+    )
 
 
 def operational_statuses(
     db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
     today: date | None = None,
-) -> dict[str, list[str]]:
+) -> dict[str, list[OperationalStatus]]:
     today = today or _today_korea()
     inputs = inputs if inputs is not None else load_training_inputs(db, people)
-    result: dict[str, list[str]] = {}
+    review_people = prosecution_review_people(db, people, inputs=inputs)
+    from user.app.services.assignment import formation_group
+    squad_ids = {person.squad_id for person in people if person.squad_id is not None}
+    groups: dict[int, set[tuple[str, str, str | None]]] = {}
+    if squad_ids:
+        for member in db.scalars(select(Person).where(Person.squad_id.in_(squad_ids))):
+            groups.setdefault(member.squad_id, set()).add(formation_group(member))
+    result: dict[str, list[OperationalStatus]] = {}
     for person in people:
         source = inputs[person.military_number]
-        labels: list[str] = []
-        annual = source.annual.get(person.service_year) if person.service_year is not None else None
-        mobilization = annual.mobilization_status if annual else person.mobilization_status
-        if mobilization in PARTIAL_HOLD or person.status in {"hold", "on_hold", "보류"}:
-            labels.append("보류")
-        if person.status in {"delay", "delayed", "postponed", "연기"}:
-            labels.append("연기")
-        for row in source.approved:
-            if row.training_year is not None and row.training_year != today.year:
-                continue
-            if row.start_date is not None and row.start_date > today:
-                continue
-            if row.end_date is not None and row.end_date < today:
-                continue
-            kind = (row.type or "").lower()
-            is_hold = kind in {"hold", "보류", "법규보류", "방침보류"}
-            label = "보류" if is_hold and _hold_is_eligible(row) else (
-                "연기" if is_hold or kind in {"delay", "연기"} else None
-            )
-            if label and label not in labels:
-                labels.append(label)
-        if any(record.attendance_status in UNEXCUSED_ABSENCE and record.confirmed_by
-               for record in source.records) and any(
-            item.get("prosecution_status") == "고발대상자"
-            for item in all_training_progress(db, person, inputs=source)
-        ):
+        state = resolve_person_status(person, source, today)
+        labels = list(state.labels)
+        mobilization = _current_mobilization(person, source)
+        if mobilization in NON_DESIGNATED:
+            labels.append("동원미지정")
+        annual = source.annual.get(person.service_year)
+        stored = person.mobilization_status
+        if (annual and annual.mobilization_status and annual.mobilization_status.strip()
+                and stored and stored.strip()
+                and _mobilization_kind(annual.mobilization_status) != _mobilization_kind(stored)):
+            labels.append("동원 상태 확인 필요")
+        if person.military_number in review_people:
             labels.append("고발대상자")
         if person.squad_id is not None:
-            labels.append("편성 완료")
-        elif is_assignable(person):
+            invalid_group = len(groups.get(person.squad_id, set())) > 1
+            labels.append("편성 확인 필요" if state.assignment_blocker or invalid_group else "편성 완료")
+        elif state.assignment_blocker is None:
             labels.append("편성 가능")
         result[person.military_number] = labels
     return result

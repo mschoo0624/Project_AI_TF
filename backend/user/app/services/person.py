@@ -9,6 +9,7 @@ from user.app.models.person import Person
 from user.app.schemas.person import PersonCreate
 from user.app.services.training import target_training_hours
 from user.app.services.training_recalculation import recalculate_person
+from user.app.services.assignment import confirm_assignment_selections
 
 
 def determine_registration_type(previous_training_hours: int | None) -> str:
@@ -33,6 +34,7 @@ def create_person(
     computed_reg_type = determine_registration_type(previous_hours)
 
     person_data = payload.model_dump(exclude={"previous_training_hours"})
+    squad_id = person_data.pop("squad_id", None)
     if not person_data.get("registration_type"):
         person_data["registration_type"] = computed_reg_type
 
@@ -77,6 +79,9 @@ def create_person(
         db, person.military_number, 1, "status_change", "person creation",
         actor_user_id=actor_user_id,
     )
+    if squad_id is not None:
+        confirm_assignment_selections(db, [(person.military_number, squad_id)], commit=False,
+                                     actor_user_id=actor_user_id, actor_label="person creation")
     db.commit()
     db.refresh(person)
     return person

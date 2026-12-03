@@ -8,15 +8,17 @@
 """
 from collections import Counter
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from user.app.database import get_db
 from user.app.models.squad import Squad
+from user.app.models.person import Person
 from user.app.models.user import User
 from user.app.schemas.assignment import AssignmentConfirmation, AssignmentPlan, AutomaticAssignmentPlan
 from user.app.services.auth import require_scheduler, require_viewer
+from user.app.services.specialties import specialty_metadata
 from user.app.services.assignment import (
 	auto_assign_people,
 	available_assignment_candidates,
@@ -76,6 +78,18 @@ def confirm_assignments(
 		raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@router.post("/assignments/review-warning", dependencies=[Depends(require_viewer)])
+def assignment_review_warning(
+	person_ids: list[str] = Body(min_length=1), db: Session = Depends(get_db),
+) -> dict[str, bool]:
+	from user.app.services.person_status import prosecution_review_people
+
+	people = list(db.scalars(select(Person).where(Person.military_number.in_(person_ids))))
+	if {person.military_number for person in people} != set(person_ids):
+		raise HTTPException(status_code=404, detail="경고를 확인할 인원을 찾을 수 없습니다.")
+	return {"flagged": bool(prosecution_review_people(db, people))}
+
+
 @router.post("/assignments/reset", dependencies=[Depends(require_scheduler)])
 def reset_assignments(
 	db: Session = Depends(get_db),
@@ -106,9 +120,12 @@ def assignment_recommendations(person_id: str, db: Session = Depends(get_db)) ->
 
 @router.get("", dependencies=[Depends(require_viewer)])
 def list_squads(db: Session = Depends(get_db)) -> list[dict[str, object]]:
+	from user.app.services.person_status import operational_statuses
+
 	squads = db.scalars(
 		select(Squad).options(selectinload(Squad.persons)).order_by(Squad.id)
 	).all()
+	statuses = operational_statuses(db, [person for squad in squads for person in squad.persons])
 	return [
 		{
 			"id": squad.id,
@@ -124,8 +141,10 @@ def list_squads(db: Session = Depends(get_db)) -> list[dict[str, object]]:
 					"category": personnel_category(person.rank),
 					"position": person.position,
 					"specialty": person.specialty,
+					**specialty_metadata(person.specialty),
 					"service_year": person.service_year,
 					"status": person.status,
+					"operational_statuses": statuses[person.military_number],
 				}
 				for person in sorted(squad.persons, key=lambda item: item.military_number)
 			],

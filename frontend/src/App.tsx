@@ -111,8 +111,8 @@ function Icon({ name, size = 19 }: { name: IconName; size?: number }) {
 const demoDashboard = {
   metrics: [
     { label: '전체 대상자', key: 'total_people', detail: '전체 예비군 대상자 수', icon: 'person' },
-    { label: '보류자/연기자', key: 'held_or_delayed', detail: '현재 보류·연기 상태 또는 승인 인원', icon: 'person' },
-    { label: '고발대상자', key: 'prosecution_people', detail: '무단불참 규칙에 따른 검토 대상', icon: 'person' },
+    { label: '보류자/연기자', key: 'held_or_delayed', detail: '동일 인원 1회 집계; 다른 항목과 중복 가능', icon: 'person' },
+    { label: '고발 검토 대상', key: 'prosecution_people', detail: '검토용 경고 인원; 다른 항목과 중복 가능', icon: 'person' },
     { label: '금년도 대상자', key: 'training_targets', detail: '현재 연차 훈련 대상 인원', icon: 'calendar' },
     { label: '훈련 완료', key: 'training_completed', detail: '현재 연차 필요시간 이수 인원', icon: 'check' },
     { label: '미응소', key: 'absent_people', detail: '현재 연차 무단불참 기록 인원', icon: 'warning' },
@@ -575,7 +575,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
   const shortcuts: { id: string; label: string; icon: string | IconName; page: HomeDestination; onClick?: () => void }[] = [
     { id: 'hold', label: '보류자/연기자', icon: holdIcon, page: 'resource:hold'},
     { id: 'travel', label: '출국자/귀국자', icon: travelIcon, page: 'resource:travel'},
-    { id: 'prosecution', label: '고발대상자', icon: prosecutionIcon, page: 'resource:prosecution'},
+    { id: 'prosecution', label: '고발 검토 대상', icon: prosecutionIcon, page: 'resource:prosecution'},
     { id: 'worklog', label: '업무일지 작성', icon: worklogIcon, page: 'worklog' },
     { id: 'formation', label: '전투편성기구도', icon: formationIcon, page: 'resource' },
     { id: 'training', label: '교육훈련', icon: trainingIcon, page: 'training' },

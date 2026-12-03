@@ -63,6 +63,29 @@ def test_empty_database_summary():
         assert sum(summary['composition']['service_years'].values()) == 0
 
 
+def test_overlapping_badges_count_once_per_metric_not_as_disjoint_populations():
+    from user.app.services.person_status import operational_statuses
+
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        person = Person(military_number='overlap', name='Test', branch='육군', rank='병장',
+                        service_year=2, position='소총수', mobilization_status='동원미지정', status='active')
+        db.add(person)
+        db.add_all([
+            Postponement(person_id='overlap', reason='test', type=kind,
+                         training_year=date.today().year, status='approved')
+            for kind in ('hold', 'delay')
+        ])
+        db.add(Education(person_id='overlap', education_year=1, training_year=date.today().year - 1,
+                         training_type='동원훈련Ⅰ형', attendance_status='무단불참',
+                         training_hours=0, confirmed_by='unit-test'))
+        db.commit()
+        assert {'보류', '연기', '동원미지정', '고발대상자'} <= set(operational_statuses(db, [person])['overlap'])
+        counts = dashboard_summary(db)
+        assert counts['total_people'] == counts['held_or_delayed'] == counts['prosecution_people'] == 1
+
+
 def test_training_review_list_includes_missing_record_and_excludes_approved_postponement():
     engine = create_engine('sqlite://')
     Base.metadata.create_all(engine)

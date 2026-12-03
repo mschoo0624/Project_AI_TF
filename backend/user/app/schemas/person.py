@@ -5,6 +5,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+OperationalStatus = Literal[
+	"보류", "편성 가능", "편성 완료", "연기", "고발대상자", "학생예비군",
+	"동원미지정", "동원지정 대상 아님", "0년차", "비활성", "휴가 중", "국외 체류",
+	"연차 미등록", "연차 확인 필요", "직책 미등록", "동원 상태 미등록", "동원 상태 확인 필요",
+	"등록 상태 확인 필요", "편성 확인 필요",
+]
+
 class PersonBase(BaseModel):
 	name: str
 	branch: str
@@ -80,6 +87,7 @@ class PersonRead(PersonBase):
 	model_config = ConfigDict(from_attributes=True)
 
 	military_number: str
+	operational_statuses: list[OperationalStatus] = Field(default_factory=list)
 
 
 class TrainingHoursSummary(BaseModel):
@@ -100,5 +108,6 @@ class TrainingHoursSummary(BaseModel):
 
 
 class PersonRosterRead(PersonRead):
+	specialty_name: str | None = None
+	specialty_category: str | None = None
 	training_hours_summary: TrainingHoursSummary | None = None
-	operational_statuses: list[Literal["보류", "편성 가능", "편성 완료", "연기", "고발대상자"]] = Field(default_factory=list)

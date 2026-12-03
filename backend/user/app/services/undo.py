@@ -15,7 +15,8 @@ from user.app.models.assignment import Assignment
 from user.app.models.audit_log import AuditLog
 from user.app.models.person import Person
 from user.app.models.squad import Squad
-from user.app.services.assignment import set_assignment_mobilization_status
+from user.app.services.assignment import _audit_assignment, formation_group
+from user.app.services.person_status import assignment_blockers
 from user.app.services.audit import record_change
 
 UNDOABLE = ("assign", "move", "release")
@@ -68,11 +69,12 @@ def _already_undone(db: Session, trace_id: str) -> set[str]:
 def plan_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoPlan:
 	"""What undoing this approval would do now. Changes nothing.
 
-	되돌리기는 승인 전 상태로 그대로 돌려놓는다. 새로 편성할 때의 규칙(0년차, 정원, 군별)은 따지지 않는다.
-	건너뛰는 경우는 그 뒤에 다시 바뀐 사람(나중 변경을 덮어쓰지 않음)과 원래 분대가 없어진 경우뿐이다.
+	원래 분대 복귀에도 현재 편성 자격과 군별·인원 구분·직책 일치를 검사한다.
+	이후 변경된 사람, 원래 분대가 없어진 경우 및 현재 편성 불가 인원은 건너뛴다.
 	"""
 	plan = UndoPlan(changes_for(db, trace_id))
 	already = _already_undone(db, trace_id)
+	returning_groups = {}
 	for change in plan.changes:
 		for item in _items(change):
 			number = str(item["military_number"])
@@ -95,6 +97,18 @@ def plan_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoPl
 				plan.steps.append(UndoStep(number, person.name, person.squad_id, None))
 				continue
 			reason = _cannot_return(db, back)
+			if not reason:
+				reason = assignment_blockers(db, [person]).get(number)
+			if not reason:
+				groups = returning_groups.setdefault(back, {
+					formation_group(member) for member in db.scalars(
+						select(Person).where(Person.squad_id == back))
+					if member.military_number != number
+				})
+				if groups and groups != {formation_group(person)}:
+					reason = "원래 분대와 군별·인원 구분·직책 불일치"
+				else:
+					groups.add(formation_group(person))
 			if reason:
 				plan.skipped.append(Skipped(number, person.name, reason))
 				continue
@@ -118,19 +132,23 @@ def apply_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoP
 	if not plan.steps:
 		raise ValueError("되돌릴 수 있는 인원이 없습니다. 모두 이후에 다시 바뀌었거나 원래 분대가 없어졌습니다.")
 	try:
+		returning = []
 		for step in plan.steps:
 			person = db.get(Person, step.military_number)
 			db.execute(delete(Assignment).where(Assignment.person_id == step.military_number))
 			person.squad_id = step.to_squad_id
 			if step.to_squad_id is not None:
+				returning.append(person)
 				db.add(Assignment(person_id=step.military_number, squad_id=step.to_squad_id,
 					assigned_date=date.today(), status="assigned"))
-			set_assignment_mobilization_status(db, person, step.to_squad_id is not None)
 		record_change(db, "undo", f"되돌리기 {len(plan.steps)}명 ({', '.join(change.summary or change.action for change in plan.changes)})", [
 			{"military_number": step.military_number, "name": step.name,
 				"from_squad_id": step.from_squad_id, "squad_id": step.to_squad_id, "reverts": [change.id for change in plan.changes]}
 			for step in plan.steps
 		])
+		if returning:
+			_audit_assignment(db, None, "copilot undo", "assignment.undo",
+			                  {"trace_id": trace_id}, {"trace_id": trace_id}, returning)
 		db.commit()
 	except Exception:
 		db.rollback()

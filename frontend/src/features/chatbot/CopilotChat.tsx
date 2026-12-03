@@ -4,6 +4,7 @@ import Mascot from './Mascot'
 import TodoBar from './TodoBar'
 import { refreshTodo } from './todoStore'
 import { useStickToBottom } from './useStickToBottom'
+import { assignmentReviewWarning, confirmProsecutionReview, transferReviewWarning } from '../resource/personStatus'
 
 // 업무 Copilot (main app /copilot/chat). Copilot은 조회·제안만 하고,
 // 저장은 제안 카드의 [승인]을 눌렀을 때 이 화면이 기존 API를 직접 호출합니다.
@@ -70,7 +71,7 @@ type ProposalState = {
   undo?: UndoState
 }
 type UndoSkip = { person_id: string; name: string; reason: string }
-type UndoPreview = { steps: { person_id: string; name: string; now: string; after: string }[]; skipped: UndoSkip[] }
+type UndoPreview = { steps: { person_id: string; name: string; now: string; after: string }[]; skipped: UndoSkip[]; review_warning?: boolean }
 // 되돌리기: [되돌리기] → 미리 보기(loading → preview) → [확인] → saving → done
 type UndoState = {
   status: 'loading' | 'preview' | 'saving' | 'done'
@@ -608,10 +609,22 @@ export default function CopilotChat({ onAction, onDataChanged }: {
   const approve = async (id: number, proposal: Proposal, state: ProposalState, traceId?: string) => {
     updateProposal(id, { status: 'saving', error: undefined })
     try {
+      const body = applyBody(proposal, state, traceId)
+      let flagged = false
+      if (body.assignments.length > 0) {
+        flagged = await assignmentReviewWarning(API_BASE, body.assignments.map(item => item.person_id))
+      } else if (proposal.kind === 'decide_transfer' && proposal.decision === 'approve') {
+        const warnings = await Promise.all(proposal.decisions.map(item => transferReviewWarning(API_BASE, item.id)))
+        flagged = warnings.some(Boolean)
+      }
+      if (!confirmProsecutionReview(flagged, proposal.title)) {
+        updateProposal(id, { status: 'open', error: undefined })
+        return
+      }
       const response = await fetch(`${API_BASE}/copilot/${isDecision(proposal) ? 'apply-decision' : 'apply'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(applyBody(proposal, state, traceId)),
+        body: JSON.stringify(body),
       })
       if (!response.ok) throw new Error(await errorDetail(response))
       updateProposal(id, { status: 'approved', done: await response.json() as ApplyResponse, doneAt: new Date().toISOString() })
@@ -641,6 +654,14 @@ export default function CopilotChat({ onAction, onDataChanged }: {
     if (!traceId) return
     updateProposal(id, { undo: { ...undo, status: 'saving', error: undefined } })
     try {
+      const previewResponse = await fetch(`${API_BASE}/copilot/undo/${traceId}?client_id=${clientId()}`)
+      if (!previewResponse.ok) throw new Error(await errorDetail(previewResponse))
+      const preview = await previewResponse.json() as UndoPreview
+      if (typeof preview.review_warning !== 'boolean') throw new Error('고발 검토 경고를 확인할 수 없습니다.')
+      if (!confirmProsecutionReview(preview.review_warning, '원래 분대 복귀')) {
+        updateProposal(id, { undo: { ...undo, status: 'preview', preview } })
+        return
+      }
       const response = await fetch(`${API_BASE}/copilot/undo/${traceId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

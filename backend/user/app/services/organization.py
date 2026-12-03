@@ -13,10 +13,9 @@ from user.app.models.assignment import Assignment
 from user.app.models.audit_log import AuditLog
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
-from user.app.models.squad import Squad
+from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.assignment import (
-    POSITION_SPECIALTIES, is_assignable, personnel_category, rank_candidates_for_position,
-    set_assignment_mobilization_status,
+    POSITION_SPECIALTIES, _audit_assignment, eligible_assignment_people, formation_group, rank_candidates_for_position,
 )
 from user.app.services.audit import record_change
 
@@ -102,7 +101,6 @@ def release_members(db: Session, selected_id: int, person_id: str | None = None,
             released.append({"military_number": person.military_number, "name": person.name,
                              "squad_id": person.squad_id})
             person.squad_id = None
-            set_assignment_mobilization_status(db, person, False)
         if released:
             scope = "" if selected.kind == "root" else f"{selected.name} "
             record_change(db, "release", f"{scope}편성 해제 {len(released)}명", released)
@@ -135,7 +133,7 @@ def hierarchy(db: Session) -> list[dict[str, object]]:
         total = counts.get(node.squad_id, 0)
         planned = actual = shortage = None
         if node.kind == "squad" and node.squad_id is not None:
-            planned = node.planned_strength or 11
+            planned = node.planned_strength or DEFAULT_SQUAD_CAPACITY
             actual = min(total, planned)
             shortage = max(0, planned - total)
         for child in children[node.id]:
@@ -180,7 +178,7 @@ def create_unit(
             db.flush()
             squad_id = squad.id
         node = OrganizationNode(parent_id=parent_id, kind=kind, name=name,
-                                squad_id=squad_id, planned_strength=11 if kind == "squad" else None)
+                                squad_id=squad_id, planned_strength=DEFAULT_SQUAD_CAPACITY if kind == "squad" else None)
         db.add(node)
         db.flush()
         _audit_organization(
@@ -285,7 +283,7 @@ def plan_vacancies(db: Session, selected_id: int,
     """Plan how to fill vacancies in existing squads without saving anything.
 
     people limits who may be placed (default: everyone). Candidates are ordered by
-    position and specialty priority, and a squad never mixes branch or personnel category.
+    position and specialty priority; each squad has one branch, personnel category and position.
     """
     nodes = _nodes(db)
     selected = _get(nodes, selected_id)
@@ -302,7 +300,8 @@ def plan_vacancies(db: Session, selected_id: int,
 
     position_order = {position: index for index, position in enumerate(POSITION_SPECIALTIES)}
     pool = members if people is None else people
-    available = [person for person in pool if person.squad_id is None and is_assignable(person)]
+    unassigned = [person for person in pool if person.squad_id is None]
+    available = eligible_assignment_people(db, unassigned)
     ordered: list[Person] = []
     for position in sorted({person.position or "" for person in available},
                            key=lambda p: (position_order.get(p, len(position_order)), p)):
@@ -314,22 +313,24 @@ def plan_vacancies(db: Session, selected_id: int,
     for node in target_squads:
         squad_id = node.squad_id
         current = list(squad_members.get(squad_id, []))
-        remaining = max(0, (node.planned_strength or 11) - len(current))
+        remaining = max(0, (node.planned_strength or DEFAULT_SQUAD_CAPACITY) - len(current))
         for _ in range(remaining):
-            existing_groups = {(person.branch, personnel_category(person.rank))
+            existing_groups = {formation_group(person)
                                for person in current}
             candidate = next((person for person in ordered if person.military_number not in used
                               and (not existing_groups or existing_groups == {
-                                  (person.branch, personnel_category(person.rank))})), None)
+                                  formation_group(person)})), None)
             if candidate is None:
                 break
             current.append(candidate)
             used.add(candidate.military_number)
             planned.append((candidate, squad_id))
         squad_members[squad_id] = current
-    shortfall = sum(max(0, (node.planned_strength or 11) - len(squad_members[node.squad_id]))
+    shortfall = sum(max(0, (node.planned_strength or DEFAULT_SQUAD_CAPACITY) - len(squad_members[node.squad_id]))
                     for node in target_squads)
-    return {"planned": planned, "shortfall": shortfall}
+    return {"planned": planned, "shortfall": shortfall,
+            "eligible_candidates": len(available), "excluded_candidates": len(unassigned) - len(available),
+            "remaining_eligible": len(available) - len(planned)}
 
 
 def root_node_id(db: Session) -> int | None:
@@ -347,7 +348,6 @@ def assign_vacancies(
     try:
         for candidate, squad_id in plan["planned"]:
             candidate.squad_id = squad_id
-            set_assignment_mobilization_status(db, candidate, True)
             db.add(Assignment(person_id=candidate.military_number, squad_id=squad_id,
                               assigned_date=date.today(), status="assigned"))
             assignments.append({"military_number": candidate.military_number,
@@ -358,9 +358,17 @@ def assign_vacancies(
                 db, actor_user_id, actor_label, "organization.assign_vacancies", selected_id,
                 {"total_assigned": 0}, {"total_assigned": len(assignments), "scope_id": selected_id},
             )
+            _audit_assignment(
+                db, actor_user_id, actor_label, "assignment.scoped_auto_fill",
+                {"scope_id": selected_id}, {"scope_id": selected_id, "total_assigned": len(assignments)},
+                [person for person, _ in plan["planned"]],
+            )
         db.commit()
         return {"total_assigned": len(assignments), "total_shortfall": plan["shortfall"],
-                "assigned": assignments, "scope_id": selected_id}
+                "assigned": assignments, "scope_id": selected_id,
+                "eligible_candidates": plan["eligible_candidates"],
+                "excluded_candidates": plan["excluded_candidates"],
+                "remaining_eligible": plan["remaining_eligible"]}
     except Exception:
         db.rollback()
         raise
@@ -407,7 +415,7 @@ def expand_formation(
                 db.add(squad)
                 db.flush()
                 node = OrganizationNode(parent_id=platoon.id, kind="squad", name=squad.name,
-                                        squad_id=squad.id, planned_strength=11)
+                                        squad_id=squad.id, planned_strength=DEFAULT_SQUAD_CAPACITY)
                 db.add(node)
                 db.flush()
                 nodes[node.id] = node

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { personStatusLabel } from './personStatus'
+import OperationalStatusBadges from './OperationalStatusBadges'
 
 type Draft = { name: string; military_number: string; unit: string; branch: string; status: string; mobilization_status: string; position: string; specialty: string }
 type Profile = Omit<Draft, 'unit' | 'mobilization_status' | 'position' | 'specialty'> & {
   unit: string | null; mobilization_status: string | null; position: string | null; specialty: string | null
   rank: string | null; service_year: number | null
+  operational_statuses: string[]
 }
-type Options = { branches: string[]; statuses: Record<string, string>; mobilization_statuses: string[]; specialties: Record<string, string[]> }
+type Specialty = { code: string; name: string; position: string; category: string; branch: string | null }
+type Options = { branches: string[]; statuses: Record<string, string>; mobilization_statuses: string[]; specialties: Record<string, string[]>; specialty_catalog: Specialty[]; specialty_catalog_notice: string }
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const labels: Record<keyof Draft, string> = { name: '성명', military_number: '군번', unit: '소속 부대', branch: '군별', status: '상태', mobilization_status: '동원 상태', position: '직책', specialty: '주특기' }
 
@@ -49,12 +51,20 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
   }
   const field = (key: keyof Draft) => {
     const value = person[key]
-    if (!draft) return key === 'status' ? personStatusLabel(person.status) : value || '미등록'
+    if (!draft) {
+      const specialty = key === 'specialty' ? options?.specialty_catalog.find(item => item.code === value) : undefined
+      return key === 'status' ? <OperationalStatusBadges statuses={person.operational_statuses} />
+        : specialty ? `${value} · ${specialty.name} (${specialty.category})` : value || '미등록'
+    }
     const choices = key === 'branch' ? options?.branches
       : key === 'status' ? Object.keys(options?.statuses ?? {})
       : key === 'mobilization_status' ? options?.mobilization_statuses
-      : key === 'position' ? Object.keys(options?.specialties ?? {}) : undefined
-    const props = { id: `profile-${key}`, 'aria-label': labels[key], 'aria-invalid': !!fields[key], 'aria-describedby': fields[key] ? `profile-error-${key}` : undefined, disabled: busy, value: draft[key],
+      : key === 'position' ? Object.keys(options?.specialties ?? {}).filter(position =>
+          options?.specialties[position].some(code => {
+            const item = options.specialty_catalog.find(specialty => specialty.code === code)
+            return !item?.branch || item.branch === draft.branch
+          })) : undefined
+    const props = { id: `profile-${key}`, 'aria-label': key === 'status' ? '등록 상태' : labels[key], 'aria-invalid': !!fields[key], 'aria-describedby': fields[key] ? `profile-error-${key}` : undefined, disabled: busy, value: draft[key],
       onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setDraft({ ...draft, [key]: event.target.value }) }
     return <>{choices ? <select {...props}>
       {!choices.includes(draft[key]) && <option value={draft[key]}>{draft[key] || '미등록'}</option>}
@@ -79,9 +89,12 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
       <div><dt>편성 분대</dt><dd>{squadName}{draft && <small className="rm-profile-readonly">수정 불가</small>}</dd></div>
       <div><dt>군별</dt><dd>{field('branch')}</dd></div>
       <div><dt>계급</dt><dd>{person.rank ?? '미등록'}{draft && <small className="rm-profile-readonly">수정 불가</small>}</dd></div>
-      {(['status', 'mobilization_status', 'position', 'specialty'] as const).map(key => <div key={key}><dt>{labels[key]}</dt><dd>{field(key)}</dd></div>)}
+      {(['status', 'mobilization_status', 'position', 'specialty'] as const).map(key => <div key={key}><dt>{draft && key === 'status' ? '등록 상태' : labels[key]}</dt><dd>{field(key)}</dd></div>)}
       <div><dt>연차</dt><dd>{person.service_year === null ? '미등록' : `${person.service_year}년차`}{draft && <small className="rm-profile-readonly">수정 불가</small>}</dd></div>
     </dl>
-    <datalist id="profile-specialties">{[...new Set(Object.values(options?.specialties ?? {}).flat())].map(code => <option key={code} value={code} />)}</datalist>
+    {draft && <small className="rm-profile-readonly">{options?.specialty_catalog_notice}</small>}
+    <datalist id="profile-specialties">{options?.specialty_catalog
+      .filter(item => !item.branch || item.branch === (draft?.branch ?? person.branch))
+      .map(item => <option key={item.code} value={item.code} label={`${item.name} · ${item.category}`} />)}</datalist>
   </form>
 }

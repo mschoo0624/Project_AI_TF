@@ -18,12 +18,11 @@ from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.training_schedule import TrainingSession
-from user.app.services.assignment import personnel_category
+from user.app.services.assignment import DESIGNATED, personnel_category
 
 if TYPE_CHECKING:
     from user.app.services.training_recalculation import RecalculatedTrainingInputs
 
-DESIGNATED = {"지정", "동원지정", "designated"}
 NON_DESIGNATED = {"미지정", "동원미지정", "non_designated"}
 STUDENT = {"학생", "학생예비군", "student"}
 # 동원훈련Ⅰ형: 총 28시간(입영). 동원훈련Ⅱ형: 병 일반 32시간, 공군·간부 28시간.
@@ -469,6 +468,8 @@ def apply_mobilization_status_change(db: Session, person: Person, new_status: st
             row.mobilization_status = new_status
 
     person.mobilization_status = new_status
+    from user.app.services.assignment import reconcile_assignment_eligibility
+    reconcile_assignment_eligibility(db, [person], actor_label="system: designation change")
 
 
 def consecutive_unexcused_absences(

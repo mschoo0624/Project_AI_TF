@@ -17,7 +17,7 @@ import json
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,10 +42,12 @@ from user.app.schemas.person import (
 	PersonProfileUpdate,
 )
 from user.app.services.person_profile import ProfileError, profile_options, save_profile
-from user.app.services.assignment import grouped_candidates, is_assignable, not_assignable_reason
+from user.app.services.assignment import grouped_candidates, confirm_assignment_selections, reassign_person
+from user.app.services.audit import record_change
 from user.app.services.person import create_person
 from user.app.services.person_search import PersonSearch, search_people
 from user.app.services.person_status import operational_statuses
+from user.app.services.specialties import specialty_metadata
 from user.app.services.training import (
 	OVERDUE_GRACE_DAYS,
 	ROUND_SCHEDULED,
@@ -287,8 +289,8 @@ def list_reservists(
 	category: Literal["병사", "부사관", "장교", "간부"] | None = Query(default=None),
 	assigned: bool | None = Query(default=None, description="true=편성, false=미편성"),
 	db: Session = Depends(get_db),
-) -> list[Person]:
-	return search_people(db, PersonSearch(
+) -> list[PersonRead]:
+	people = search_people(db, PersonSearch(
 		query_text=query_text,
 		branch=branch,
 		rank=rank,
@@ -298,6 +300,10 @@ def list_reservists(
 		category=category,
 		assigned=assigned,
 	))
+	statuses = operational_statuses(db, people)
+	return [PersonRead.model_validate(person).model_copy(
+		update={"operational_statuses": statuses[person.military_number]},
+	) for person in people]
 
 
 def _current_roster_hours(
@@ -487,6 +493,7 @@ def list_persons_with_training_summary(
 			},
 			"training_hours_summary": summary,
 			"operational_statuses": statuses_by_person[person.military_number],
+			**specialty_metadata(person.specialty),
 		}))
 	return result
 
@@ -505,10 +512,11 @@ def update_profile(
 ):
 	person = _profile_person(db, military_number)
 	try:
-		return save_profile(
+		person = save_profile(
 			db, person, payload.model_dump(exclude_unset=True),
 			actor.username, actor.id,
 		)
+		return _read_person(db, person)
 	except ProfileError as error:
 		raise HTTPException(status_code=422, detail={"fields": error.fields}) from error
 	except IntegrityError as error:
@@ -581,13 +589,19 @@ def _profile_person(db: Session, military_number: str):
 	return person
 
 
+def _read_person(db: Session, person: Person) -> PersonRead:
+	return PersonRead.model_validate(person).model_copy(
+		update={"operational_statuses": operational_statuses(db, [person])[person.military_number]},
+	)
+
+
 @router.get("/{military_number}", response_model=PersonRead, dependencies=[Depends(require_viewer)])
 @persons_router.get("/{military_number}", response_model=PersonRead, dependencies=[Depends(require_viewer)])
-def get_reservist(military_number: str, db: Session = Depends(get_db)) -> Person:
+def get_reservist(military_number: str, db: Session = Depends(get_db)) -> PersonRead:
 	person = db.get(Person, military_number)
 	if person is None:
 		raise HTTPException(status_code=404, detail="Reservist not found")
-	return person
+	return _read_person(db, person)
 
 @router.post("", response_model=PersonRead, status_code=status.HTTP_201_CREATED,
 	dependencies=[Depends(require_scheduler)])
@@ -597,12 +611,15 @@ def create_reservist(
 	payload: PersonCreate,
 	db: Session = Depends(get_db),
 	actor: User = Depends(require_scheduler),
-) -> Person:
+) -> PersonRead:
 	try:
-		return create_person(db, payload, actor_user_id=actor.id)
+		return _read_person(db, create_person(db, payload, actor_user_id=actor.id))
 	except IntegrityError as error:
 		db.rollback()
 		raise HTTPException(status_code=409, detail="Military number already exists") from error
+	except ValueError as error:
+		db.rollback()
+		raise HTTPException(status_code=409, detail=str(error)) from error
 
 @router.patch("/{military_number}", response_model=PersonRead,
 	dependencies=[Depends(require_scheduler)])
@@ -613,18 +630,17 @@ def update_reservist(
 	payload: PersonUpdate,
 	db: Session = Depends(get_db),
 	actor: User = Depends(require_scheduler),
-) -> Person:
+) -> PersonRead:
 	person = db.get(Person, military_number)
 	if person is None:
 		raise HTTPException(status_code=404, detail="Reservist not found")
 
 	updates = payload.model_dump(exclude_unset=True)
+	squad_requested = "squad_id" in updates
+	squad_id = updates.pop("squad_id", None)
 	new_mobilization_status = updates.pop("mobilization_status", None)
 	for field, value in updates.items():
 		setattr(person, field, value)
-	if updates.get("squad_id") is not None and not is_assignable(person):
-		db.rollback()
-		raise HTTPException(status_code=409, detail=f"편성 대상이 아닙니다 ({not_assignable_reason(person)})")
 	if new_mobilization_status is not None and new_mobilization_status != person.mobilization_status:
 		apply_mobilization_status_change(db, person, new_mobilization_status)
 	from user.app.services.training_recalculation import recalculate_person
@@ -632,9 +648,27 @@ def update_reservist(
 		db, military_number, 1, "status_change", actor.username,
 		actor_user_id=actor.id,
 	)
+	try:
+		if squad_requested and squad_id != person.squad_id:
+			if squad_id is None:
+				released = {"military_number": military_number, "name": person.name, "squad_id": person.squad_id}
+				db.execute(update(Assignment).where(
+					Assignment.person_id == military_number, Assignment.status == "assigned",
+				).values(status="released"))
+				person.squad_id = None
+				record_change(db, "release", f"편성 해제 {person.name}", [released])
+			elif person.squad_id is None:
+				confirm_assignment_selections(db, [(military_number, squad_id)], commit=False,
+				                             actor_user_id=actor.id, actor_label=actor.username)
+			else:
+				reassign_person(db, military_number, squad_id, commit=False,
+				                actor_user_id=actor.id, actor_label=actor.username)
+	except ValueError as error:
+		db.rollback()
+		raise HTTPException(status_code=409, detail=str(error)) from error
 	db.commit()
 	db.refresh(person)
-	return person
+	return _read_person(db, person)
 
 @router.delete("/{military_number}", status_code=status.HTTP_204_NO_CONTENT,
 	dependencies=[Depends(require_scheduler)])

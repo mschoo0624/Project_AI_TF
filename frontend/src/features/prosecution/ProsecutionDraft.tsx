@@ -30,16 +30,16 @@ export default function ProsecutionDraft({ draft }: { draft: ProsecutionDraftSta
     {draft.notice && <p role="status" className="prosecution-save-notice">{draft.notice}</p>}
     <div className="prosecution-draft-layout">
       <section className="prosecution-draft-editor" aria-label="고발장 입력">
-        {!saved && <label>고발대상자
+        {!saved && <label>고발 검토 대상
           <select value={draft.personId} disabled={draft.listLoading || saving} onChange={event => draft.selectPerson(event.target.value)}>
             <option value="">{draft.listLoading ? '목록을 불러오는 중…' : '대상자 선택'}</option>
             {draft.targets.map(target => <option key={target.military_number} value={target.military_number}>{target.name} · {target.military_number}</option>)}
           </select>
         </label>}
-        {!draft.listLoading && !draft.targets.length && !draft.listError && <p>현재 고발대상자가 없습니다.</p>}
+        {!draft.listLoading && !draft.targets.length && !draft.listError && <p>현재 고발 검토 대상이 없습니다.</p>}
         {loading && <p>훈련 기록을 불러오는 중…</p>}
         {sources && !saved && <>
-          <p>{sources.reasons.join(' / ') || '현재 고발대상자로 분류되지 않은 인원입니다.'}</p>
+          <p>{sources.reasons.join(' / ') || '현재 고발 검토 대상으로 분류되지 않은 인원입니다.'}</p>
           <fieldset><legend>초안에 포함할 훈련</legend>
             {!sources.records.length && <p>자동 작성에 사용할 확정된 과거 무단불참 기록이 없습니다.</p>}
             {sources.records.map(record => <label className="prosecution-training-choice" key={record.id}>

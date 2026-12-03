@@ -30,7 +30,7 @@ def make_session() -> Session:
 def add_person(db: Session, number: str, rank: str, squad_id: int | None, branch: str = "육군", registration_type: str | None = None) -> None:
 	db.add(Person(
 		military_number=number, name=number, branch=branch, rank=rank, service_year=5,
-		position="소총수", mobilization_status="해당없음", status="active",
+		position="소총수", mobilization_status="동원지정", status="active",
 		squad_id=squad_id, registration_type=registration_type,
 	))
 
@@ -163,7 +163,7 @@ def test_pending_transfer_preview_names_auto_assigned_squad() -> None:
 	seed(db)
 	submit_transfer_intake(TransferIntakeCreate(person=TransferPersonDetails(
 		military_number="26-70000099", name="대기전입", branch="해군", rank="하사",
-		service_year=5, position="소총수", mobilization_status="해당없음",
+		service_year=5, position="소총수", mobilization_status="동원지정",
 	)), db)
 
 	response = chat(ChatRequest(message="방금 등록한 전입자 어디 편성돼?"), db)
@@ -248,7 +248,7 @@ def test_name_lookup_strips_particle_and_proposes() -> None:
 	db = make_session()
 	seed(db)
 	db.add(Person(military_number="26-0200", name="황성민", branch="육군", rank="하사", service_year=5,
-		position="소총수", mobilization_status="해당없음", status="active"))
+		position="소총수", mobilization_status="동원지정", status="active"))
 	db.commit()
 
 	response = chat(ChatRequest(message="황성민은 어디 편성해?"), db)
@@ -258,11 +258,25 @@ def test_name_lookup_strips_particle_and_proposes() -> None:
 	assert response.proposal.person_id == "26-0200"
 
 
+def test_pending_undesignated_transfer_preview_recommends_compatible_assignment():
+	db = make_session()
+	seed(db)
+	submit_transfer_intake(TransferIntakeCreate(person=TransferPersonDetails(
+		military_number="26-70000098", name="pending", branch="육군", rank="병장",
+		service_year=2, position="소총수", mobilization_status="동원미지정",
+	)), db)
+	response = chat(ChatRequest(message="방금 등록한 전입자 어디 편성돼?"), db)
+	assert response.proposal is None
+	assert "자동 배정됩니다" in response.message
+	assert "미편성으로 등록" not in response.message
+	assert "실패" not in response.message
+
+
 def test_bulk_assignment_plans_without_saving() -> None:
 	db = make_session()
 	seed(db)
 	db.add(Person(military_number="26-0300", name="연차없음", branch="육군", rank="하사", service_year=None,
-		position="소총수", mobilization_status="해당없음", status="active"))
+		position="소총수", mobilization_status="동원지정", status="active"))
 	db.commit()
 
 	response = chat(ChatRequest(message="미편성 인원들 편성해줘"), db)
@@ -301,13 +315,13 @@ def test_bulk_assignment_excludes_zero_year() -> None:
 	db = make_session()
 	seed(db)
 	db.add(Person(military_number="26-0400", name="영년차", branch="육군", rank="하사", service_year=0,
-		position="소총수", mobilization_status="해당없음", status="active"))
+		position="소총수", mobilization_status="동원지정", status="active"))
 	db.commit()
 
 	response = chat(ChatRequest(message="미편성 인원들 편성해줘"), db)
 
 	assert "26-0400" not in [item.person_id for item in response.proposal.assignments]
-	assert "제외 1명: 편성 대상 아님 (0년차는 편성 대상 아님)" in response.proposal.notes
+	assert "제외 1명: 편성 대상 아님 (0년차)" in response.proposal.notes
 
 
 # ------------------------------------------------- 직전 명단 이어받기

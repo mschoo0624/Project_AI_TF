@@ -29,8 +29,7 @@ from user.app.api.unit_schedules import router as unit_schedules_router
 from user.app.copilot.router import router as copilot_router
 from classifier_agent.API import router as classifier_router, start_analysis_service, stop_analysis_service
 from RAG.legalrag import server as rag_server
-from user.app.services.training import reconcile_all_due_training_absences
-from user.app.services.training_recalculation import recalculate_ended_holds, run_jan1_rollover
+from user.app.services.training_recalculation import reconcile_scheduled_training
 
 logger = logging.getLogger(__name__)
 _training_reconciliation_task: asyncio.Task[None] | None = None
@@ -65,9 +64,7 @@ app.include_router(rag_server.router, prefix="/rag-api", tags=["rag"])
 
 def _reconcile_due_training_records() -> None:
     with SessionLocal() as db:
-        reconcile_all_due_training_absences(db)
-        run_jan1_rollover(db)
-        recalculate_ended_holds(db)
+        reconcile_scheduled_training(db)
         db.commit()
 
 
