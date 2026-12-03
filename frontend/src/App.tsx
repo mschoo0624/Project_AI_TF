@@ -5,11 +5,12 @@ import type { Layout, LayoutItem } from 'react-grid-layout'
 import { absoluteStrategy } from 'react-grid-layout/core'
 import 'react-grid-layout/css/styles.css'
 import './features/dashboard/dashboard.css'
-import { GRID_WIDTH, LOCKED_WIDGETS, SHORTCUT_MAX_COLUMNS, SIZE_OPTIONS, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
+import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SIZE_OPTIONS, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
 import type { SizeKey, WidgetId } from './features/dashboard/dashboardLayout'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
 import { useTodos } from './features/dashboard/useTodos'
+import { startTodoPolling, taskCount, useTodo } from './features/chatbot/todoStore'
 import type { Todo } from './features/dashboard/todoStore'
 import { scheduleColorOrder, scheduleColors } from './features/dashboard/scheduleColors'
 import { unitName } from './features/mypage/orgData'
@@ -34,6 +35,7 @@ import type { ResourceTabId } from './features/resource/resourceTabs'
 import WorkLogManagement from './features/worklog/WorkLogManagement'
 import { useWorkLogDay } from './features/worklog/useWorkLogDay'
 import { countReviewDocuments, fetchBootstrap } from './features/review/api'
+import LogoutGuard, { performLogout, requestLogout } from './features/training/LogoutGuard'
 import ChatLauncher from './features/chatbot/ChatLauncher'
 import LegalChatbot from './features/chatbot/LegalChatbot'
 import type { CopilotAction } from './features/chatbot/CopilotChat'
@@ -185,21 +187,15 @@ const dashboardCompactor = getCompactor(null, true, false)
 const formatScheduleDate = (date: string) => date.slice(2).replace(/-/g, '.')
 
 
-async function logoutSession() {
-  try { await authenticatedFetch(`${apiBase()}/auth/logout`, { method: 'POST' }) }
-  catch { /* 서버 응답과 상관없이 로컬 로그인 정보는 지웁니다. */ }
-  finally { clearAuth() }
-}
-
 // 무활동 AUTO_LOGOUT_MS 후 자동 로그아웃. AUTO_LOGOUT_ENABLED가 false면 아무 것도 하지 않습니다.
 function useAutoLogout() {
   useEffect(() => {
     if (!AUTO_LOGOUT_ENABLED) return
-    let timer = window.setTimeout(() => void logoutSession(), AUTO_LOGOUT_MS)
+    let timer = window.setTimeout(() => void performLogout('auto'), AUTO_LOGOUT_MS)
     const reset = () => {
       touchActivity()
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => void logoutSession(), AUTO_LOGOUT_MS)
+      timer = window.setTimeout(() => void performLogout('auto'), AUTO_LOGOUT_MS)
     }
     const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'] as const
     events.forEach(name => window.addEventListener(name, reset, { passive: true }))
@@ -232,7 +228,7 @@ function UserCard({ onNavigate, onCustomize, editing = false }: { onNavigate: (p
     <div className="home-user-actions">
       <button type="button" onClick={() => onNavigate('mypage')}>마이페이지</button>
       <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '대시보드 커스텀'}</button>
-      <button type="button" className="is-logout" onClick={() => void logoutSession()}>로그아웃</button>
+      <button type="button" className="is-logout" onClick={() => void requestLogout()}>로그아웃</button>
     </div>
   </section>
 }
@@ -334,6 +330,7 @@ function App() {
   const ActiveComponent = activeFeature?.Component
 
   return <div className={`app ${chatOpen ? 'chat-open' : ''} ${messengerOpen ? 'messenger-open' : ''}`}>
+    <LogoutGuard />
     <header className="system-topbar">
       <div className="system-brand"><img className="system-brand-logo" src={ministryLogo} alt="대한민국 국방부" />
       <div className="system-brand-title"><span>국방동원정보체계 2.0</span><small>DEFENSE MOBILIZATION INFORMATION SYSTEM</small></div>
@@ -378,14 +375,14 @@ function App() {
       <main className="workspace">
         <div className="workspace-content">
           {activePage === 'home'
-            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} />
+            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} onOpenChat={() => { setMessengerOpen(false); setChatOpen(true) }} />
             : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={setResourceLanding}
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />
   : activePage === 'reserve' ? <UnitManagement key={readAuth()?.user.username ?? ''} selectedTab={unitLanding} onTabChange={setUnitLanding} forecast={<HomeForecastSection />} onOpenTraining={openTrainingEvent} />
   : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
-            : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void logoutSession()} onGoWorklog={() => navigate('worklog')} />
+            : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void requestLogout()} onGoWorklog={() => navigate('worklog')} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
         </div>
       </main>
@@ -442,13 +439,16 @@ function MiniCalendar({ schedules, unitSchedules, trainingEvents, todos, onPickD
   </section>
 }
 
-function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, startEditing }: {
+function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOpenChat, startEditing }: {
   onOpenTraining: (scheduleId: number) => void
   startEditing: boolean
   onNavigate: (page: HomeDestination) => void
   contactAlerts: { id: number; title: string; time: string }[]
   onOpenMessenger: (roomId?: number | null) => void
+  onOpenChat: () => void
 }) {
+  const { items: briefingItems, loaded: briefingLoaded, error: briefingError } = useTodo()
+  useEffect(() => startTodoPolling(), [])
   const [reviewCounts, setReviewCounts] = useState<number | null>(null)
   const [reviewError, setReviewError] = useState('')
   useEffect(() => {
@@ -587,7 +587,8 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
   const { config, update, reset } = useDashboardConfig(userKey)
   const [editing, setEditing] = useState(startEditing)
   const visibleShortcuts = shortcuts.filter(item => !config.hiddenShortcuts.includes(item.id))
-  const layout = buildLayout(config, visibleShortcuts.length)
+  // 높이 조절은 커스텀(편집) 중에만 가능합니다.
+  const layout = buildLayout(config, visibleShortcuts.length).map(item => ({ ...item, isResizable: editing && item.isResizable }))
   const toggleWidget = (id: WidgetId) => update(current => ({ ...current, hidden: current.hidden.includes(id) ? current.hidden.filter(item => item !== id) : [...current.hidden, id] }))
   const toggleShortcut = (id: string) => update(current => ({ ...current, hiddenShortcuts: current.hiddenShortcuts.includes(id) ? current.hiddenShortcuts.filter(item => item !== id) : [...current.hiddenShortcuts, id] }))
   const setWidgetSize = (id: WidgetId, key: SizeKey) => update(current => ({ ...current, sizes: { ...current.sizes, [id]: key } }))
@@ -599,6 +600,36 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
       for (const item of layout) if (!item.static) positions[item.i as WidgetId] = { x: item.x, y: item.y }
       positions[moved.i as WidgetId] = snapped
       return { ...current, positions }
+    })
+  }
+
+  const commitResize = (_next: Layout, _old: LayoutItem | null, resized: LayoutItem | null) => {
+    const id = resized?.i as WidgetId | undefined
+    if (!resized || !id || !HEIGHT_RESIZABLE.includes(id)) return
+    const before = layout.find(item => item.i === id)
+    if (!before) return
+    // 같은 줄(윗선이 같은) 위젯의 높이와 가까우면 그 높이에 맞춥니다.
+    const SNAP = 30
+    const clamp = (value: number) => Math.min(MAX_WIDGET_HEIGHT, Math.max(MIN_WIDGET_HEIGHT, Math.round(value)))
+    const inRow = (item: LayoutItem) => Math.abs(item.y - before.y) <= 8
+    const rowMates = layout.filter(item => item.i !== id && inRow(item))
+    const target = rowMates.map(item => item.h).sort((x, y) => Math.abs(x - resized.h) - Math.abs(y - resized.h))[0]
+    const height = clamp(target !== undefined && Math.abs(target - resized.h) <= SNAP ? target : resized.h)
+    // 높이를 끌 수 있는 같은 줄 위젯은 함께 같은 높이로 맞춰 줄이 어긋나지 않게 합니다.
+    const matched = rowMates.filter(item => HEIGHT_RESIZABLE.includes(item.i as WidgetId))
+    const row = [before, ...matched]
+    const oldBottom = Math.max(...layout.filter(inRow).map(item => item.y + item.h))
+    const newBottom = Math.max(...layout.filter(inRow).map(item => item.y + (item.i === id || matched.includes(item) ? height : item.h)))
+    const delta = newBottom - oldBottom
+    // 이 줄 아래에서 가로로 겹치는 위젯은 줄이 늘고 준 만큼 따라 내려갑니다.
+    const below = (item: LayoutItem) => !inRow(item) && item.y >= oldBottom - 1 && !item.static
+      && layout.filter(inRow).some(mate => item.x < mate.x + mate.w && item.x + item.w > mate.x)
+    update(current => {
+      const positions = { ...current.positions }
+      for (const item of layout) if (!item.static) positions[item.i as WidgetId] = { x: item.x, y: below(item) ? Math.max(0, item.y + delta) : item.y }
+      const heights = { ...current.heights }
+      for (const item of row) heights[item.i as WidgetId] = height
+      return { ...current, positions, heights }
     })
   }
 
@@ -730,7 +761,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
     </>,
     today: <DailyPanel />,
     work: <>
-      <section className="home-panel" aria-label="업무 알림">
+      <section className="home-panel is-notify is-work" aria-label="업무 알림">
         <span className="home-panel-chip"><Icon name="bell" size={14} />업무 알림</span>
         <div className="home-bubble-list">
           <button type="button" className="home-bubble" onClick={() => onNavigate('resource:hold')}>
@@ -744,7 +775,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
       </section>
     </>,
     contact: <>
-      <section className="home-panel" aria-label="연락 알림">
+      <section className="home-panel is-notify is-contact" aria-label="연락 알림">
         <span className="home-panel-chip"><Icon name="inbox" size={14} />연락 알림</span>
         <div className="home-bubble-list">
           {contactAlerts.map(a => <button type="button" className="home-bubble" key={a.id} onClick={() => onOpenMessenger(a.id)}><strong>{a.title}</strong><span>{a.time}</span></button>)}
@@ -766,6 +797,20 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
 </nav>
     </>,
     composition: <CompositionPanel data={summary?.composition ?? null} error={summaryError} />,
+    briefing: <>
+      <section className="home-panel is-notify is-todo" aria-label="오늘 확인할 일">
+        <span className="home-panel-chip"><Icon name="bell" size={14} />오늘 확인할 일{briefingLoaded && !(briefingError && briefingItems.length === 0) ? ` ${taskCount(briefingItems)}건` : ''}</span>
+        <div className="home-bubble-list">
+          {briefingItems.map(item => <button type="button" className={`home-bubble${item.task === false ? ' is-note' : ''}`} key={item.prompt} title="AI 온누리에서 열기" onClick={onOpenChat}>
+            {item.task === false && <strong>참고</strong>}<span>{item.text}</span>
+          </button>)}
+          {briefingLoaded && !briefingError && briefingItems.length === 0 && <p className="home-data-note">확인할 일이 없습니다.</p>}
+          {!briefingLoaded && <p className="home-data-note">불러오는 중입니다.</p>}
+          {briefingError && <p className="home-data-note" role="alert">{briefingItems.length ? '최신 목록을 불러오지 못했습니다.' : '오늘 확인할 일을 불러오지 못했습니다.'}</p>}
+        </div>
+        <button type="button" className="home-panel-more" aria-label="AI 온누리 열기" onClick={onOpenChat}><Icon name="more" size={16} /></button>
+      </section>
+    </>,
   }
 
   return <section className="home-dashboard" aria-label="홈 대시보드">
@@ -787,9 +832,9 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
     </div>}
     <ReactGridLayout className="dash-grid" width={GRID_WIDTH} layout={layout}
       gridConfig={{ cols: GRID_WIDTH, rowHeight: 1, margin: [0, 0], containerPadding: [0, 0], maxRows: Infinity }}
-      dragConfig={{ enabled: editing, bounded: true, cancel: '.dash-edit-controls', threshold: 3 }}
-      resizeConfig={{ enabled: false, handles: [] }}
-      compactor={dashboardCompactor} positionStrategy={absoluteStrategy} onDragStop={commitLayout}>
+      dragConfig={{ enabled: editing, bounded: true, cancel: '.dash-edit-controls, .react-resizable-handle', threshold: 3 }}
+      resizeConfig={{ enabled: editing, handles: ['s'] }}
+      compactor={dashboardCompactor} positionStrategy={absoluteStrategy} onDragStop={commitLayout} onResizeStop={commitResize}>
       {layout.map(item => {
         const id = item.i as WidgetId
         const options = SIZE_OPTIONS[id]
@@ -798,7 +843,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, star
           {editing && !item.static && <div className="dash-edit-overlay">
             <span className="dash-edit-label">{WIDGET_LABELS[id]}</span>
             <div className="dash-edit-controls">
-              {options?.map(option => <button type="button" key={option.key} aria-pressed={option.w === item.w && option.h === item.h} onClick={() => setWidgetSize(id, option.key)}>{option.label}</button>)}
+              {options?.map(option => <button type="button" key={option.key} aria-pressed={option.w === item.w && (HEIGHT_RESIZABLE.includes(id) || option.h === item.h)} onClick={() => setWidgetSize(id, option.key)}>{option.label}</button>)}
               <button type="button" className="is-hide" onClick={() => toggleWidget(id)}>숨기기</button>
             </div>
           </div>}

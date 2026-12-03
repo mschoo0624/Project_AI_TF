@@ -4,24 +4,33 @@ import type { LayoutItem } from 'react-grid-layout'
 export const GRID_WIDTH = 1708
 export const GRID_GAP = 16
 
-export type WidgetId = 'user' | 'banner' | 'search' | 'calendar' | 'schedule' | 'today' | 'work' | 'contact' | 'shortcuts' | 'composition'
-export type SizeKey = 'small' | 'normal' | 'large' | 'wide'
+export type WidgetId = 'user' | 'banner' | 'search' | 'calendar' | 'schedule' | 'today' | 'work' | 'contact' | 'shortcuts' | 'composition' | 'briefing'
+export type SizeKey = 'small' | 'normal' | 'large' | 'side' | 'third' | 'twoThirds' | 'full'
 
-export const WIDGET_ORDER: WidgetId[] = ['user', 'banner', 'search', 'calendar', 'schedule', 'today', 'work', 'contact', 'shortcuts', 'composition']
+export const WIDGET_ORDER: WidgetId[] = ['user', 'banner', 'search', 'calendar', 'schedule', 'today', 'work', 'contact', 'shortcuts', 'composition', 'briefing']
 export const WIDGET_LABELS: Record<WidgetId, string> = {
   user: '사용자 정보', banner: '배너·공지', search: '대상자 조회', calendar: '달력', schedule: '주요 일정',
-  today: '오늘 현황', work: '업무 알림', contact: '연락 알림', shortcuts: '바로가기', composition: '대상자 구성',
+  today: '오늘 현황', work: '업무 알림', contact: '연락 알림', shortcuts: '바로가기', composition: '대상자 구성', briefing: '오늘 확인할 일',
 }
 // 이동·크기변경·숨김이 모두 불가능한 위젯
 export const LOCKED_WIDGETS: WidgetId[] = ['user', 'banner']
 
 type Size = { w: number; h: number }
-const NOTIFY = { w: 399, h: 247 }
+// 폭은 화면 구성에 맞춘 4가지: 사이드(282) / 중앙(배너 1112)의 1/3 · 2/3 · 전체. 알림 위젯은 높이를 끌어서 조절합니다.
+const SIDE_WIDTH = 282
+const CENTER_WIDTH = 1112
+const THIRD_WIDTH = (CENTER_WIDTH - GRID_GAP * 2) / 3
+const NOTIFY_HEIGHT = 247
 const NOTIFY_SIZES = [
-  { key: 'small' as const, label: '작게', w: NOTIFY.w, h: NOTIFY.h },
-  { key: 'wide' as const, label: '가로 2배', w: NOTIFY.w * 2 + GRID_GAP, h: NOTIFY.h },
-  { key: 'large' as const, label: '가로·세로 2배', w: NOTIFY.w * 2 + GRID_GAP, h: NOTIFY.h * 2 + GRID_GAP },
+  { key: 'side' as const, label: '사이드', w: SIDE_WIDTH, h: NOTIFY_HEIGHT },
+  { key: 'third' as const, label: '중앙 1/3', w: THIRD_WIDTH, h: NOTIFY_HEIGHT },
+  { key: 'twoThirds' as const, label: '중앙 2/3', w: THIRD_WIDTH * 2 + GRID_GAP, h: NOTIFY_HEIGHT },
+  { key: 'full' as const, label: '중앙 전체', w: CENTER_WIDTH, h: NOTIFY_HEIGHT },
 ]
+// 높이를 끌어서 늘릴 수 있는 위젯과 높이 범위
+export const HEIGHT_RESIZABLE: WidgetId[] = ['work', 'contact', 'briefing']
+export const MIN_WIDGET_HEIGHT = 120
+export const MAX_WIDGET_HEIGHT = 900
 // 크기를 고를 수 있는 위젯과 선택지
 export const SIZE_OPTIONS: Partial<Record<WidgetId, { key: SizeKey; label: string; w: number; h: number }[]>> = {
   schedule: [
@@ -31,8 +40,9 @@ export const SIZE_OPTIONS: Partial<Record<WidgetId, { key: SizeKey; label: strin
   ],
   work: NOTIFY_SIZES,
   contact: NOTIFY_SIZES,
+  briefing: NOTIFY_SIZES,
 }
-const DEFAULT_SIZE_KEY: Partial<Record<WidgetId, SizeKey>> = { schedule: 'normal', work: 'small', contact: 'small' }
+const DEFAULT_SIZE_KEY: Partial<Record<WidgetId, SizeKey>> = { schedule: 'normal', work: 'third', contact: 'third', briefing: 'third' }
 const FIXED_SIZES: Partial<Record<WidgetId, Size>> = {
   user: { w: 282, h: 300 }, banner: { w: 1112, h: 300 }, search: { w: 282, h: 300 },
   calendar: { w: 282, h: 212 }, today: { w: 282, h: 247 }, composition: { w: 282, h: 500 },
@@ -40,8 +50,8 @@ const FIXED_SIZES: Partial<Record<WidgetId, Size>> = {
 const DEFAULT_POSITIONS: Record<WidgetId, { x: number; y: number }> = {
   user: { x: 0, y: 0 }, banner: { x: 298, y: 0 }, search: { x: 1426, y: 0 },
   calendar: { x: 0, y: 316 }, schedule: { x: 0, y: 544 },
-  today: { x: 298, y: 316 }, work: { x: 596, y: 316 }, contact: { x: 1011, y: 316 },
-  shortcuts: { x: 298, y: 579 }, composition: { x: 1426, y: 316 },
+  today: { x: 298, y: 316 }, work: { x: 596, y: 316 }, contact: { x: 972, y: 316 },
+  shortcuts: { x: 298, y: 579 }, composition: { x: 1426, y: 316 }, briefing: { x: 596, y: 579 },
 }
 
 // 바로가기: 아이콘 칸 크기는 고정, 개수에 따라 카드 크기만 바뀝니다.
@@ -64,9 +74,10 @@ export type DashboardConfig = {
   positions: Partial<Record<WidgetId, { x: number; y: number }>>
   hidden: WidgetId[]
   sizes: Partial<Record<WidgetId, SizeKey>>
+  heights: Partial<Record<WidgetId, number>>
   hiddenShortcuts: string[]
 }
-export const defaultDashboardConfig = (): DashboardConfig => ({ version: 1, positions: {}, hidden: [], sizes: {}, hiddenShortcuts: [] })
+export const defaultDashboardConfig = (): DashboardConfig => ({ version: 1, positions: {}, hidden: [], sizes: {}, heights: {}, hiddenShortcuts: [] })
 
 function sizeOf(id: WidgetId, config: DashboardConfig, shortcutCount: number): Size {
   if (id === 'shortcuts') return shortcutsSize(shortcutCount)
@@ -74,7 +85,8 @@ function sizeOf(id: WidgetId, config: DashboardConfig, shortcutCount: number): S
   if (options) {
     const key = config.sizes[id] ?? DEFAULT_SIZE_KEY[id]
     const found = options.find(option => option.key === key) ?? options[0]
-    return { w: found.w, h: found.h }
+    const height = HEIGHT_RESIZABLE.includes(id) ? config.heights[id] : undefined
+    return { w: found.w, h: height ?? found.h }
   }
   return FIXED_SIZES[id] ?? { w: 282, h: 212 }
 }
@@ -100,7 +112,8 @@ export function buildLayout(config: DashboardConfig, shortcutCount: number): Lay
     const base = (locked ? undefined : config.positions[id]) ?? DEFAULT_POSITIONS[id]
     const x = Math.max(0, Math.min(GRID_WIDTH - w, Math.round(base.x)))
     const y = Math.max(0, Math.round(base.y))
-    items.push({ i: id, x, y, w, h, static: locked })
+    const resizable = HEIGHT_RESIZABLE.includes(id)
+    items.push({ i: id, x, y, w, h, static: locked, isResizable: resizable, resizeHandles: resizable ? ['s'] : [], minH: MIN_WIDGET_HEIGHT, maxH: MAX_WIDGET_HEIGHT })
   }
   const placed = items.filter(item => item.static)
   for (const item of items) {
@@ -112,7 +125,7 @@ export function buildLayout(config: DashboardConfig, shortcutCount: number): Lay
 }
 
 // 기본 배치의 열/행 정렬선. 위젯을 놓으면 이 선이나 다른 위젯의 가장자리(+간격)에 붙습니다.
-const GRID_LINES_X = [0, 298, 596, 1011, 1426]
+const GRID_LINES_X = [0, 298, 596, 972, 1426]
 const GRID_LINES_Y = [0, 316, 544, 579]
 
 // 놓은 위치(x, y)를 가장 가까운 정렬 위치로 맞춥니다. 겹치면 가까운 순서로 빈 정렬 자리를 찾습니다.
@@ -157,6 +170,11 @@ function sanitize(raw: unknown): DashboardConfig | null {
   if (data.sizes && typeof data.sizes === 'object') {
     for (const [id, key] of Object.entries(data.sizes)) {
       if (isId(id) && SIZE_OPTIONS[id]?.some(option => option.key === key)) config.sizes[id] = key as SizeKey
+    }
+  }
+  if (data.heights && typeof data.heights === 'object') {
+    for (const [id, height] of Object.entries(data.heights)) {
+      if (isId(id) && HEIGHT_RESIZABLE.includes(id) && Number.isFinite(height) && height >= MIN_WIDGET_HEIGHT && height <= MAX_WIDGET_HEIGHT) config.heights[id] = Math.round(height)
     }
   }
   if (Array.isArray(data.hiddenShortcuts)) config.hiddenShortcuts = data.hiddenShortcuts.filter((id): id is string => typeof id === 'string')

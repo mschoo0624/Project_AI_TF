@@ -491,7 +491,7 @@
 .training-worklists { border-top-color:#dbe0e9; }
 
 /* ===== 훈련일정(공용 구성 .sb: unit/ScheduleBoard) + 팝업 ===== */
-.training-workspace>.sb, .training-workspace>.training-list-section, .training-workspace>.training-message, .training-workspace>.training-note { margin-inline:clamp(16px,3vw,38px); }
+.training-workspace>.sb, .training-workspace>.training-list-section, .training-workspace>.training-results-layout, .training-workspace>.training-results-summary-error, .training-workspace>.training-message, .training-workspace>.training-note { margin-inline:clamp(16px,3vw,38px); }
 .training-workspace>.sb:first-of-type { margin-top:24px; }
 .sb { color:#263248; font-size:14px; }
 .sb-views { display:flex; gap:4px; }
@@ -523,3 +523,22 @@
 @media (max-width:900px) {
   .training-modal-backdrop { padding:10px; }
 }
+/* 훈련결과: 훈련일정과 같은 제목·요약 카드·카드 모양 */
+.training-results-layout { margin-top:0; gap:18px; grid-template-columns:minmax(0,1fr) minmax(300px,340px); }
+.training-results-layout>.training-section { padding:16px; border-radius:12px; }
+.training-results-layout .training-section>header h2 { font-size:15px; font-weight:700; color:#192538; }
+.training-results-summary-error { margin-block:0 10px; padding:9px 12px; border:1px solid #f0b8b8; border-left:3px solid #c93636; border-radius:6px; background:#fff3f3; color:#a52c2c; font-size:12px; }
+.training-worklists { top:14px; }
+.training-worklists h3 { margin:12px 0 6px; padding:7px 10px; border:0; border-left:3px solid #2670ed; border-radius:0 6px 6px 0; background:#f2f7ff; color:#1c5fc7; }
+.training-worklist-section { border-top-color:#e9edf3; }
+.training-worklist-section>summary strong { color:#263248; font-size:12px; }
+.training-worklist-section>summary span { padding:2px 9px; border-radius:12px; background:#f1f3f7; color:#637087; font-size:11px; font-weight:650; }
+.training-worklists li { border-bottom-color:#e9edf3; }
+.training-worklists li strong { color:#263248; }
+.training-worklists li span, .training-worklists>p { color:#8995a5; }
+.training-bulk-toolbar { border-radius:10px; }
+.training-session-summary { border-radius:10px; }
+.training-session-summary span:not(.training-demo-save-state) { background:#fff; }
+.training-result-table th { white-space:nowrap; }
+.training-history-panel>header { border-radius:0 8px 8px 0; }
+@media (max-width:1100px) { .training-results-layout { grid-template-columns:minmax(0,1fr); } }

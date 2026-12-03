@@ -296,3 +296,26 @@ button.home-panel-more { border:0; background:none; padding:2px 6px; }
 .home-schedule-unit { color:#1d56c8; font-weight:600; }
 .home-calendar-dots i.is-training { background:#7c5cd6; }
 .home-schedule-training { color:#5b3fb0; font-weight:600; }
+
+.home-dashboard .home-bubble.is-note { background:#8fb9e6; }
+
+/* 알림 위젯(업무 알림·연락 알림·오늘 확인할 일): 흰 카드 + 색 포인트 */
+.home-panel.is-notify { --accent:#2260df; --accent-pale:#eaf2ff; padding:14px 14px 10px; border:1px solid #dbe0e9; border-radius:12px; }
+.home-panel.is-contact { --accent:#0d8a7f; --accent-pale:#e2f5f2; }
+.home-panel.is-todo { --accent:#d9730d; --accent-pale:#fff1e0; }
+.home-panel.is-notify .home-panel-chip { padding:4px 11px 4px 9px; border-radius:999px; background:var(--accent-pale); color:var(--accent); font-size:12px; font-weight:700; }
+.home-panel.is-notify .home-bubble-list { gap:8px; margin-top:12px; padding-right:2px; }
+.home-dashboard .home-panel.is-notify .home-bubble { padding:9px 12px; border:1px solid #e6ebf3; border-left:3px solid var(--accent); border-radius:8px; background:#f8fafd; color:#263248; font-size:12px; }
+.home-dashboard .home-panel.is-notify button.home-bubble:hover { border-color:#d3dcea; border-left-color:var(--accent); background:#eef3fb; }
+.home-panel.is-notify .home-bubble strong { margin-bottom:1px; color:#17233b; font-size:13px; }
+.home-panel.is-notify .home-bubble span { color:#657389; }
+.home-dashboard .home-panel.is-notify .home-bubble.is-note { border-left-color:#aab2bf; background:#f4f6f9; }
+.home-panel.is-notify .home-bubble.is-note strong { color:#657389; font-size:11px; }
+.home-panel.is-notify .home-data-note { margin:4px 2px; }
+.home-panel.is-notify .home-panel-more { color:#8190a0; }
+.home-panel.is-notify button.home-panel-more:hover { color:var(--accent); }
+
+/* 연락 알림: 오늘 확인할 일과 같은 한 줄 크기 (제목 + 시간) */
+.home-dashboard .home-panel.is-contact .home-bubble { display:flex; align-items:baseline; justify-content:space-between; gap:10px; }
+.home-panel.is-contact .home-bubble strong { display:block; flex:1; min-width:0; margin:0; overflow:hidden; font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
+.home-panel.is-contact .home-bubble span { display:block; flex:none; font-size:11px; white-space:nowrap; }

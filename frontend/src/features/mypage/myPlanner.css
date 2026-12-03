@@ -1,13 +1,13 @@
 /* 마이페이지 달력 + 할 일 */
-.mp-planner { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(320px,1fr); align-items:start; gap:24px; }
+.mp-planner { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(300px,1fr); align-items:start; gap:16px; }
 .mp-planner .mp-card { min-width:0; }
 .mp-cal-nav { display:flex; align-items:center; gap:10px; }
-.mp-cal-nav strong { min-width:110px; text-align:center; font-size:16px; }
-.mp-cal-nav button { min-width:32px; height:32px; padding:0 10px; border:1px solid #c3ccda; border-radius:8px; background:#fff; cursor:pointer; }
-.mp-cal-nav .mp-cal-today { margin-left:auto; font-size:13px; }
+.mp-cal-nav strong { min-width:110px; text-align:center; font-size:14px; }
+.mp-cal-nav button { min-width:28px; height:28px; padding:0 10px; border:1px solid #c3ccda; border-radius:8px; background:#fff; cursor:pointer; }
+.mp-cal-nav .mp-cal-today { margin-left:auto; font-size:12px; }
 .mp-cal-grid { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
-.mp-cal-weekday { padding:4px 0; text-align:center; font-size:12px; font-weight:700; color:#566173; }
-.mp-cal-day { min-width:0; min-height:76px; display:flex; flex-direction:column; align-items:stretch; gap:3px; padding:5px 6px; border:1px solid #e6ebf3; border-radius:8px; background:#fff; color:#1b2433; text-align:left; cursor:pointer; }
+.mp-cal-weekday { padding:2px 0; text-align:center; font-size:11px; font-weight:700; color:#566173; }
+.mp-cal-day { min-width:0; min-height:62px; display:flex; flex-direction:column; align-items:stretch; gap:3px; padding:5px 6px; border:1px solid #e6ebf3; border-radius:8px; background:#fff; color:#1b2433; text-align:left; cursor:pointer; }
 .mp-cal-day:hover { background:#f2f6fd; }
 .mp-cal-day.is-selected { border-color:#1f5fbf; box-shadow:0 0 0 1px #1f5fbf; }
 .mp-cal-number { align-self:flex-start; min-width:20px; height:20px; display:grid; place-items:center; border-radius:10px; font-size:12px; font-variant-numeric:tabular-nums; }
@@ -19,11 +19,11 @@
 .mp-cal-item i { display:inline-block; width:6px; height:6px; margin-right:4px; border-radius:50%; vertical-align:middle; }
 .mp-cal-item i.is-todo { border-radius:1px; background:#6b4fc4; }
 .mp-cal-more { font-size:11px; color:#566173; }
-.mp-day { display:flex; flex-direction:column; gap:10px; padding-top:16px; border-top:1px solid #e6ebf3; }
-.mp-day h3 { margin:0; font-size:15px; font-weight:700; }
+.mp-day { display:flex; flex-direction:column; gap:8px; padding-top:12px; border-top:1px solid #e6ebf3; }
+.mp-day h3 { margin:0; font-size:13px; font-weight:700; }
 .mp-list { margin:0; padding:0; list-style:none; }
 .mp-list:empty { display:none; }
-.mp-list li { display:flex; align-items:center; gap:10px; padding:9px 2px; border-bottom:1px solid #e6ebf3; font-size:14px; }
+.mp-list li { display:flex; align-items:center; gap:8px; padding:7px 2px; border-bottom:1px solid #e6ebf3; font-size:13px; }
 .mp-list input[type="checkbox"] { flex:none; width:16px; height:16px; margin:0; cursor:pointer; }
 .mp-list-title { flex:1; min-width:0; overflow-wrap:anywhere; }
 .mp-list li.is-done .mp-list-title { color:#8190a0; text-decoration:line-through; }
@@ -35,10 +35,10 @@ button.mp-list-meta { cursor:pointer; }
 .mp-list .mp-link.is-danger { color:#b42323; }
 .mp-hint { margin:0; font-size:12px; color:#8190a0; }
 .mp-form { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
-.mp-form input { height:36px; padding:0 10px; border:1px solid #c3ccda; border-radius:8px; font-size:14px; }
+.mp-form input { height:32px; padding:0 10px; border:1px solid #c3ccda; border-radius:8px; font-size:13px; }
 .mp-form .mp-form-title { flex:1 1 180px; min-width:0; }
 .mp-form label { display:flex; align-items:center; gap:6px; margin-right:auto; font-size:13px; color:#566173; }
-.mp-form .mp-button { min-height:36px; }
+.mp-form .mp-button { min-height:32px; }
 .mp-swatches { display:flex; gap:7px; padding:0 2px; }
 .mp-swatches button { width:20px; height:20px; padding:0; border:2px solid #fff; border-radius:50%; box-shadow:0 0 0 1px #ccd5e4; cursor:pointer; }
 .mp-swatches button[aria-checked="true"] { box-shadow:0 0 0 2px #17251f; }

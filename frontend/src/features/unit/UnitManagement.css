@@ -8,6 +8,9 @@
 .unit-breadcrumb { margin:0; color:#718096; font-size:12px; }
 .unit-summary { max-width:920px; margin-bottom:20px; padding:0; }
 .rm-summary-grid .rm-summary-card { height:auto; min-height:118px; }
+.rm-summary-card.is-clickable { cursor:pointer; transition:border-color 120ms ease, box-shadow 120ms ease; }
+.rm-summary-card.is-clickable:hover { border-color:#b9cdf2; box-shadow:0 2px 8px rgba(34,96,223,.12); }
+.rm-summary-card.is-clickable:focus-visible { outline:2px solid #2670ed; outline-offset:2px; }
 .rm-summary-icon.red { color:#c43d35; background:#fff0ef; }
 .unit-card { min-width:0; padding:16px; border:1px solid #dbe0e9; border-radius:12px; background:#fff; }
 .unit-card>h2 { margin:0 0 12px; color:#192538; font-size:15px; }

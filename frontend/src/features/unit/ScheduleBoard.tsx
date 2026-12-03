@@ -7,7 +7,7 @@ import './UnitManagement.css'
 import './UnitSchedulePage.css'
 import { shortDate, toDateKey, todayKey } from './dates'
 
-export type SummaryCard = { label: string; value: string | number; detail: string; icon: string; tone: 'blue' | 'orange' | 'green' | 'red' }
+export type SummaryCard = { label: string; value: string | number; detail: string; icon: string; tone: 'blue' | 'orange' | 'green' | 'red'; onClick?: () => void; ariaLabel?: string }
 export type CalendarEvent = { key: string; title: string; detail: string; tooltip: string; className?: string; onClick: () => void }
 export type ListItem = { key: string; date: string; title: string; badges: { label: string; tone: string }[]; detail: string; onClick: () => void }
 
@@ -25,11 +25,17 @@ export function PageHeading({ section, title, action }: { section: string; title
 
 export function SummaryCards({ cards }: { cards: SummaryCard[] }) {
   return <div className="rm-summary-grid unit-summary" style={{ gridTemplateColumns: `repeat(${cards.length},minmax(0,1fr))` }}>
-    {cards.map(card => <article className="rm-summary-card" key={card.label}>
-      <h2><span className={`rm-summary-icon ${card.tone}`} aria-hidden="true">{card.icon}</span>{card.label}</h2>
-      <strong>{card.value}</strong>
-      <p>{card.detail}</p>
-    </article>)}
+    {cards.map(card => {
+      const body = <>
+        <h2><span className={`rm-summary-icon ${card.tone}`} aria-hidden="true">{card.icon}</span>{card.label}</h2>
+        <strong>{card.value}</strong>
+        <p>{card.detail}</p>
+      </>
+      return card.onClick
+        ? <article className="rm-summary-card is-clickable" key={card.label} role="button" tabIndex={0} aria-label={card.ariaLabel} onClick={card.onClick}
+          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); card.onClick?.() } }}>{body}</article>
+        : <article className="rm-summary-card" key={card.label}>{body}</article>
+    })}
   </div>
 }
 
