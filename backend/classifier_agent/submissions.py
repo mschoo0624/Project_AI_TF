@@ -1,4 +1,4 @@
-"""Durable submission storage for the Qwen service, independent of legacy data."""
+"""Durable submission storage for the Qwen service, kept in the shared business database."""
 from datetime import datetime, timezone
 from contextlib import contextmanager
 import json
@@ -7,18 +7,30 @@ from pathlib import Path
 import sqlite3
 
 
+SCHEMA = 'CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);'
+
+
 def root():
+    """Folder for the original PDFs; rows live in the business database."""
     path = Path(os.getenv('CLASSIFIER_DATA_DIR', str(Path(__file__).parent/'data')))
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
+def db_path() -> Path:
+    override = os.getenv('CLASSIFIER_DB_PATH')
+    if override:
+        return Path(override)
+    from user.app.database import main_db_path
+    return main_db_path()
+
+
 @contextmanager
 def connect():
-    db = sqlite3.connect(root()/'submissions.sqlite3', timeout=15)
+    db = sqlite3.connect(db_path(), timeout=15)
     try:
         with db:
-            db.execute('CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, payload TEXT NOT NULL)')
+            db.execute(SCHEMA)
             yield db
     finally:
         db.close()

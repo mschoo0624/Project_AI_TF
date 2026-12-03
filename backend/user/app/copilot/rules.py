@@ -14,11 +14,15 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 
 from user.app.copilot.approvals import PendingPostponementsArgs
+from user.app.copilot.briefing import TodoArgs
 from user.app.copilot.changes import ChangedPeopleArgs
+from user.app.copilot.decisions import DecideArgs, DecideTransferArgs, PendingTransfersArgs
 from user.app.copilot.exports import ExportArgs
 from user.app.copilot.filters import PersonFilter
 from user.app.copilot.report import StatusReportArgs
 from user.app.copilot.insights import DataCheckArgs, PersonSummaryArgs, RecentChangesArgs, StatusArgs
+from user.app.copilot.prosecution import ProsecutionDocumentsArgs, ProsecutionPersonArgs
+from user.app.copilot.work_log import WorkLogArgs
 from user.app.copilot.tools import (
 	BulkAssignmentArgs, MoveArgs, ReleaseArgs, SearchMembersArgs, SquadShortageArgs, TransferSquadArgs,
 )
@@ -190,6 +194,10 @@ REPORT_TOPIC_RE = re.compile(r"현황|정리|작성|초안|만들|써\s*줘|써\
 APPROVAL_TOPIC_RE = re.compile(r"결재|신청|서류")
 APPROVAL_LIST_RE = re.compile(r"목록|보여|명단|리스트|누구|어떤|뭐|찾아|알려|있는|서류")
 DOCUMENT_GAP_RE = re.compile(r"서류.{0,6}(?:빠진|빠져|없|미비|부족|누락|안\s*냈|미제출)|(?:빠진|미비|부족|누락|미제출).{0,6}서류")
+# "오늘 확인할 일", "할 일 알려줘", "뭐부터 해야 해?": 지금 처리해야 할 일을 묻는다(현황 숫자가 아니라 할 일 목록).
+TODO_RE = re.compile(r"(?:확인|처리|해야\s*할|급한|밀린|할)\s*일(?![정자반])|(?:뭐|뭘|무엇을?)\s*(?:부터\s*)?(?:먼저\s*)?(?:해야|할까|하면)|우선\s*순위")
+# "도움말", "뭘 할 수 있어?": 챗봇 사용법
+HELP_RE = re.compile(r"도움말|사용법|도와\s*줘|(?:뭐|뭘|무엇을?|어떤\s*(?:것|거|일)을?)\s*(?:할\s*수|도와)|할\s*수\s*있는\s*(?:게|것|기능|일)|기능\s*(?:목록|알려)")
 EXPORT_RE = re.compile(r"[엑액]셀|excel|csv|내려\s*받|다운\s*로드|파일로|내보내", re.IGNORECASE)
 # 내보내기 요청 말투: "엑셀로 줘", "엑셀 파일로 만들어줘", "내보내줘" ('액셀'처럼 자주 틀리는 철자도)
 EXPORT_ACTION_RE = re.compile(
@@ -243,6 +251,31 @@ def person_name(text: str) -> str | None:
 		return None
 	return first
 
+# 고발장: "정태윤 고발장 초안 만들어줘", "고발장 작성 근거 보여줘", "저장된 고발장 목록", "고발장 현황 엑셀로"
+# ("고발 검토 대상"은 사람 목록 조회라 따로 둔다. 여기는 '고발장·고발서'라는 문서를 말할 때만)
+PROSECUTION_DOC_RE = re.compile(r"고발\s*(?:장|서)")
+PROSECUTION_LIST_RE = re.compile(r"목록|리스트|저장된|현황|몇\s*건|전체")
+PROSECUTION_BASIS_RE = re.compile(r"근거|사유|이유|내용|왜")
+PROSECUTION_DRAFT_RE = re.compile(r"작성|만들|초안|써\s*(?:줘|주)|쓰|준비")
+
+
+def _route_prosecution_document(text: str, number: re.Match[str] | None) -> tuple[str, BaseModel] | None:
+	if EXPORT_RE.search(text):
+		return "export_list", ExportArgs(subject="prosecution_documents")
+	if PROSECUTION_LIST_RE.search(text) and not number:
+		return "list_prosecution_documents", ProsecutionDocumentsArgs()
+	first = text.split()[0] if text.split() else ""
+	name = None if number or "고발" in first else person_name(text)
+	person = ProsecutionPersonArgs(name=name, military_number=number.group(0) if number else None)
+	if PROSECUTION_BASIS_RE.search(text):
+		return "show_prosecution_basis", person
+	if PROSECUTION_DRAFT_RE.search(text):
+		return "propose_prosecution_draft", person
+	if person.name or person.military_number:
+		return "show_prosecution_basis", person
+	return "list_prosecution_documents", ProsecutionDocumentsArgs()
+
+
 # 메세지 정리 및 군번 확인
 def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	"""(도구 이름, 인자) / Unparsed(이해 못 한 말) / None(규칙 대상 아님 → LLM)."""
@@ -251,6 +284,10 @@ def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	# 특정 요청을 우선 확인
 	if DATA_CHECK_RE.search(text):
 		return "check_data_issues", DataCheckArgs()
+	if PROSECUTION_DOC_RE.search(text):
+		return _route_prosecution_document(text, number)
+	if WORK_LOG_RE.search(text) and not EXPORT_RE.search(text):
+		return "summarize_work", WorkLogArgs(period=parse_period(text))
 	if CHANGES_RE.search(text):
 		return "show_recent_changes", RecentChangesArgs()
 	if EXPORT_RE.search(text):
@@ -258,6 +295,9 @@ def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	changed = parse_changed(text)
 	if changed is not None:
 		return "list_changed_people", ChangedPeopleArgs(period=changed[0], kind=changed[1])
+	decision = _route_decision(text, number)
+	if decision is not None:
+		return decision
 	if MOVE_RE.search(text) or AVOID_PLATOON_RE.search(text):
 		# 한 사람을 다른 분대로 옮긴다. 이름이 없으면 라우터가 직전 답변의 한 사람으로 채운다.
 		avoid = AVOID_PLATOON_RE.search(text)
@@ -276,6 +316,12 @@ def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 		name = person_name(text)
 		if name:
 			return "person_summary", PersonSummaryArgs(name=name)
+		if refers_to_previous(text):
+			return "person_summary", PersonSummaryArgs()  # "이 사람 정보": 직전 답변의 한 사람(라우터가 채운다)
+	if TRANSFER_PENDING_RE.search(text) and not EXPORT_RE.search(text):
+		return "list_pending_transfers", PendingTransfersArgs()
+	if TODO_RE.search(text) and not REPORT_RE.search(text):
+		return "show_todo", TodoArgs()
 	if REPORT_RE.search(text) and REPORT_TOPIC_RE.search(text):
 		# "오늘 현황 보고용으로 정리해줘": 대화용 요약이 아니라 보고 문안을 원한다.
 		return "draft_status_report", StatusReportArgs()
@@ -291,8 +337,54 @@ def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	return _route_list(text, number, bool(releases))
 
 
+# "오늘 처리한 업무 정리해줘", "이번 주 한 일 알려줘", "업무 일지": 사람이 처리한 업무를 종류별로 센다.
+WORK_LOG_RE = re.compile(r"(?:처리한|처리\s*된|(?<![가-힣])한|완료한|끝낸|수행한)\s*(?:업무|일)(?!정)|업무\s*(?:내역|일지|기록|정리)")
+
+
+# "전입 확인 대기 인원 보여줘", "전입 신청 목록": 아직 등록 전인 전입 신청. ("전입자 보여줘"는 이미 등록된 전입자 조회라 따로 둔다)
+TRANSFER_PENDING_RE = re.compile(r"전입.{0,8}(?:확인|신청|대기|접수)")
+
+
+# 결재 처리: "정태윤 연기 승인해줘", "서류 충족한 신청 모두 승인해줘", "홍길동 전입 확정해줘", "정태윤 승인 취소해줘"
+DECIDE_RE = re.compile(r"(승인|반려|거절|기각|확정|철회)\s*(?:취소)?\s*(?:해|하|시|처리|좀|부탁)")
+REVOKE_RE = re.compile(r"(?:승인|확정)\s*취소|승인\s*철회|철회")
+NOT_APPLICANT = {"서류", "결재", "대기", "신청", "승인", "반려", "확정", "전입", "연기", "보류", "충족", "전부", "모두", "전체", "모든", "일괄"}
+
+
+def _applicant(text: str) -> str | None:
+	"""결재 문장 맨 앞의 신청자 이름. '서류 충족한 신청'처럼 사람이 아닌 말이면 None."""
+	name = person_name(text)
+	if name is None:
+		return None
+	name = NAME_PARTICLE_RE.sub("", name) if len(name) >= 4 else name
+	return None if any(name.startswith(word) for word in NOT_APPLICANT) else name
+
+
+def _route_decision(text: str, number: re.Match[str] | None) -> tuple[str, BaseModel] | None:
+	match = DECIDE_RE.search(text)
+	if match is None:
+		return None
+	transfer = "전입" in text
+	verb = match.group(1)
+	if verb == "확정" and not transfer:
+		return None  # '편성 확정' 같은 다른 말
+	name, military_number = _applicant(text), number.group(0) if number else None
+	if transfer:
+		return "propose_transfer_decision", DecideTransferArgs(
+			action="reject" if verb in ("반려", "거절", "기각") else "approve", name=name, military_number=military_number)
+	action = "revoke" if REVOKE_RE.search(text) else "reject" if verb in ("반려", "거절", "기각") else "approve"
+	return "propose_postponement_decision", DecideArgs(
+		action=action, kind="연기" if "연기" in text else "보류" if "보류" in text else None, name=name, military_number=military_number)
+
+
+STATUS_EXPORT_RE = re.compile(r"현황|보고(?:용|서|\s*자료|\s*문|\s*양식)?|브리핑")
+STATUS_NOISE_RE = re.compile(r"예비군|오늘|금일|현재|전체|전반|표|자료|정리")
+
+
 def _route_export(text: str) -> tuple[str, BaseModel] | Unparsed:
 	"""'서류 미비자 엑셀로 줘', '교육 미달자 파일로 내보내줘', '이 명단 엑셀로': 파일로 만들어 달라는 요청."""
+	if WORK_LOG_RE.search(text):
+		return "export_list", ExportArgs(subject="work_log", period=parse_period(text))
 	changed = parse_changed(text)
 	if changed is not None:
 		return "export_list", ExportArgs(subject="changed_people", period=changed[0], change_kind=changed[1])
@@ -302,6 +394,14 @@ def _route_export(text: str) -> tuple[str, BaseModel] | Unparsed:
 			kind="연기" if "연기" in text else "보류" if "보류" in text else None,
 			incomplete_documents=bool(DOCUMENT_GAP_RE.search(text)),
 		)
+	if STATUS_EXPORT_RE.search(text):
+		# "예비군 현황 보고 엑셀로 줘": 인원 명단이 아니라 현황 숫자 표. '예비군'은 이 앱 전체를 뜻하는 말이다.
+		sentence = Sentence(text)
+		for pattern in (EXPORT_ACTION_RE, STATUS_EXPORT_RE, STATUS_NOISE_RE):
+			while sentence.take(pattern):
+				pass
+		if not sentence.leftover():
+			return "export_list", ExportArgs(subject="status")
 	sentence = Sentence(text)
 	sentence.take(EXPORT_ACTION_RE)
 	sentence.take(REFERENCE_RE)  # '이 명단'의 '명단'을 검색 말투로 먼저 쓰면 '이'가 남는다.
@@ -318,6 +418,7 @@ def _route_export(text: str) -> tuple[str, BaseModel] | Unparsed:
 
 def _route_list(text: str, number: re.Match[str] | None, releases: bool) -> tuple[str, BaseModel] | Unparsed | None:
 	sentence = Sentence(text)
+	implicit = False
 	if releases:
 		# "편성 해제해"는 "편성해"를 포함하므로 편성보다 먼저 본다.
 		sentence.take(RELEASE_ACTION_RE)
@@ -335,10 +436,16 @@ def _route_list(text: str, number: re.Match[str] | None, releases: bool) -> tupl
 	elif sentence.take(SEARCH_ACTION_RE) or SHORTFALL_RE.search(text) or PROSECUTION_RE.search(text):
 		tool = "search_members"
 	else:
-		return None
+		# "1소대 인원", "해군 병사"처럼 조건만 말했다. 조건이 분명히 읽히고 모르는 말이 없을 때만 조회로 본다.
+		tool, implicit = "search_members", True
 
 	condition = parse_filter(sentence)
 	leftover = sentence.leftover()
+	if implicit:
+		fields = condition.model_dump(exclude_defaults=True)
+		# 사람 이름 하나뿐이거나("안녕", "도움말") 모르는 말이 섞이면 추측하지 않고 다음 단계(AI)로 넘긴다.
+		if leftover or not set(fields) - {"name"}:
+			return None
 	if leftover:
 		# 숫자 없는 "소대"/"분대"는 LLM도 아무 소대나 고를 수 있으니 바로 되묻는다.
 		unit = next((unit for unit in ("소대", "분대") if any(PARTICLE_TAIL_RE.sub("", word) == unit for word in leftover)), None)

@@ -164,3 +164,52 @@
 .copilot-briefing > b { color:#2f5a45; font-size:12px; }
 .copilot-download { display:inline-block; margin:2px 0 6px; padding:7px 12px; border:1px solid var(--chat-green); border-radius:999px; background:#fff; color:#2f5a45; font:inherit; font-size:12px; font-weight:600; cursor:pointer; overflow-wrap:anywhere; text-align:left; }
 .copilot-download:hover { background:var(--chat-mint); }
+
+/* 챗봇 아이콘의 오늘 확인할 일 배지 */
+.chat-launcher-mascot { position:relative; display:inline-flex; }
+.chat-launcher-badge { position:absolute; top:-4px; right:-8px; min-width:20px; height:20px; padding:0 5px; border:2px solid #26364d; border-radius:999px; background:#e5484d; color:#fff; font-size:11px; font-weight:700; line-height:16px; text-align:center; box-sizing:border-box; animation:chat-pop .35s cubic-bezier(.2,1.4,.5,1); }
+
+/* 챗봇 창 맨 위에 고정된 "오늘 확인할 일": 대화를 해도 사라지지 않고 접으면 한 줄만 남는다 */
+.copilot-todo { flex:none; border-bottom:1px solid var(--chat-line); background:#fff; }
+.copilot-todo-head { display:flex; align-items:center; gap:4px; padding:4px 8px 4px 4px; }
+.copilot-todo-toggle { flex:1; min-width:0; display:flex; align-items:center; gap:8px; padding:6px 8px; border:0; border-radius:8px; background:transparent; color:var(--chat-green-dark); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+.copilot-todo-toggle:hover { background:var(--chat-mint-soft); }
+.copilot-todo-title { font-weight:700; }
+.copilot-todo-count { padding:1px 8px; border-radius:999px; background:#e5484d; color:#fff; font-size:11px; font-weight:700; }
+.copilot-todo-count.is-zero { background:var(--chat-mint); color:#2f5a45; }
+.copilot-todo-chevron { margin-left:auto; color:#6b8577; }
+.copilot-todo-refresh { width:26px; height:26px; border:1px solid var(--chat-line); border-radius:50%; background:#fff; color:var(--chat-green-dark); font:inherit; font-size:13px; cursor:pointer; }
+.copilot-todo-refresh:hover:not(:disabled) { background:var(--chat-mint-soft); border-color:var(--chat-green); }
+.copilot-todo-list { display:flex; flex-direction:column; gap:5px; max-height:190px; overflow-y:auto; padding:2px 12px 10px; }
+.copilot-todo-list p { margin:0; color:#6b8577; font-size:12px; }
+.copilot-todo-list p.is-error { color:#9a5b00; }
+.copilot-todo-list button { padding:7px 11px; border:1px solid var(--chat-line); border-radius:10px; background:var(--chat-mint-soft); color:#1e3a2e; font:inherit; font-size:12px; text-align:left; cursor:pointer; transition:border-color .15s, background .15s; }
+.copilot-todo-list button:hover:not(:disabled) { border-color:var(--chat-green); background:#fff; }
+.copilot-todo-list button:disabled { color:#9aaea3; cursor:default; }
+.copilot-todo-list button.is-note { background:#fff; color:#587265; }
+.copilot-todo-list button em { margin-right:6px; padding:0 6px; border-radius:999px; background:var(--chat-mint); color:#2f5a45; font-size:10px; font-style:normal; font-weight:600; }
+
+/* 즐겨찾기 질문 */
+.legal-chat-bubble.is-user { position: relative; }
+.copilot-star {
+  position: absolute; left: -26px; top: 4px; border: 0; background: transparent; cursor: pointer;
+  font-size: 16px; line-height: 1; color: #9aa3b2; opacity: 0; transition: opacity .15s;
+}
+.legal-chat-bubble.is-user:hover .copilot-star, .copilot-star:focus-visible, .copilot-star.is-on { opacity: 1; }
+.copilot-star.is-on { color: #f5a623; }
+.copilot-favorites { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 12px 0; }
+.copilot-favorite { display: inline-flex; align-items: center; border: 1px solid #f1d9a0; background: #fff8e6; border-radius: 999px; overflow: hidden; }
+.copilot-favorite button { border: 0; background: transparent; cursor: pointer; font-size: 12px; padding: 4px 8px; color: #5a4a1f; }
+.copilot-favorite button:first-child { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copilot-favorite button:last-child { padding-left: 2px; color: #a08a4a; }
+.copilot-favorite button:disabled { opacity: .5; cursor: default; }
+.copilot-favorites small { color: #b3541e; font-size: 12px; }
+
+/* 답변 아래 "이어서 할 수 있는 일" */
+.copilot-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.copilot-suggestions button {
+  border: 1px solid #c9d6ee; background: #f2f6fd; color: #24407a; border-radius: 999px;
+  font-size: 12px; padding: 4px 10px; cursor: pointer;
+}
+.copilot-suggestions button:hover:not(:disabled) { background: #e3ecfb; }
+.copilot-suggestions button:disabled { opacity: .5; cursor: default; }

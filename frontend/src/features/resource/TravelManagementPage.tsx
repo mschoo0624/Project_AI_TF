@@ -1,93 +1,124 @@
-import { memo, useMemo, useState } from 'react'
-import type { FormEvent } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
 import './TravelManagementPage.css'
+import { AttachmentCell } from './TravelAttachments'
+import { ConfirmDialog, PersonHistory, RecordForm } from './TravelDialogs'
+import {
+  DATE_LABELS, KIND_LABELS, KIND_SHORT, daysBetween, draftFrom, dueText, emptyDraft, messageOf, travelPermissions, travelRequest,
+} from './travelApi'
+import type { Draft, Kind, Overview, Task, TravelRecord } from './travelApi'
 
-type TravelStatus = '출국자' | '보류자' | '귀국자'
+// 365일 기준까지 이만큼 남으면 '임박'으로 셉니다.
+const NEAR_LIMIT_DAYS = 30
+const formatDate = (value: string | null) => value ? value.replaceAll('-', '.') : '—'
 
-type TravelRecord = {
-  id: number
-  name: string
-  serviceNumber: string
-  country: string
-  departureDate: string
-  expectedReturnDate: string
-  actualReturnDate: string
-  status: TravelStatus
+// 훈련 처리 단계 (서버의 treatment 값)
+const TREATMENTS = ['해당 없음', '연기', '연기 · 재부과 필요', '보류 검토', '보류', '해소 대기', '보류 해소'] as const
+const TREATMENT_TONE: Record<string, string> = {
+  '연기': 'is-defer', '연기 · 재부과 필요': 'is-warning', '보류 검토': 'is-warning', '보류': 'is-hold',
+  '해소 대기': 'is-warning', '보류 해소': 'is-returned',
+}
+const ABROAD = ['국외', '승선 중', '근무 중']
+// 위치: 국외(승선·근무 중 포함) / 국내(하선·업무 종료 포함) / 예정
+const locationTone = (record: TravelRecord) =>
+  ABROAD.includes(record.location) ? 'is-abroad' : record.location === '예정' ? '' : 'is-returned'
+const isHeld = (record: TravelRecord) => record.treatment === '보류' || record.treatment === '해소 대기'
+
+function Period({ record, today }: { record: TravelRecord; today: string }) {
+  if (record.kind === 'stay' && record.chain_days !== null) {
+    return <>
+      <strong className="rm-travel-days">{record.chain_days}일</strong>
+      {record.chain_size > 1 && <small>{record.chain_size}건 합산</small>}
+      {record.reach_date && !record.end_date && <small>{record.hold_days}일째 {formatDate(record.reach_date)}</small>}
+    </>
+  }
+  if (record.kind === 'seaman' && record.reboard_deadline && record.is_latest) {
+    const left = daysBetween(today, record.reboard_deadline)
+    return <small>재승선 기한 {formatDate(record.reboard_deadline)} ({left >= 0 ? `D-${left}` : '지남'})</small>
+  }
+  return <small>{record.end_date ? '종료' : '진행 중'}</small>
 }
 
-const initialRecords: TravelRecord[] = [
-  { id: 1, name: '김민준', serviceNumber: '24-1024', country: '미국', departureDate: '2026-03-12', expectedReturnDate: '2026-12-20', actualReturnDate: '', status: '출국자' },
-  { id: 2, name: '이서준', serviceNumber: '23-0815', country: '일본', departureDate: '2025-11-02', expectedReturnDate: '2026-11-15', actualReturnDate: '2026-11-14', status: '귀국자' },
-  { id: 3, name: '박지훈', serviceNumber: '24-0318', country: '독일', departureDate: '2026-01-10', expectedReturnDate: '2027-01-05', actualReturnDate: '', status: '출국자' },
-  { id: 4, name: '최도윤', serviceNumber: '22-1142', country: '캐나다', departureDate: '2025-10-01', expectedReturnDate: '2026-10-10', actualReturnDate: '2026-10-08', status: '귀국자' },
-  { id: 5, name: '정하준', serviceNumber: '24-0671', country: '호주', departureDate: '2026-06-18', expectedReturnDate: '2026-12-30', actualReturnDate: '', status: '출국자' },
-  { id: 6, name: '윤서연', serviceNumber: '23-0922', country: '영국', departureDate: '2025-12-01', expectedReturnDate: '2026-12-05', actualReturnDate: '', status: '보류자' },
-]
-
-const today = '2026-11-30'
-const dateDiffInclusive = (start: string, end: string) => {
-  if (!start || !end) return 0
-  const from = new Date(`${start}T00:00:00`).getTime()
-  const to = new Date(`${end}T00:00:00`).getTime()
-  return Math.max(0, Math.floor((to - from) / 86400000) + 1)
-}
-const formatDate = (value: string) => value ? value.replaceAll('-', '.') : '—'
-
-export default memo(function TravelManagementPage() {
-  const [records, setRecords] = useState(initialRecords)
+export default memo(function TravelManagementPage({ active = true, revision = 0, onDataChanged }: {
+  active?: boolean
+  revision?: number
+  onDataChanged?: () => void
+} = {}) {
+  const [data, setData] = useState<Overview | null>(null)
+  const [error, setError] = useState('')
+  const [reload, setReload] = useState(0)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('전체')
+  const [placeFilter, setPlaceFilter] = useState('전체')
+  const [kindFilter, setKindFilter] = useState<Kind | ''>('')
   const [countryFilter, setCountryFilter] = useState('전체')
-  const [showForm, setShowForm] = useState(false)
-  const [draft, setDraft] = useState({
-    name: '', serviceNumber: '', country: '미국', departureDate: today,
-    expectedReturnDate: '', actualReturnDate: '',
-  })
+  const [form, setForm] = useState<Draft | null>(null)
+  const [confirming, setConfirming] = useState<Task | null>(null)
+  const [historyOf, setHistoryOf] = useState<string | null>(null)
+  const permissions = travelPermissions()
 
-  const updateStatus = (id: number, status: TravelStatus) => {
-    setRecords(current => current.map(record => record.id === id ? { ...record, status } : record))
+  useEffect(() => {
+    if (!active) return
+    const controller = new AbortController()
+    travelRequest<Overview>('/overview', 'GET', undefined, controller.signal)
+      .then(result => { setData(result); setError('') })
+      .catch(reason => { if (!controller.signal.aborted) setError(messageOf(reason)) })
+    return () => controller.abort()
+  }, [active, revision, reload])
+
+  const refresh = useCallback(() => setReload(value => value + 1), [])
+  const changed = useCallback(() => {
+    refresh()
+    // 보류·연기 명부와 인원 목록이 다시 불러오도록 알립니다.
+    window.dispatchEvent(new Event('review-data-changed'))
+    onDataChanged?.()
+  }, [refresh, onDataChanged])
+
+  if (!data) return <main className="rm-travel-page">
+    {error
+      ? <p className="rm-travel-error" role="alert">출입국 기록을 불러오지 못했습니다. {error} <button type="button" className="rm-travel-button" onClick={refresh}>다시 시도</button></p>
+      : <p className="trv-note">불러오는 중…</p>}
+  </main>
+
+  // 표에는 이어서 계산하는 묶음마다 최신 기록 한 줄만 보여줍니다.
+  const latest = data.records.filter(record => record.is_latest)
+  const countries = ['전체', ...new Set(latest.map(record => record.country).filter(Boolean))]
+  const rows = latest.filter(record =>
+    (!query || `${record.name} ${record.person_id}`.toLowerCase().includes(query.trim().toLowerCase()))
+    && (statusFilter === '전체' || record.treatment === statusFilter)
+    && (placeFilter === '전체' || (placeFilter === '국외') === ABROAD.includes(record.location))
+    && (!kindFilter || record.kind === kindFilter)
+    && (countryFilter === '전체' || record.country === countryFilter))
+  const countPeople = (match: (record: TravelRecord) => boolean) => new Set(latest.filter(match).map(r => r.person_id)).size
+  const stats = [
+    ['현재 해외 체류', countPeople(r => r.kind === 'stay' && r.location === '국외')],
+    ['귀국 완료', countPeople(r => r.kind === 'stay' && r.location === '국내')],
+    [`${latest[0]?.hold_days ?? data.rules.hold_days}일 기준 임박`, countPeople(r => r.kind === 'stay' && !r.end_date && r.treatment !== '보류'
+      && !isHeld(r) && r.chain_days !== null && r.chain_days < r.hold_days && r.chain_days >= r.hold_days - NEAR_LIMIT_DAYS)],
+    ['보류 적용', countPeople(isHeld)],
+  ] as const
+
+  const findRecord = (task: Task) => data.records.find(item => item.id === task.record_id)
+  const openRecord = (task: Task) => {
+    const record = findRecord(task)
+    if (record) setForm(draftFrom(record))
   }
-  const { rows, countries, overseasCount, returnedCount, nearLimitCount, holdCount } = useMemo(() => {
-    const countries = new Set<string>()
-    let overseasCount = 0
-    let returnedCount = 0
-    let nearLimitCount = 0
-    let holdCount = 0
-    const rows = records.map(record => {
-      const days = dateDiffInclusive(record.departureDate, record.actualReturnDate || today)
-      countries.add(record.country)
-      if (record.status === '출국자') overseasCount += 1
-      if (record.status === '귀국자') returnedCount += 1
-      if (record.status === '보류자') holdCount += 1
-      if (!record.actualReturnDate && days >= 335 && days < 365) nearLimitCount += 1
-      return {
-        ...record, days,
-        hasReturned: Boolean(record.actualReturnDate) || record.status === '귀국자',
-        searchText: `${record.name} ${record.serviceNumber}`.toLowerCase(),
-      }
-    })
-    rows.sort((a, b) => Number(a.hasReturned) - Number(b.hasReturned)
-      || b.departureDate.localeCompare(a.departureDate))
-    return { rows, countries: ['전체', ...countries], overseasCount, returnedCount, nearLimitCount, holdCount }
-  }, [records])
-  const filteredRecords = useMemo(() => {
-    const search = query.toLowerCase()
-    return rows.filter(record =>
-      record.searchText.includes(search)
-      && (statusFilter === '전체' || record.status === statusFilter)
-      && (countryFilter === '전체' || record.country === countryFilter),
-    )
-  }, [rows, query, statusFilter, countryFilter])
+  const reboard = (task: Task) => {
+    const record = findRecord(task)
+    if (!record) return
+    const next = draftFrom(record)
+    setForm({ ...next, id: null, values: {
+      ...next.values, start_date: data.today, end_date: null, expected_return_date: null, doc_confirmed: false, doc_memo: '',
+    } })
+  }
 
   const exportCsv = () => {
-    const header = ['이름', '군번', '출국 국가', '출국일', '귀국 예정일', '실제 귀국일', '해외 체류 일수', '관리 상태']
-    const rows = filteredRecords.map(record => [
-      record.name, record.serviceNumber, record.country, record.departureDate,
-      record.expectedReturnDate, record.actualReturnDate, record.days, record.status,
-    ])
-    const csv = [header, ...rows].map(row => row.map(value => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n')
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
+    const header = ['이름', '군번', '구분', '출국 국가', '출국·시작일', '귀국 예정일', '귀국·종료일', '국외 체류 일수(합산)', '위치', '훈련 처리', '자료 출처']
+    const body = rows.map(r => [r.name, r.person_id, KIND_LABELS[r.kind], r.country, r.start_date, r.expected_return_date ?? '',
+      r.end_date ?? '', r.chain_days ?? '', r.location, r.treatment, r.source])
+    // 수식으로 해석되는 값은 앞에 작은따옴표를 붙입니다.
+    const cell = (value: unknown) => `"${String(value).replace(/^[=+\-@]/, "'$&").replaceAll('"', '""')}"`
+    const csv = [header, ...body].map(row => row.map(cell).join(',')).join('\n')
+    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' }))
     const anchor = document.createElement('a')
     anchor.href = url
     anchor.download = '출국자-귀국자-현황.csv'
@@ -95,31 +126,56 @@ export default memo(function TravelManagementPage() {
     URL.revokeObjectURL(url)
   }
 
-  const submitRecord = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    setRecords(current => [{ ...draft, id: Math.max(0, ...current.map(record => record.id)) + 1, status: draft.actualReturnDate ? '귀국자' : '출국자' }, ...current])
-    setShowForm(false)
-    setDraft({ name: '', serviceNumber: '', country: '미국', departureDate: today, expectedReturnDate: '', actualReturnDate: '' })
-  }
-
   return <main className="rm-travel-page">
     <header className="rm-travel-header">
       <div>
         <p className="rm-travel-eyebrow">인원 현황 관리</p>
         <h1>출국자 / 귀국자</h1>
-        <p className="rm-travel-description">해외 체류 현황과 365일 기준 훈련 처리 상태를 확인합니다.</p>
+        <p className="rm-travel-description">해외 체류 현황을 확인하고, 처리할 일을 확정해 훈련 연기·보류에 반영합니다.</p>
       </div>
       <div className="rm-travel-actions">
-        <button type="button" className="rm-travel-button rm-travel-button--secondary" onClick={exportCsv}>CSV 다운로드</button>
-        <button type="button" className="rm-travel-button rm-travel-button--primary" onClick={() => setShowForm(true)}>＋ 출입국 기록 등록</button>
+        <button type="button" className="rm-travel-button rm-travel-button--secondary" onClick={exportCsv} disabled={!rows.length}>CSV 다운로드</button>
+        {permissions.edit && <button type="button" className="rm-travel-button rm-travel-button--primary" onClick={() => setForm(emptyDraft())}>＋ 출입국 기록 등록</button>}
       </div>
     </header>
+    {error && <p role="alert" className="rm-travel-error">{error}</p>}
 
     <section className="rm-travel-stats" aria-label="출입국 요약">
-      <article><span>현재 해외 체류</span><strong>{overseasCount}<small>명</small></strong></article>
-      <article><span>귀국 완료</span><strong>{returnedCount}<small>명</small></strong></article>
-      <article><span>365일 기준 임박</span><strong>{nearLimitCount}<small>명</small></strong></article>
-      <article><span>보류자 전환 대상</span><strong>{holdCount}<small>명</small></strong></article>
+      {stats.map(([label, value]) => <article key={label}><span>{label}</span><strong>{value}<small>명</small></strong></article>)}
+    </section>
+
+    <section className="rm-travel-table-card trv-task-card" aria-label="처리할 일">
+      <div className="rm-travel-table-heading">
+        <h2>처리할 일 {data.tasks.length}</h2>
+        <span>승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다</span>
+      </div>
+      {!data.tasks.length ? <p className="trv-note trv-task-empty">지금 처리할 일이 없습니다.</p> : <ul className="trv-tasks">
+        {data.tasks.map(task => <li key={task.key} className={`is-${task.type}`}>
+          <span className="trv-badge">{task.title}</span>
+          <button type="button" className="trv-name" onClick={() => setHistoryOf(task.person_id)}>
+            <strong>{task.name}</strong><small>{KIND_SHORT[task.kind]}</small>
+          </button>
+          <div>
+            <p>{task.reason}{task.trainings.length > 0 && ` (훈련 ${task.trainings.length}건)`}</p>
+            {task.blocked && <p className="trv-blocked">{task.blocked}</p>}
+            {task.warning && <p className="trv-blocked">{task.warning}</p>}
+          </div>
+          <span className={`trv-due${task.due && task.due < data.today ? ' is-late' : ''}`}>
+            {task.due ? `${task.due} (${dueText(data.today, task.due)})` : ''}
+          </span>
+          <div className="trv-task-action">
+            {task.type === 'review'
+              ? <button type="button" className="trv-button" onClick={() => setHistoryOf(task.person_id)}>내용 확인</button>
+              : task.type === 'reboard'
+                ? permissions.edit && <button type="button" className="trv-button" onClick={() => reboard(task)}>재승선 입력</button>
+                : task.blocked
+                  ? permissions.edit && <button type="button" className="trv-button" onClick={() => openRecord(task)}>기록 수정</button>
+                  : permissions.confirm
+                    ? <button type="button" className="trv-button is-primary" onClick={() => setConfirming(task)}>{task.action}</button>
+                    : <small className="trv-note">승인권자 확정 필요</small>}
+          </div>
+        </li>)}
+      </ul>}
     </section>
 
     <section className="rm-travel-filter" aria-label="출입국 기록 검색">
@@ -127,74 +183,70 @@ export default memo(function TravelManagementPage() {
         <span aria-hidden="true">⌕</span>
         <input value={query} onChange={event => setQuery(event.target.value)} placeholder="이름 또는 군번 검색" />
       </label>
-      <select aria-label="상태 필터" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
-        <option>전체</option><option>출국자</option><option>보류자</option><option>귀국자</option>
+      <select aria-label="위치 필터" value={placeFilter} onChange={event => setPlaceFilter(event.target.value)}>
+        <option value="전체">전체 위치</option><option>국외</option><option>국내</option>
+      </select>
+      <select aria-label="훈련 처리 필터" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+        <option value="전체">전체 훈련 처리</option>
+        {TREATMENTS.map(value => <option key={value}>{value}</option>)}
+      </select>
+      <select aria-label="구분 필터" value={kindFilter} onChange={event => setKindFilter(event.target.value as Kind | '')}>
+        <option value="">전체 구분</option>
+        {(Object.keys(KIND_LABELS) as Kind[]).map(kind => <option key={kind} value={kind}>{KIND_LABELS[kind]}</option>)}
       </select>
       <select aria-label="국가 필터" value={countryFilter} onChange={event => setCountryFilter(event.target.value)}>
         {countries.map(country => <option key={country}>{country}</option>)}
       </select>
-      <span className="rm-travel-result-count">총 {filteredRecords.length}건</span>
+      <span className="rm-travel-result-count">총 {rows.length}건</span>
     </section>
 
     <section className="rm-travel-table-card">
       <div className="rm-travel-table-heading">
         <h2>출입국 기록</h2>
-        <span>상태는 표에서 바로 변경할 수 있습니다 · {records.length}건</span>
+        <span>이름을 누르면 이력·정정·처리 취소를 할 수 있습니다 · {latest.length}건</span>
       </div>
       <div className="rm-travel-table-scroll">
         <table className="rm-travel-table">
           <thead><tr>
-            <th>이름 / 군번</th><th>출국 국가</th><th>출국일</th><th>귀국 예정일</th>
-            <th>실제 귀국일</th><th>해외 체류 기간</th><th>훈련 처리</th><th>관리 상태</th>
+            <th>이름 / 군번</th><th>구분 / 국가</th><th>출국일</th><th>귀국 예정일</th>
+            <th>실제 귀국일</th><th>해외 체류 기간</th><th>위치</th><th>훈련 처리</th><th>첨부파일</th>
           </tr></thead>
           <tbody>
-            {filteredRecords.map(record => {
-              const { days, status } = record
-              return <tr key={record.id}>
-                <td><strong>{record.name}</strong><small>{record.serviceNumber}</small></td>
-                <td>{record.country}</td>
-                <td>{formatDate(record.departureDate)}</td>
-                <td>{record.hasReturned ? '' : formatDate(record.expectedReturnDate)}</td>
-                <td>{formatDate(record.actualReturnDate)}</td>
-                <td><strong className="rm-travel-days">{days}일</strong></td>
-                <td>{status === '귀국자' ? '귀국 처리' : status === '보류자' ? '훈련 보류' : '훈련 연기'}</td>
-                <td>
-                  <label className={`rm-travel-status-control ${status === '귀국자' ? 'is-returned' : status === '보류자' ? 'is-hold' : 'is-abroad'}`}>
-                    <span className="sr-only">{record.name} 상태 변경</span>
-                    <select aria-label={`${record.name} 관리 상태 변경`} value={status} onChange={event => updateStatus(record.id, event.target.value as TravelStatus)}>
-                      <option value="출국자">출국자</option><option value="보류자">보류자</option><option value="귀국자">귀국자</option>
-                    </select>
-                    <span aria-hidden="true">⌄</span>
-                  </label>
-                </td>
-              </tr>
-            })}
-            {filteredRecords.length === 0 && <tr><td colSpan={8} className="rm-travel-empty">검색 조건에 맞는 기록이 없습니다.</td></tr>}
+            {rows.map(record => <tr key={record.id}>
+              <td><button type="button" className="trv-name" onClick={() => setHistoryOf(record.person_id)}>
+                <strong>{record.name}</strong><small>{record.person_id}</small></button></td>
+              <td>{KIND_SHORT[record.kind]}{record.country && <small>{record.country}</small>}</td>
+              <td>{record.kind !== 'stay' && <small>{DATE_LABELS[record.kind][0]}</small>}{formatDate(record.start_date)}</td>
+              <td>{record.end_date ? '' : formatDate(record.expected_return_date)}</td>
+              <td>{record.kind !== 'stay' && <small>{DATE_LABELS[record.kind][1]}</small>}
+                {record.end_date ? formatDate(record.end_date) : permissions.edit
+                  ? <button type="button" className="trv-button" onClick={() => setForm(draftFrom(record))}>
+                    {DATE_LABELS[record.kind][1].replace('일', '')} 입력</button>
+                  : '—'}</td>
+              <td><Period record={record} today={data.today} /></td>
+              <td><span className={`rm-travel-status ${locationTone(record)}`}>{record.location}</span></td>
+              <td><span className={`rm-travel-status ${TREATMENT_TONE[record.treatment] ?? ''}`}>{record.treatment}</span></td>
+              <td><AttachmentCell record={record} onChanged={refresh} /></td>
+            </tr>)}
+            {!rows.length && <tr><td colSpan={9} className="rm-travel-empty">{latest.length ? '검색 조건에 맞는 기록이 없습니다.' : '등록된 출입국 기록이 없습니다.'}</td></tr>}
           </tbody>
         </table>
       </div>
     </section>
 
     <aside className="rm-travel-guideline">
-      <div><strong>365일 기준 안내</strong><p>출국일과 귀국일 모두 해외 체류일수에 포함됩니다. 국내 체류가 14일 이내인 재출국은 체류 기간이 이어지는 것으로 계산하며, 365일 이상 연속 해외 체류 시 보류자 전환 여부를 검토합니다. 관리 상태는 담당자가 직접 변경할 수 있습니다.</p></div>
-      <small>※ 화면 확인용 예시 데이터입니다. 실제 행정 처리 전 관련 규정과 연동 데이터를 확인하세요.</small>
+      <div><strong>적용 기준 안내</strong>
+        <p>출국일과 귀국일 모두 해외 체류일수에 포함됩니다. 국내 체류가 {data.rules.merge_days}일 이내인 재출국은 합산하며(국내에 머문 날은 {data.rules.count_domestic ? '포함' : '제외'} — 담당 부서 확인 필요),
+          {' '}{data.rules.hold_days}일 미만이면 겹치는 훈련을 연기, 이상이면 보류 전환을 안내합니다. 외항선원은 하선 후 {data.rules.reboard_days}일까지 재승선이 없으면 하선일 기준으로 해소하고,
+          국제선 조종사·승무원은 업무 확인 후 보류합니다. 보류 범위는 올해 1·2차 훈련입니다. &lsquo;보류 검토&rsquo;·&lsquo;해소 대기&rsquo;는 위 처리할 일을 확정해야 바뀌고, &lsquo;연기 · 재부과 필요&rsquo;는 귀국 후 연기한 훈련을 다시 부과해야 하는 사람입니다.</p></div>
+      <small>※ 예비군 교육훈련 훈령 제23·24조, 별표 7 기준의 보조 기능입니다. 확정 전에 현행 규정과 증빙을 확인하세요.</small>
     </aside>
 
-    {showForm && <div className="rm-travel-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setShowForm(false) }}>
-      <section className="rm-travel-modal" role="dialog" aria-modal="true" aria-labelledby="rm-travel-modal-title">
-        <header><div><p>출입국 관리</p><h2 id="rm-travel-modal-title">출입국 기록 등록</h2></div><button type="button" aria-label="닫기" onClick={() => setShowForm(false)}>×</button></header>
-        <form onSubmit={submitRecord}>
-          <div className="rm-travel-form-grid">
-            <label>이름<input required value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} placeholder="홍길동" /></label>
-            <label>군번<input required value={draft.serviceNumber} onChange={event => setDraft({ ...draft, serviceNumber: event.target.value })} placeholder="24-0000" /></label>
-            <label>출국 국가<select value={draft.country} onChange={event => setDraft({ ...draft, country: event.target.value })}>{['미국','일본','독일','캐나다','호주','영국','기타'].map(country => <option key={country}>{country}</option>)}</select></label>
-            <label>출국일<input required type="date" value={draft.departureDate} onChange={event => setDraft({ ...draft, departureDate: event.target.value })} /></label>
-            <label>귀국 예정일<input required type="date" value={draft.expectedReturnDate} onChange={event => setDraft({ ...draft, expectedReturnDate: event.target.value })} /></label>
-            <label>실제 귀국일 <small>미귀국 상태라면 비워두세요.</small><input type="date" value={draft.actualReturnDate} onChange={event => setDraft({ ...draft, actualReturnDate: event.target.value })} /></label>
-          </div>
-          <footer><button type="button" onClick={() => setShowForm(false)}>취소</button><button type="submit">기록 추가</button></footer>
-        </form>
-      </section>
-    </div>}
+    {historyOf && <PersonHistory personId={historyOf} revision={reload}
+      notes={data.tasks.filter(task => task.person_id === historyOf && task.type === 'review')}
+      onEdit={record => setForm(draftFrom(record))} onChanged={changed} onClose={() => setHistoryOf(null)} />}
+    {form && <RecordForm initial={form} today={data.today} onClose={() => setForm(null)} onSaved={() => { setForm(null); changed() }} />}
+    {confirming && <ConfirmDialog task={confirming} onClose={() => { setConfirming(null); refresh() }}
+      onDone={() => { setConfirming(null); changed() }} />}
   </main>
 })

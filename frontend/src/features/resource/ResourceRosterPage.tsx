@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import PersonProfileFields from './PersonProfileFields'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
+import { personStatusLabel } from './personStatus'
 
 type Squad = {
   id: number
@@ -29,6 +30,7 @@ type ResourcePerson = {
   position: string | null
   mobilization_status: string | null
   status: string
+  operational_statuses: string[]
   squad_id: number | null
   training_hours_summary: TrainingHoursSummary | null
 }
@@ -128,7 +130,7 @@ const rosterColumns: { key: SortKey; label: string }[] = [
   { key: 'service_year', label: '연차' }, { key: 'training_remaining', label: '훈련시간' },
 ]
 const rosterCollator = new Intl.Collator('ko', { numeric: true })
-const statusLabel = (status: string) => status === 'active' ? '복무 중' : status === 'on_leave' ? '휴가 중' : status
+const statusLabel = personStatusLabel
 
 type GroupTab = 'none' | 'year' | 'rank' | 'rankYear' | 'branch' | 'specialty'
 const groupTabs: { key: GroupTab; label: string }[] = [
@@ -338,10 +340,11 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       && (!term || person.name.toLocaleLowerCase().includes(term) || person.military_number.toLocaleLowerCase().includes(term))
       && (!appliedFilters.unit || (appliedFilters.unit === '__unassigned__'
         ? person.squad_id === null : person.unit === appliedFilters.unit))
-      && (!appliedFilters.status || person.status === appliedFilters.status)
+      && (!appliedFilters.status || person.operational_statuses.includes(appliedFilters.status)
+        || person.status === appliedFilters.status)
       && (!appliedFilters.position || person.position === appliedFilters.position)
       && (!appliedFilters.year || String(person.service_year) === appliedFilters.year)
-      && (!appliedFilters.training || person.training_hours_summary?.is_incomplete === true)
+      && (!appliedFilters.training || (person.training_hours_summary?.unmet_required_hours ?? 0) > 0)
   }), [people, appliedFilters, copilotIds])
   const groupOptions = useMemo(() => {
     if (groupTab === 'none') return []
@@ -358,8 +361,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         case 'checked': return Number(checked.has(person.military_number))
         case 'number': return personNumbers.get(person.military_number) ?? 0
         case 'squad_id': return person.squad_id === null ? null : (squadNames.get(person.squad_id) ?? `${person.squad_id}번 분대`)
-        case 'status': return statusLabel(person.status)
-        case 'training_remaining': return person.training_hours_summary?.remaining_hours ?? null
+        case 'status': return person.operational_statuses.join(', ') || statusLabel(person.status)
+        case 'training_remaining': return person.training_hours_summary?.unmet_required_hours ?? null
         default: return person[sort.key]
       }
     }
@@ -408,9 +411,14 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     <td>{person.branch}</td><td>{person.rank ?? '—'}</td>
     <td title={person.position ?? undefined}>{person.position ?? '—'}</td>
     <td title={squadLabel(person)}>{squadLabel(person)}</td>
-    <td><span className={`rm-status ${person.status === 'active' ? 'active' : 'other'}`}>
-      {person.status === 'active' ? '복무 중' : person.status === 'on_leave' ? '휴가 중' : person.status}
-    </span></td>
+    <td><div className="rm-status-list">
+      {person.operational_statuses.length > 0
+        ? person.operational_statuses.map(label => <span key={label}
+            className={`rm-status ${label === '고발대상자' ? 'warning' : label === '편성 가능' ? 'active' : 'other'}`}>{label}</span>)
+        : <span className="rm-status other">{personStatusLabel(person.status)}</span>}
+      {person.operational_statuses.length > 0 && person.status !== 'active' && person.status !== '보류'
+        && <span className="rm-status other">{personStatusLabel(person.status)}</span>}
+    </div></td>
     <td>{person.mobilization_status ?? '—'}</td><td>{person.service_year === null ? '—' : `${person.service_year}년차`}</td>
     <td className="rm-training-hours-cell">{person.training_hours_summary
       ? <TrainingHoursBar
@@ -609,7 +617,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           {units.map(value => <option key={value} value={value}>{value}</option>)}
         </select>
         <select aria-label="상태 선택" value={status} onChange={event => setStatus(event.target.value)}>
-          <option value="">상태 선택</option><option value="active">복무 중</option><option value="on_leave">휴가 중</option>
+          <option value="">상태 선택</option>
+          {['보류', '편성 가능', '편성 완료', '연기', '고발대상자'].map(label => <option key={label} value={label}>{label}</option>)}
+          <option value="on_leave">휴가 중</option><option value="overseas">국외 체류</option>
+          <option value="inactive">비활성</option>
         </select>
         <select aria-label="직책 선택" value={position} onChange={event => setPosition(event.target.value)}>
           <option value="">직책 선택</option>{positions.map(value => <option key={value} value={value}>{value}</option>)}

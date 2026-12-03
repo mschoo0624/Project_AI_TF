@@ -9,7 +9,45 @@ import sqlite3
 
 
 KST = timezone(timedelta(hours=9))
-DEFAULT_PATH = Path(__file__).resolve().parents[3] / 'worklogs.sqlite3'
+SCHEMA = '''
+    CREATE TABLE IF NOT EXISTS worklog_day (
+        date TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS worklog_event (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT NOT NULL REFERENCES worklog_day(date),
+        occurred_at TEXT NOT NULL,
+        category TEXT NOT NULL,
+        action TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        people_json TEXT NOT NULL,
+        details_json TEXT NOT NULL,
+        dedupe_key TEXT UNIQUE
+    );
+    CREATE INDEX IF NOT EXISTS worklog_event_date ON worklog_event(date, id);
+    CREATE TABLE IF NOT EXISTS worklog_revision (
+        date TEXT NOT NULL REFERENCES worklog_day(date),
+        revision INTEGER NOT NULL,
+        confirmed_at TEXT NOT NULL,
+        confirmed_by TEXT NOT NULL,
+        event_count INTEGER NOT NULL,
+        last_event_id INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        pdf BLOB NOT NULL,
+        PRIMARY KEY(date, revision)
+    );
+'''
+
+
+def db_path() -> Path:
+    override = os.environ.get('WORKLOG_DB_PATH')
+    if override:
+        return Path(override)
+    from user.app.database import main_db_path
+    return main_db_path()
 
 
 class ChangedWorkLog(Exception):
@@ -37,43 +75,13 @@ def _json(value) -> str:
 
 @contextmanager
 def _connection():
-    path = Path(os.environ.get('WORKLOG_DB_PATH', str(DEFAULT_PATH)))
+    path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=30)
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA foreign_keys = ON')
-        db.executescript('''
-            CREATE TABLE IF NOT EXISTS worklog_day (
-                date TEXT PRIMARY KEY,
-                created_at TEXT NOT NULL,
-                notes TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE IF NOT EXISTS worklog_event (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                date TEXT NOT NULL REFERENCES worklog_day(date),
-                occurred_at TEXT NOT NULL,
-                category TEXT NOT NULL,
-                action TEXT NOT NULL,
-                summary TEXT NOT NULL,
-                actor TEXT NOT NULL,
-                people_json TEXT NOT NULL,
-                details_json TEXT NOT NULL,
-                dedupe_key TEXT UNIQUE
-            );
-            CREATE INDEX IF NOT EXISTS worklog_event_date ON worklog_event(date, id);
-            CREATE TABLE IF NOT EXISTS worklog_revision (
-                date TEXT NOT NULL REFERENCES worklog_day(date),
-                revision INTEGER NOT NULL,
-                confirmed_at TEXT NOT NULL,
-                confirmed_by TEXT NOT NULL,
-                event_count INTEGER NOT NULL,
-                last_event_id INTEGER NOT NULL,
-                snapshot_json TEXT NOT NULL,
-                pdf BLOB NOT NULL,
-                PRIMARY KEY(date, revision)
-            );
-        ''')
+        db.executescript(SCHEMA)
         yield db
         db.commit()
     except Exception:

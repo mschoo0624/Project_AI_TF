@@ -2,3 +2,11 @@ __pycache__/
 *.py[cod]
 /project_ai_tf.db
 /worklogs.sqlite3*
+/db_backups/
+/travel_files/
+!/tests/conftest.py
+!/tests/test_travel_records.py
+!/tests/test_unit_schedules.py
+!/tests/test_demo_reset.py
+/unit_schedules.db
+/dev.db

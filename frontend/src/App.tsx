@@ -17,6 +17,14 @@ import MyPage from './features/mypage/MyPage'
 import DevAccountSwitcher from './features/mypage/DevAccountSwitcher'
 import type { Schedule, ScheduleColor } from './features/dashboard/scheduleStore'
 import './App.css'
+import UnitManagement from './features/unit/UnitManagement'
+import { unitTabs } from './features/unit/unitTabs'
+import type { UnitTabId } from './features/unit/unitTabs'
+import { useUnitSchedules, useViewedUnit } from './features/unit/useUnitSchedules'
+import { thisMonthKey } from './features/unit/dates'
+import { useTrainingEvents } from './features/unit/useTrainingEvents'
+import type { TrainingEvent } from './features/unit/useTrainingEvents'
+import type { UnitSchedule } from './features/unit/types'
 import ministryLogo from './assets/국방부 마크_컬러본.png'
 import { forecastThreshold } from './forecastThreshold'
 import ResourceManagement from './features/resource/ResourceManagement'
@@ -50,15 +58,12 @@ import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, touchActivity, apiBase, authentica
 
 
 const featurePages = [
-  { id: 'reserve', label: '부대관리', Component: EmptyReservePage },
+  { id: 'reserve', label: '부대관리', Component: UnitManagement },
   { id: 'resource', label: '자원관리', Component: ResourceManagement },
   { id: 'training', label: '교육훈련', Component: TrainingManagementPage },
   { id: 'worklog', label: '업무일지', Component: WorkLogManagement },
 ] as const
 
-function EmptyReservePage() {
-  return <section className="empty-reserve-page" aria-label="부대관리"><HomeForecastSection /></section>
-}
 type FeaturePageId = typeof featurePages[number]['id']
 type PageId = 'home' | FeaturePageId | 'mypage'
 type HomeDestination = PageId | 'resource:hold' | 'resource:prosecution' | 'resource:travel'
@@ -261,6 +266,7 @@ function App() {
   const [resourceLanding, setResourceLanding] = useState<ResourceTabId>('organization')
   const [trainingLanding, setTrainingLanding] = useState<TrainingTabId>('schedule')
   const [trainingScheduleFocus, setTrainingScheduleFocus] = useState<number | null>(null)
+  const [unitLanding, setUnitLanding] = useState<UnitTabId>('schedule')
   const [expandedMenus, setExpandedMenus] = useState<Set<FeaturePageId>>(() => new Set())
   const [chatOpen, setChatOpen] = useState(false)
   const [copilotView, setCopilotView] = useState<CopilotView | null>(null)
@@ -315,8 +321,14 @@ function App() {
       setResourceLanding('organization')
       if (destination === 'training') setTrainingScheduleFocus(null)
       if (destination === 'training') setTrainingLanding('schedule')
+      if (destination === 'reserve') setUnitLanding('schedule')
       setActivePage(destination)
     }
+  }
+  const openTrainingEvent = (scheduleId: number) => {
+    setTrainingScheduleFocus(scheduleId)
+    setTrainingLanding('schedule')
+    setActivePage('training')
   }
   const activeFeature = featurePages.find(page => page.id === activePage)
   const ActiveComponent = activeFeature?.Component
@@ -335,7 +347,7 @@ function App() {
           <Icon name="dashboard" size={20} />대시보드
         </button>
         {featurePages.map(page => {
-          const hasSubmenus = page.id === 'resource' || page.id === 'worklog' || page.id === 'training'
+          const hasSubmenus = page.id === 'reserve' || page.id === 'resource' || page.id === 'worklog' || page.id === 'training'
           const expanded = expandedMenus.has(page.id)
           return <div key={page.id} className="side-menu-group">
             <div className={`side-menu-row ${activePage === page.id ? 'active' : ''}`}>
@@ -345,7 +357,10 @@ function App() {
                 onClick={() => setExpandedMenus(current => { const next = new Set(current); if (next.has(page.id)) next.delete(page.id); else next.add(page.id); return next })}>{expanded ? '▲' : '▼'}</button>}
             </div>
             {hasSubmenus && <div id={`submenu-${page.id}`} className="side-submenu" hidden={!expanded}>
-              {page.id === 'resource' ? resourceTabs.map(tab => <button key={tab.id} type="button"
+              {page.id === 'reserve' ? unitTabs.map(tab => <button key={tab.id} type="button"
+                aria-current={activePage === 'reserve' && unitLanding === tab.id ? 'page' : undefined}
+                onClick={() => { setUnitLanding(tab.id); setActivePage('reserve') }}>{tab.label}</button>)
+                : page.id === 'resource' ? resourceTabs.map(tab => <button key={tab.id} type="button"
                 aria-current={activePage === 'resource' && resourceLanding === tab.id ? 'page' : undefined}
                 onClick={() => { setResourceLanding(tab.id); setActivePage('resource') }}>{tab.label}</button>)
 
@@ -363,12 +378,13 @@ function App() {
       <main className="workspace">
         <div className="workspace-content">
           {activePage === 'home'
-            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} />
+            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} />
             : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={setResourceLanding}
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />
-  : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
+            : activePage === 'reserve' ? <UnitManagement key={readAuth()?.user.username ?? ''} selectedTab={unitLanding} onTabChange={setUnitLanding} forecast={<HomeForecastSection />} onOpenTraining={openTrainingEvent} />
+            : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
             : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void logoutSession()} onGoWorklog={() => navigate('worklog')} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
         </div>
@@ -383,7 +399,7 @@ function App() {
 
 const weekdayLabels = ['일', '월', '화', '수', '목', '금', '토']
 
-function MiniCalendar({ schedules, todos, onPickDate }: { schedules: Schedule[]; todos: Todo[]; onPickDate: (date: string) => void }) {
+function MiniCalendar({ schedules, unitSchedules, trainingEvents, todos, onPickDate }: { schedules: Schedule[]; unitSchedules: UnitSchedule[]; trainingEvents: TrainingEvent[]; todos: Todo[]; onPickDate: (date: string) => void }) {
   const [today] = useState(() => new Date())
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1))
   const year = cursor.getFullYear()
@@ -405,15 +421,19 @@ function MiniCalendar({ schedules, todos, onPickDate }: { schedules: Schedule[];
         const key = toKey(d)
         const items = schedules.filter(s => s.date === key)
         const dueTodos = todos.filter(todo => todo.due === key && !todo.done)
-        const titles = [...items.map(s => s.title), ...dueTodos.map(todo => `할 일: ${todo.title}`)]
+        const unitItems = unitSchedules.filter(s => s.date === key)
+        const trainingItems = trainingEvents.filter(event => event.dates.includes(key))
+        const titles = [...items.map(s => s.title), ...unitItems.map(s => `부대: ${s.title}`), ...trainingItems.map(event => `훈련: ${event.title}`), ...dueTodos.map(todo => `할 일: ${todo.title}`)]
         return <button type="button" key={d.getTime()} role="gridcell"
           className={`${dayClass(d)}${titles.length ? ' has-schedule' : ''}`}
           aria-current={isToday(d) ? 'date' : undefined}
-          aria-label={`${d.getMonth() + 1}월 ${d.getDate()}일${items.length ? `, 일정 ${items.length}건` : ''}${dueTodos.length ? `, 할 일 ${dueTodos.length}건` : ''}, 일정 추가`}
+          aria-label={`${d.getMonth() + 1}월 ${d.getDate()}일${items.length ? `, 일정 ${items.length}건` : ''}${unitItems.length ? `, 부대 일정 ${unitItems.length}건` : ''}${trainingItems.length ? `, 교육훈련 ${trainingItems.length}건` : ''}${dueTodos.length ? `, 할 일 ${dueTodos.length}건` : ''}, 일정 추가`}
           title={titles.length ? titles.join('\n') : `${key} 일정 추가`}
           onClick={() => onPickDate(key)}><span>{d.getDate()}</span>
           {titles.length > 0 && <span className="home-calendar-dots" aria-hidden="true">
             {scheduleColorOrder.filter(color => items.some(item => item.color === color)).map(color => <i key={color} style={{ background: scheduleColors[color].color }} />)}
+            {unitItems.length > 0 && <i className="is-unit" />}
+            {trainingItems.length > 0 && <i className="is-training" />}
             {dueTodos.length > 0 && <i className="is-todo" />}
           </span>}
         </button>
@@ -422,7 +442,8 @@ function MiniCalendar({ schedules, todos, onPickDate }: { schedules: Schedule[];
   </section>
 }
 
-function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
+function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, startEditing }: {
+  onOpenTraining: (scheduleId: number) => void
   startEditing: boolean
   onNavigate: (page: HomeDestination) => void
   contactAlerts: { id: number; title: string; time: string }[]
@@ -469,6 +490,9 @@ function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
   }, [])
   const [schedules, setSchedules] = useSchedules(readAuth()?.user.username ?? 'guest')
   const [todos] = useTodos(readAuth()?.user.username ?? 'guest')
+  const { unitCode: viewedUnit } = useViewedUnit()
+  const { schedules: unitSchedules, error: unitScheduleError } = useUnitSchedules(viewedUnit)
+  const { events: trainingEvents, error: trainingEventError } = useTrainingEvents()
   const [selectedSchedule, setSelectedSchedule] = useState<number | null>(null)
   const [editingSchedule, setEditingSchedule] = useState<number | 'new' | null>(null)
   const [draftDate, setDraftDate] = useState('')
@@ -647,7 +671,7 @@ function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
     </section>
     </>,
     search: <PersonQuickSearch />,
-    calendar: <MiniCalendar schedules={schedules} todos={todos} onPickDate={pickScheduleDate} />,
+    calendar: <MiniCalendar schedules={schedules} unitSchedules={unitSchedules} trainingEvents={trainingEvents} todos={todos} onPickDate={pickScheduleDate} />,
     schedule: <>
       <section className="home-schedule-card" aria-label="주요 일정">
         <div className="home-schedule-toolbar">
@@ -661,7 +685,25 @@ function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
         </div>
         {showScheduleInfo && <p className="home-schedule-info">일정은 이 브라우저에 아이디별로 저장되며 서버에는 저장되지 않습니다.</p>}
         {showScheduleList && <div className="home-schedule-list">
-          {[...schedules].sort((x, y) => x.date.localeCompare(y.date)).map(schedule =>
+          {[
+            ...schedules.map(personal => ({ date: personal.date, personal, unit: null, training: null })),
+            ...unitSchedules.filter(unit => unit.date >= thisMonthKey()).map(unit => ({ date: unit.date, personal: null, unit, training: null })),
+            ...trainingEvents.filter(training => training.dates[training.dates.length - 1] >= thisMonthKey())
+              .map(training => ({ date: training.dates[0], personal: null, unit: null, training })),
+          ].sort((x, y) => x.date.localeCompare(y.date)).map(({ personal: schedule, unit, training }) => training
+            ? <div className="home-schedule-row" key={`training-${training.scheduleId}`}>
+              <button type="button" className="home-schedule-select" title={`${training.typeLabel} — 교육훈련에서 열기`} onClick={() => onOpenTraining(training.scheduleId)}>
+                <span className="home-dot" style={{ background: '#7c5cd6' }} />{formatScheduleDate(training.dates[0])} <b className="home-schedule-training">[훈련]</b> {training.title}
+              </button>
+            </div>
+            : unit
+            // 부대 일정은 여기서는 보기만 하고, 누르면 부대관리 › 부대 일정으로 이동합니다.
+            ? <div className="home-schedule-row" key={`unit-${unit.id}`}>
+              <button type="button" className="home-schedule-select" title={`${unit.source} · ${unit.status} — 부대 일정으로 이동`} onClick={() => onNavigate('reserve')}>
+                <span className="home-dot" style={{ background: unit.source === '상급부대' ? '#2670ed' : '#0d9488' }} />{formatScheduleDate(unit.date)} <b className="home-schedule-unit">[부대]</b> {unit.title}
+              </button>
+            </div>
+            : schedule &&
             <div className={`home-schedule-row ${selectedSchedule === schedule.id ? 'selected' : ''}`} key={schedule.id}>
               <button type="button" className="home-schedule-select" onClick={() => setSelectedSchedule(selectedSchedule === schedule.id ? null : schedule.id)} aria-pressed={selectedSchedule === schedule.id}>
                 <span className="home-dot" style={{ background: scheduleColors[schedule.color].color }} />{formatScheduleDate(schedule.date)} {schedule.title}
@@ -669,7 +711,9 @@ function Home({ onNavigate, contactAlerts, onOpenMessenger, startEditing }: {
               <button type="button" className="home-schedule-edit" title="일정 수정" aria-label={`${formatScheduleDate(schedule.date)} ${schedule.title} 수정`} onClick={() => editSchedule(schedule)}><Icon name="edit" size={18} /></button>
             </div>
           )}
-          {schedules.length === 0 && <p className="home-schedule-empty">예시 일정이 없습니다.</p>}
+          {unitScheduleError && <p className="home-data-note" role="alert">{unitScheduleError}</p>}
+          {trainingEventError && <p className="home-data-note" role="alert">{trainingEventError}</p>}
+          {schedules.length === 0 && unitSchedules.length === 0 && trainingEvents.length === 0 && <p className="home-schedule-empty">예시 일정이 없습니다.</p>}
         </div>}
         {editingSchedule !== null && <form className="home-schedule-form" onSubmit={saveSchedule}>
           <input type="date" aria-label="날짜" value={draftDate} onChange={e => setDraftDate(e.target.value)} required />

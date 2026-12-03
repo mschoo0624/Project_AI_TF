@@ -116,7 +116,7 @@ JSON 스키마로 출력을 제한하고, 형식·근거 검증이 실패한 항
 - `GET /submissions/{id}/pages/{page}/image`: 원본 페이지 PNG. pdfplumber의 기존 렌더링 의존성을 사용하며, 원본 PDF 좌표에 맞춰 프런트엔드에서 근거 영역을 표시한다.
 - 발병일·발급기관·의사 정보는 필드 명세의 `extraction: layout`에 따라 PDF 표/라벨에서 직접 읽는다. Qwen 요청 항목에는 포함하지 않는다. 명확하지 않은 값은 미확인으로 남긴다.
 - `POST /submissions/{id}/request-confirmation`: 확인요청 의견 저장. 외부 알림 발송은 하지 않는다.
-- 저장 위치: `classifier_agent/data/`의 SQLite 및 PDF. `CLASSIFIER_DATA_DIR`로 변경 가능하며 Git에서 제외된다.
+- 저장 위치: 제출 기록은 업무 DB(`backend/project_ai_tf.db`)의 `submissions` 테이블, 원본 PDF는 `classifier_agent/data/`에 저장한다. PDF 폴더는 `CLASSIFIER_DATA_DIR`, 제출 기록 DB는 `CLASSIFIER_DB_PATH`(테스트용)로 변경할 수 있으며 PDF는 Git에서 제외된다.
   `/extract-pdf`는 기존처럼 임시 처리이며 `/submissions`만 영구 저장한다.
 
 분석할 PDF는 현재 업로드 API에 직접 제출한다. 분석은 해당 PDF와 지정한 신청 유형을 사용한다.

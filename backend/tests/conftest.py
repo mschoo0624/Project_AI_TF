@@ -17,3 +17,10 @@ def block_live_http(monkeypatch):
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", reject)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", reject_async)
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", reject)
+
+
+@pytest.fixture(autouse=True)
+def isolated_shared_stores(tmp_path, monkeypatch):
+    """Worklog and classifier stores default to the real business DB; keep tests off it."""
+    monkeypatch.setenv('WORKLOG_DB_PATH', str(tmp_path / 'worklog-store.sqlite3'))
+    monkeypatch.setenv('CLASSIFIER_DB_PATH', str(tmp_path / 'classifier-store.sqlite3'))

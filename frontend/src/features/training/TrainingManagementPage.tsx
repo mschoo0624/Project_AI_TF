@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { apiBase, authenticatedFetch } from './auth'
 import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours } from './trainingHours.mjs'
+import { MonthCalendar, MonthList, PageHeading, SummaryCards } from '../unit/ScheduleBoard'
+import type { CalendarEvent, ListItem } from '../unit/ScheduleBoard'
 import './TrainingManagementPage.css'
 
 type Session = { id: number; day_number: number; session_date: string; credited_hours: number }
@@ -215,10 +217,10 @@ export default function TrainingManagementPage({
   const closeAssignment = () => { setAssignmentModalId(null); if (tab === 'assignment') setTab('schedule') }
 
   return <main className="training-workspace">
-    <header className="training-workspace-heading">
+    {activeTab !== 'schedule' && <header className="training-workspace-heading">
       <div><p>TRAINING OPERATIONS</p><h1>교육훈련</h1></div>
       <span>인증 사용 안 함</span>
-    </header>
+    </header>}
       <nav className="training-workspace-tabs" aria-label="교육훈련 구분">
         {([['schedule', '훈련일정'], ['results', '훈련결과']] as const).map(([id, label]) =>
           <button type="button" key={id} className={activeTab === id ? 'is-active' : ''} aria-current={activeTab === id ? 'page' : undefined} onClick={() => { setTab(id); setError(''); setMessage('') }}>{label}</button>)}
@@ -251,7 +253,6 @@ export default function TrainingManagementPage({
   </main>
 }
 
-const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토']
 const TRAINING_TYPE_OPTIONS = ['동원훈련Ⅱ형', '동원훈련Ⅰ형', '기본훈련', '작계훈련(전·후반기)', '학생예비군']
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
@@ -388,7 +389,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
   onFocusHandled?: () => void
 }) {
   const today = toIsoDate(new Date())
-  const [cursor, setCursor] = useState(() => { const now = new Date(); return { year: now.getFullYear(), month: now.getMonth() } })
+  const [cursor, setCursor] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1))
   const [view, setView] = useState<'calendar' | 'list'>('calendar')
   const [detailId, setDetailId] = useState<number | null>(null)
   const [form, setForm] = useState<{ schedule: Schedule | null; date?: string } | null>(null)
@@ -406,7 +407,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
     const firstDate = focusTarget.sessions[0]?.session_date
     if (firstDate) {
       const parsed = new Date(`${firstDate.slice(0, 10)}T12:00:00`)
-      setCursor({ year: parsed.getFullYear(), month: parsed.getMonth() })
+      setCursor(new Date(parsed.getFullYear(), parsed.getMonth(), 1))
     }
     setView('calendar')
     setDetailId(focusTarget.id)
@@ -424,23 +425,11 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
     return map
   }, [schedules])
 
-  const cells = useMemo(() => {
-    const offset = new Date(cursor.year, cursor.month, 1).getDay()
-    const dayCount = new Date(cursor.year, cursor.month + 1, 0).getDate()
-    const weeks = Math.ceil((offset + dayCount) / 7)
-    return Array.from({ length: weeks * 7 }, (_, index) => new Date(cursor.year, cursor.month, 1 - offset + index))
-  }, [cursor])
-
-  const monthScheduleCount = useMemo(() => schedules.filter(schedule => schedule.sessions.some(session => {
-    const date = new Date(`${session.session_date.slice(0, 10)}T12:00:00`)
-    return date.getFullYear() === cursor.year && date.getMonth() === cursor.month
-  })).length, [schedules, cursor])
-
-  const moveMonth = (delta: number) => setCursor(current => {
-    const next = new Date(current.year, current.month + delta, 1)
-    return { year: next.getFullYear(), month: next.getMonth() }
-  })
-  const goToday = () => { const now = new Date(); setCursor({ year: now.getFullYear(), month: now.getMonth() }) }
+  const inMonth = (schedule: Schedule, key: string) => schedule.sessions.some(session => session.session_date.startsWith(key))
+  const thisMonth = today.slice(0, 7)
+  const shownMonth = toIsoDate(cursor).slice(0, 7)
+  const thisMonthSchedules = schedules.filter(schedule => inMonth(schedule, thisMonth))
+  const countStatus = (status: string) => thisMonthSchedules.filter(schedule => schedule.status === status).length
 
   const detail = schedules.find(schedule => schedule.id === detailId) ?? null
 
@@ -475,62 +464,59 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
     onCreated()
   }
 
-  return <section className="training-section training-calendar-section">
-    <header className="training-calendar-header">
-      <div className="training-calendar-title">
-        <button type="button" aria-label="이전 달" onClick={() => moveMonth(-1)}>‹</button>
-        <h2>{cursor.year}년 {cursor.month + 1}월</h2>
-        <button type="button" aria-label="다음 달" onClick={() => moveMonth(1)}>›</button>
-        <button type="button" className="training-calendar-today" onClick={goToday}>오늘</button>
-        <span>이번 달 {monthScheduleCount}건 · 전체 {schedules.length}건</span>
-      </div>
-      <div className="training-calendar-tools">
-        <div className="training-calendar-legend" aria-label="일정 상태 범례">
-          <span className="is-scheduled">예정</span><span className="is-completed">완료</span><span className="is-canceled">취소</span>
+  const eventsOn = (key: string): CalendarEvent[] => (eventsByDate.get(key) ?? []).map(({ schedule, index }) => {
+    const days = schedule.sessions.length > 1 ? ` · ${index + 1}/${schedule.sessions.length}일차` : ''
+    return {
+      key: `${schedule.id}-${index}`, title: schedule.title, detail: `${scheduleTypeLabel(schedule)}${days}`,
+      tooltip: `${schedule.title} · ${scheduleTypeLabel(schedule)}${days || ' · 1일'}`, className: scheduleStatusClass(schedule.status),
+      onClick: () => openDetail(schedule.id),
+    }
+  })
+  const listItems: ListItem[] = schedules.filter(schedule => inMonth(schedule, shownMonth)).map(schedule => {
+    const first = schedule.sessions[0]?.session_date ?? ''
+    const last = schedule.sessions.at(-1)?.session_date ?? first
+    return {
+      key: String(schedule.id),
+      date: schedule.sessions.find(session => session.session_date.startsWith(shownMonth))?.session_date ?? first,
+      title: schedule.title,
+      badges: [
+        { label: schedule.training_type, tone: 'purple' },
+        { label: scheduleStatusLabel(schedule.status), tone: schedule.status === 'scheduled' ? 'blue' : schedule.status === 'completed' ? 'green' : '' },
+      ],
+      detail: `${schedule.service_year}년차${isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}${schedule.sessions.length > 1 ? ` · ${first}~${last}` : ''}`,
+      onClick: () => openDetail(schedule.id),
+    }
+  }).sort((a, b) => a.date.localeCompare(b.date))
+
+  return <>
+    <div className="sb">
+      <PageHeading section="교육훈련" title="훈련일정" action={<div className="unit-heading-actions">
+        <div className="sb-views" role="group" aria-label="보기 방식">
+          <button type="button" className={`unit-filter ${view === 'calendar' ? 'is-active' : ''}`} aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}>달력</button>
+          <button type="button" className={`unit-filter ${view === 'list' ? 'is-active' : ''}`} aria-pressed={view === 'list'} onClick={() => setView('list')}>전체 목록</button>
         </div>
-        <div className="training-calendar-views" role="group" aria-label="보기 방식">
-          <button type="button" className={view === 'calendar' ? 'is-active' : ''} aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}>달력</button>
-          <button type="button" className={view === 'list' ? 'is-active' : ''} aria-pressed={view === 'list'} onClick={() => setView('list')}>목록</button>
-        </div>
-        <button type="button" className="training-primary" disabled={!canWrite} onClick={() => setForm({ schedule: null })}>+ 훈련일정 등록</button>
-      </div>
-    </header>
+        {canWrite && <button type="button" className="rm-btn rm-btn-primary" onClick={() => setForm({ schedule: null })}>+ 훈련일정 등록</button>}
+      </div>} />
+      <SummaryCards cards={[
+        { label: '이번 달 훈련', value: thisMonthSchedules.length, detail: `전체 ${schedules.length}건`, icon: '▦', tone: 'blue' },
+        { label: '예정', value: countStatus('scheduled'), detail: '이번 달 예정', icon: '▲', tone: 'orange' },
+        { label: '완료', value: countStatus('completed'), detail: '이번 달 완료', icon: '✓', tone: 'green' },
+        { label: '취소', value: countStatus('canceled'), detail: '이번 달 취소', icon: '×', tone: 'red' },
+      ]} />
+    </div>
     {!canWrite && <p className="training-note">일정 등록은 scheduler 권한이 필요합니다.</p>}
     {lifecycleError && !detail && <p className="training-message is-error" role="alert">{lifecycleError}</p>}
     {lifecycleMessage && <p className="training-message" role="status">{lifecycleMessage}</p>}
 
     {view === 'calendar'
-      ? <div className="training-calendar" role="grid" aria-label={`${cursor.year}년 ${cursor.month + 1}월 훈련일정`}>
-        <div className="training-calendar-weekdays" role="row">
-          {WEEKDAY_LABELS.map((label, index) => <span key={label} role="columnheader" className={index === 0 ? 'is-sun' : index === 6 ? 'is-sat' : undefined}>{label}</span>)}
-        </div>
-        <div className="training-calendar-grid">
-          {cells.map(date => {
-            const iso = toIsoDate(date)
-            const inMonth = date.getMonth() === cursor.month
-            const events = eventsByDate.get(iso) ?? []
-            return <div key={iso} role="gridcell"
-              className={`training-calendar-cell${inMonth ? '' : ' is-outside'}${iso === today ? ' is-today' : ''}${date.getDay() === 0 ? ' is-sun' : date.getDay() === 6 ? ' is-sat' : ''}`}
-              onClick={() => { if (canWrite) setForm({ schedule: null, date: iso }) }}>
-              <div className="training-calendar-daybar">
-                <span className="training-calendar-daynum">{date.getDate()}</span>
-                <button type="button" className="training-calendar-add" aria-label={`${iso} 훈련일정 등록`} disabled={!canWrite}
-                  onClick={event => { event.stopPropagation(); setForm({ schedule: null, date: iso }) }}>＋</button>
-              </div>
-              <div className="training-calendar-events">
-                {events.map(({ schedule, index }) => <button key={`${schedule.id}-${index}`} type="button"
-                  className={`training-calendar-event ${scheduleStatusClass(schedule.status)}`}
-                  title={`${schedule.title} · ${scheduleTypeLabel(schedule)} · ${schedule.sessions.length > 1 ? `${index + 1}/${schedule.sessions.length}일차` : '1일'}`}
-                  onClick={event => { event.stopPropagation(); openDetail(schedule.id) }}>
-                  <strong>{schedule.title}</strong>
-                  <small>{scheduleTypeLabel(schedule)}{schedule.sessions.length > 1 ? ` · ${index + 1}/${schedule.sessions.length}일차` : ''}</small>
-                </button>)}
-              </div>
-            </div>
-          })}
-        </div>
+      ? <div className="sb unit-schedule-layout">
+        <MonthCalendar cursor={cursor} onCursorChange={setCursor} eventsOn={eventsOn} addLabel="훈련일정 등록"
+          onAddDate={canWrite ? date => setForm({ schedule: null, date }) : undefined}
+          legend={[{ label: '예정', color: '#2670ed' }, { label: '완료', color: '#2f9e63' }, { label: '취소', color: '#9aa3b2' }]} />
+        <MonthList title={`${shownMonth === thisMonth ? '이번 달' : `${cursor.getMonth() + 1}월`} 훈련 목록`} items={listItems}
+          empty="등록된 훈련이 없습니다." note="훈련 일정은 부대 일정과 대시보드에도 표시됩니다." />
       </div>
-      : schedules.length === 0
+      : <section className="training-section training-list-section">{schedules.length === 0
         ? <p className="training-note">등록된 일정이 없습니다.</p>
         : <div className="training-table-wrap"><table><thead><tr><th>행사</th><th>훈련</th><th>연차·차수</th><th>기간</th><th>세션</th><th>상태</th><th>관리</th></tr></thead><tbody>{schedules.map(schedule => <tr key={schedule.id} id={`training-schedule-${schedule.id}`}>
           <td>{schedule.title}</td><td>{schedule.training_type}</td>
@@ -538,7 +524,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
           <td>{schedule.sessions[0]?.session_date} - {schedule.sessions.at(-1)?.session_date}</td><td>{schedule.sessions.length}일</td>
           <td><span className={`training-status-pill ${scheduleStatusClass(schedule.status)}`}>{scheduleStatusLabel(schedule.status)}</span></td>
           <td className="training-schedule-actions"><button type="button" onClick={() => openDetail(schedule.id)}>상세·관리</button></td>
-        </tr>)}</tbody></table></div>}
+        </tr>)}</tbody></table></div>}</section>}
 
     {detail && (() => {
       const lastSessionDate = detail.sessions.at(-1)?.session_date
@@ -573,7 +559,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
 
     {form && <ScheduleFormModal key={form.schedule?.id ?? `new-${form.date ?? ''}`} schedule={form.schedule} initialDate={form.date}
       canWrite={canWrite} onClose={() => setForm(null)} onSaved={afterSave} />}
-  </section>
+  </>
 }
 
 function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialScheduleId, lockSchedule = false }: { schedules: Schedule[]; people: Person[]; canWrite: boolean; onAssigned: () => void; initialScheduleId?: string; lockSchedule?: boolean }) {

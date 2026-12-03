@@ -12,12 +12,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from user.app.copilot.approvals import PendingPostponementsArgs, list_pending_postponements
+from user.app.copilot.briefing import TodoArgs, show_todo
 from user.app.copilot.changes import ChangedPeopleArgs, list_changed_people
+from user.app.copilot.decisions import (
+	DecideArgs, DecideTransferArgs, PendingTransfersArgs, list_pending_transfers,
+	propose_postponement_decision, propose_transfer_decision,
+)
 from user.app.copilot.exports import ExportArgs, export_list
+from user.app.copilot.work_log import WorkLogArgs, summarize_work
+from user.app.copilot.prosecution import (
+	ProsecutionDocumentsArgs, ProsecutionPersonArgs, list_prosecution_documents,
+	propose_prosecution_draft, show_prosecution_basis,
+)
 from user.app.copilot.report import StatusReportArgs, draft_status_report
 from user.app.copilot.common import TRANSFER_REGISTRATION, Tool, ToolResult, josa, squad_label
 from user.app.copilot.filters import PersonFilter, resolve_people
-from user.app.copilot.schemas import PlannedAssignment, Proposal, SquadOption, UiAction
+from user.app.copilot.schemas import PlannedAssignment, Proposal, SquadOption, Suggestion, UiAction
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
@@ -42,6 +52,24 @@ def _roster(label: str, ids: list[str]) -> list[UiAction]:
 	return [UiAction(type="navigate", tab="roster", subtab="people"),
 		UiAction(type="filter", tab="roster", label=label, ids=ids)]
 
+LISTED = 10   # 답변에 이름을 보여 주는 최대 인원
+ACT_ON = 3    # 사람별 후속 작업 버튼을 붙이는 최대 인원
+
+
+def _listing(people: list[Person], detail: dict[str, str] | None = None) -> str:
+	"""답변에 붙는 사람 목록. 누구인지 알아야 다음 작업을 이어 갈 수 있다."""
+	lines = [f"· {person.name}({person.military_number}) {person.branch} {person.rank or ''}".rstrip()
+		+ (f" — {detail[person.military_number]}" if detail and detail.get(person.military_number) else "") for person in people[:LISTED]]
+	more = f"\n외 {len(people) - LISTED}명은 인원 목록에서 볼 수 있어요." if len(people) > LISTED else ""
+	return "\n" + "\n".join(lines) + more
+
+
+def _next_steps(people: list[Person]) -> list[Suggestion]:
+	"""결과를 보고 바로 이어 갈 일: 사람별 정보, 명단 엑셀."""
+	steps = [Suggestion(label=f"{person.name} 정보", prompt=f"{person.military_number} 정보 보여줘") for person in people[:ACT_ON]]
+	return [*steps, Suggestion(label="이 명단 엑셀로", prompt="이 명단 엑셀로 줘")] if people else []
+
+
 # 명단 검색
 def search_members(db: Session, args: SearchMembersArgs) -> ToolResult:
 	resolved = resolve_people(db, args) # 대상 인원 찾기
@@ -63,7 +91,8 @@ def search_members(db: Session, args: SearchMembersArgs) -> ToolResult:
 			counts[reason] = counts.get(reason, 0) + 1
 		detail = ", ".join(f"{reason} {count}명" for reason, count in sorted(counts.items(), key=lambda pair: -pair[1]))
 		return ToolResult(" ".join([*notes, f"{title}{josa(title, '은', '는')} {len(people)}명이에요. 사유: {detail}. "
-			"편성인원목록에 필터를 걸었어요."]), _roster(title, ids), conditions=chips)
+			"편성인원목록에 필터를 걸었어요."]) + _listing(people, resolved.reasons), _roster(title, ids), conditions=chips,
+			suggestions=_next_steps(people))
 
 	if condition.training == "shortfall":
 		title = f"{label} 교육 미달자".strip()
@@ -75,15 +104,19 @@ def search_members(db: Session, args: SearchMembersArgs) -> ToolResult:
 			f"{title}{josa(title, '은', '는')} {len(people)}명이에요. 남은 시간 합계 {sum(item.remaining for item in hours)}시간, "
 			f"올해 한 시간도 못 채운 인원 {sum(item.completed == 0 for item in hours)}명, "
 			f"지난 연차 미이수가 이월된 인원 {sum(item.carryover > 0 for item in hours)}명. "
-			"남은 시간이 많은 순으로 편성인원목록에 필터를 걸었어요."]), _roster(title, ids), conditions=chips)
+			"남은 시간이 많은 순으로 편성인원목록에 필터를 걸었어요."]) + _listing(
+				people, {number: f"{resolved.hours[number].remaining}시간 남음" for number in ids}),
+			_roster(title, ids), conditions=chips, suggestions=_next_steps(people))
 
 	label = label or "전체 인원"
 	if not people:
 		return ToolResult(" ".join([*notes, f"{label} 조건에 맞는 인원이 없어요."]), conditions=chips)
 	return ToolResult(
-		" ".join([*notes, f"{label}{josa(label, '은', '는')} {len(people)}명이에요. 편성인원목록에 이 조건으로 필터를 걸었어요."]),
+		" ".join([*notes, f"{label}{josa(label, '은', '는')} {len(people)}명이에요. 편성인원목록에 이 조건으로 필터를 걸었어요."])
+		+ _listing(people),
 		_roster(label, ids),
 		conditions=chips,
+		suggestions=_next_steps(people),
 	)
 
 
@@ -549,6 +582,13 @@ TOOLS: dict[str, Tool] = {
 			run=draft_status_report,
 		),
 		Tool(
+			name="show_todo",
+			description="오늘 확인하거나 처리해야 할 일(할 일 목록)을 물을 때 사용. 예: 오늘 확인할 일 말해줘, 뭐부터 해야 해?",
+			args_model=TodoArgs,
+			kind="조회",
+			run=show_todo,
+		),
+		Tool(
 			name="list_changed_people",
 			description="오늘·어제·이번 주에 수정(편성 변경·훈련 기록 수정)된 인원을 보고 싶을 때 사용. 예: 오늘 수정한 인원 보여줘",
 			args_model=ChangedPeopleArgs,
@@ -568,6 +608,55 @@ TOOLS: dict[str, Tool] = {
 			args_model=PersonSummaryArgs,
 			kind="조회",
 			run=person_summary,
+		),
+		Tool(
+			name="summarize_work",
+			description="오늘·어제·이번 주에 처리한 업무(편성·결재·훈련 기록·일정 등)를 종류별로 정리해 달라고 할 때 사용. 예: 오늘 처리한 업무 정리해줘",
+			args_model=WorkLogArgs,
+			kind="조회",
+			run=summarize_work,
+		),
+		Tool(
+			name="propose_postponement_decision",
+			description="결재 대기 보류·연기 신청을 승인·반려하거나, 이미 승인한 것을 취소해 달라고 할 때 사용. 예: 정태윤 연기 승인해줘, 서류 충족한 신청 승인해줘",
+			args_model=DecideArgs,
+			kind="제안",
+			run=propose_postponement_decision,
+		),
+		Tool(
+			name="list_pending_transfers",
+			description="전입 확인 대기 중인 신청 목록을 보고 싶을 때 사용. 예: 전입 확인 대기 인원 보여줘, 전입 신청 목록",
+			args_model=PendingTransfersArgs,
+			kind="조회",
+			run=list_pending_transfers,
+		),
+		Tool(
+			name="propose_transfer_decision",
+			description="전입 신청을 확정(등록)하거나 반려해 달라고 할 때 사용. 예: 홍길동 전입 확정해줘",
+			args_model=DecideTransferArgs,
+			kind="제안",
+			run=propose_transfer_decision,
+		),
+		Tool(
+			name="show_prosecution_basis",
+			description="고발장을 쓰기 위한 근거(고발 검토 사유, 근거가 되는 불참 훈련의 날짜·차수)를 보고 싶을 때 사용. 예: 정태윤 고발장 작성 근거 보여줘",
+			args_model=ProsecutionPersonArgs,
+			kind="조회",
+			run=show_prosecution_basis,
+		),
+		Tool(
+			name="list_prosecution_documents",
+			description="이미 저장된 고발장 목록을 보고 싶을 때 사용. 예: 저장된 고발장 목록 보여줘",
+			args_model=ProsecutionDocumentsArgs,
+			kind="조회",
+			run=list_prosecution_documents,
+		),
+		Tool(
+			name="propose_prosecution_draft",
+			description="고발 검토 대상자의 고발장 초안을 만들어 저장해 달라고 할 때 사용. 예: 정태윤 고발장 초안 만들어줘",
+			args_model=ProsecutionPersonArgs,
+			kind="제안",
+			run=propose_prosecution_draft,
 		),
 		Tool(
 			name="check_data_issues",

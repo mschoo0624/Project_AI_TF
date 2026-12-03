@@ -50,6 +50,15 @@ class PlannedAssignment(BaseModel):
 	squad_name: str
 
 
+class PlannedDecision(BaseModel):
+	"""결재 제안의 한 건: 보류·연기 신청 또는 전입 신청."""
+
+	id: int
+	person_id: str
+	name: str
+	label: str
+
+
 class Proposal(BaseModel):
 	"""Approval card. On approval the frontend calls POST /copilot/apply.
 
@@ -60,8 +69,10 @@ class Proposal(BaseModel):
 	Copilot never adds squads; squads are created by hand on the organization screen.
 	"""
 
-	kind: Literal["assign_squad", "assign_bulk", "release", "move"]
+	kind: Literal["assign_squad", "assign_bulk", "release", "move", "decide_postponement", "decide_transfer", "draft_prosecution"]
 	title: str
+	decision: Literal["approve", "reject", "revoke"] | None = None  # 결재 제안: 승인·반려·승인 취소
+	decisions: list[PlannedDecision] = Field(default_factory=list)
 	person_id: str | None = None
 	options: list[SquadOption] = Field(default_factory=list)
 	assignments: list[PlannedAssignment] = Field(default_factory=list)
@@ -76,11 +87,19 @@ class Download(BaseModel):
 	rows: int
 
 
+class Suggestion(BaseModel):
+	"""답변 아래에 붙는 "이어서 할 수 있는 일". 누르면 prompt를 그대로 보낸다(새 권한 없이 같은 질문 경로를 탄다)."""
+
+	label: str
+	prompt: str
+
+
 class ChatResponse(BaseModel):
 	message: str
 	ui_actions: list[UiAction] = Field(default_factory=list)
 	proposal: Proposal | None = None
 	download: Download | None = None
+	suggestions: list[Suggestion] = Field(default_factory=list)
 	conditions: list[str] = Field(default_factory=list, description="적용한 조건. 화면에 칩으로 보인다.")
 	unparsed: list[str] = Field(default_factory=list, description="규칙이 이해하지 못한 말")
 	tool: str | None = None
@@ -97,7 +116,9 @@ class AssignmentSelection(BaseModel):
 class ApplyRequest(BaseModel):
 	"""What the user approved on a proposal card."""
 
-	kind: Literal["assign_squad", "assign_bulk", "release", "move"]
+	kind: Literal["assign_squad", "assign_bulk", "release", "move", "decide_postponement", "decide_transfer", "draft_prosecution"]
+	decision: Literal["approve", "reject", "revoke"] | None = None
+	decision_ids: list[int] = Field(default_factory=list, max_length=500)
 	trace_id: str | None = Field(default=None, max_length=32)
 	assignments: list[AssignmentSelection] = Field(default_factory=list, max_length=2000)
 	person_ids: list[str] = Field(default_factory=list, max_length=2000)

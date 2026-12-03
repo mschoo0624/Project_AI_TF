@@ -50,6 +50,12 @@ export default function ResourceManagement(
   const refreshResourceData = () => setRevision(value => value + 1)
 
   useEffect(() => {
+    const refresh = () => setRevision(value => value + 1)
+    window.addEventListener('review-data-changed', refresh)
+    return () => window.removeEventListener('review-data-changed', refresh)
+  }, [])
+
+  useEffect(() => {
     const controller = new AbortController()
     fetch(`${API_BASE}/transfers`, { signal: controller.signal })
       .then(async response => {
@@ -104,7 +110,7 @@ export default function ResourceManagement(
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
       <ReviewManagement active={activeTab === 'hold'} />
     </div>
-    <div className="rm-tab-pane" hidden={activeTab !== 'travel'}><TravelManagementPage /></div>
+    <div className="rm-tab-pane" hidden={activeTab !== 'travel'}><TravelManagementPage active={activeTab === 'travel'} revision={revision} onDataChanged={refreshResourceData} /></div>
     <div id="resource-prosecution" className="rm-tab-pane" hidden={activeTab !== 'prosecution'}>
       <ProsecutionPage revision={revision} />
     </div>

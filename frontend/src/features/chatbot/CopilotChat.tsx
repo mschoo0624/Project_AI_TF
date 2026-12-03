@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import Mascot from './Mascot'
+import TodoBar from './TodoBar'
+import { refreshTodo } from './todoStore'
 import { useStickToBottom } from './useStickToBottom'
 
 // 업무 Copilot (main app /copilot/chat). Copilot은 조회·제안만 하고,
@@ -26,9 +28,12 @@ export type CopilotAction = {
 
 type SquadOption = { squad_id: number; squad_name: string; current_count: number; reason: string }
 type PlannedAssignment = { person_id: string; name: string; squad_id: number; squad_name: string }
+type PlannedDecision = { id: number; person_id: string; name: string; label: string }
 type Proposal = {
-  kind: 'assign_squad' | 'assign_bulk' | 'release' | 'move'
+  kind: 'assign_squad' | 'assign_bulk' | 'release' | 'move' | 'decide_postponement' | 'decide_transfer' | 'draft_prosecution'
   title: string
+  decision: 'approve' | 'reject' | 'revoke' | null
+  decisions: PlannedDecision[]
   person_id: string | null
   options: SquadOption[]
   assignments: PlannedAssignment[]
@@ -36,6 +41,8 @@ type Proposal = {
 }
 // 내보내기: 서버가 만든 CSV를 받는 링크. 파일은 서버가 15분만 보관합니다.
 type Download = { url: string; filename: string; rows: number }
+// 답변 아래의 "이어서 할 수 있는 일" 버튼. 누르면 prompt를 그대로 보내므로 직접 입력한 것과 같은 경로(제안 카드·[승인])를 탑니다.
+type Suggestion = { label: string; prompt: string }
 // 채팅을 열면 먼저 보여 주는 "오늘 확인할 일". prompt는 누르면 보낼 문장입니다.
 type BriefingItem = { text: string; prompt: string }
 // items=DB 현황, unfinished=지난 대화에서 승인하지 않고 둔 제안, frequent=자주 쓰는 요청 (둘은 이 브라우저의 대화 기록에서)
@@ -46,6 +53,7 @@ type ChatResponse = {
   ui_actions: CopilotAction[]
   proposal: Proposal | null
   download?: Download | null
+  suggestions?: Suggestion[]
   conditions: string[]
   unparsed: string[]
   trace_id: string
@@ -87,7 +95,7 @@ type Message =
   | {
     id: number; role: 'assistant'; text: string; pending: boolean; error?: string
     proposal?: Proposal; proposalState?: ProposalState; traceId?: string
-    conditions?: string[]; unparsed?: string[]; download?: Download
+    conditions?: string[]; unparsed?: string[]; download?: Download; suggestions?: Suggestion[]
   }
 
 // 로그인이 생기기 전까지 대화는 브라우저별 무작위 ID로 구분합니다. 저장소를 못 쓰면 이 창에서만 유지됩니다.
@@ -103,6 +111,17 @@ function writeStorage(key: string, value: string | null) {
     if (value === null) window.localStorage.removeItem(key)
     else window.localStorage.setItem(key, value)
   } catch { /* 저장소를 못 쓰면 새로고침 때 대화가 이어지지 않을 뿐입니다. */ }
+}
+
+// 즐겨찾기 질문: 자주 쓰는 문장을 눌러 한 번에 보냅니다. 이 브라우저에만 저장됩니다.
+const FAVORITES_KEY = 'copilot-favorites'
+const MAX_FAVORITES = 8
+
+function readFavorites(): string[] {
+  try {
+    const parsed: unknown = JSON.parse(readStorage(FAVORITES_KEY) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string').slice(0, MAX_FAVORITES) : []
+  } catch { return [] }
 }
 
 let memoryClientId: string | null = null
@@ -154,6 +173,12 @@ async function fetchConversation(id: string) {
   return await response.json() as ConversationDetail
 }
 
+// 결재 카드(보류·연기 승인/반려, 전입 확정/반려): 분대 편성과 달리 되돌리기가 없고, 승인 권한이 있어야 하는 API로 보냅니다.
+const isDecision = (proposal: Proposal) => proposal.kind === 'decide_postponement' || proposal.kind === 'decide_transfer'
+
+// 고발장 초안 카드: 목록(근거 훈련 요약)만 보여 주고, 승인하면 서버가 초안을 저장합니다. 되돌리기는 없습니다.
+const isProsecutionDraft = (proposal: Proposal) => proposal.kind === 'draft_prosecution'
+
 // 분대를 하나 고르는 카드: 한 사람 편성, 재편성(이동)
 const picksOneSquad = (proposal: Proposal) => proposal.kind === 'assign_squad' || proposal.kind === 'move'
 
@@ -164,13 +189,21 @@ function applyBody(proposal: Proposal, state: ProposalState, traceId?: string) {
     : proposal.kind === 'assign_bulk' ? proposal.assignments.map(item => ({ person_id: item.person_id, squad_id: item.squad_id })) : []
   return {
     kind: proposal.kind,
+    decision: proposal.decision,
+    decision_ids: proposal.decisions.map(item => item.id),
     trace_id: traceId ?? null,
     assignments,
-    person_ids: proposal.kind === 'release' ? proposal.assignments.map(item => item.person_id) : [],
+    person_ids: proposal.kind === 'release' ? proposal.assignments.map(item => item.person_id)
+      : isProsecutionDraft(proposal) && proposal.person_id ? [proposal.person_id] : [],
   }
 }
 
 function approveLabel(proposal: Proposal) {
+  if (isDecision(proposal)) {
+    const verb = proposal.decision === 'reject' ? '반려' : proposal.decision === 'revoke' ? '승인 취소' : proposal.kind === 'decide_transfer' ? '확정' : '승인'
+    return `${proposal.decisions.length}건 ${verb}`
+  }
+  if (isProsecutionDraft(proposal)) return '초안 저장'
   if (proposal.kind === 'assign_bulk') return `${proposal.assignments.length}명 승인`
   if (proposal.kind === 'release') return `${proposal.assignments.length}명 해제`
   if (proposal.kind === 'move') return '옮기기 승인'
@@ -186,7 +219,7 @@ function PendingStatus() {
   }, [])
   return <p className="legal-chat-pending">
     <span className="legal-chat-dots" aria-hidden="true"><i /><i /><i /></span>
-    {seconds < 3 ? '확인하는 중' : `AI가 질문을 해석하는 중이에요… ${seconds}초 (최대 1분 정도 걸릴 수 있어요)`}
+    {seconds < 3 ? '확인하는 중' : `AI가 질문을 해석하는 중이에요… ${seconds}초 (최대 2분 정도 걸릴 수 있어요)`}
   </p>
 }
 
@@ -198,6 +231,15 @@ function BulkPlan({ proposal }: { proposal: Proposal }) {
       <summary>{squad} <small>{proposal.kind === 'release' ? '-' : '+'}{items.length}명</small></summary>
       <p>{items.map(item => `${item.name}(${item.person_id})`).join(', ')}</p>
     </details>)}
+    {proposal.notes.map(note => <p key={note} className="copilot-bulk-note">{note}</p>)}
+  </div>
+}
+
+function DecisionList({ proposal }: { proposal: Proposal }) {
+  return <div className="copilot-bulk">
+    <ul className="copilot-undo-steps">
+      {proposal.decisions.map(item => <li key={item.id}>{item.name}({item.person_id}) <small>{item.label}</small></li>)}
+    </ul>
     {proposal.notes.map(note => <p key={note} className="copilot-bulk-note">{note}</p>)}
   </div>
 }
@@ -265,7 +307,7 @@ function ProposalCard({ proposal, state, onSelect, onApprove, onCancel, onUndoSt
     : chosen && proposal.kind === 'move' ? `${chosen.squad_name}(으)로 옮겼습니다.` : state.done?.message
   return <div className="copilot-proposal">
     <strong>{proposal.title}</strong>
-    {!picksOneSquad(proposal) ? <BulkPlan proposal={proposal} /> : <fieldset disabled={state.status !== 'open'}>
+    {isDecision(proposal) || isProsecutionDraft(proposal) ? <DecisionList proposal={proposal} /> : !picksOneSquad(proposal) ? <BulkPlan proposal={proposal} /> : <fieldset disabled={state.status !== 'open'}>
       <legend hidden>편성할 분대</legend>
       {proposal.options.map((option, index) => <label key={option.squad_id}>
         <input type="radio" name={`proposal-${proposal.person_id}`} checked={state.selected === option.squad_id}
@@ -277,7 +319,7 @@ function ProposalCard({ proposal, state, onSelect, onApprove, onCancel, onUndoSt
     {state.status === 'approved' && <p className="copilot-proposal-done">
       ✓ {doneText}{state.doneAt && <small> · {formatTime(state.doneAt)}</small>}
     </p>}
-    {state.status === 'approved' && <UndoBox undo={state.undo} onStart={onUndoStart} onConfirm={onUndoConfirm} onClose={onUndoClose} />}
+    {state.status === 'approved' && !isDecision(proposal) && !isProsecutionDraft(proposal) && <UndoBox undo={state.undo} onStart={onUndoStart} onConfirm={onUndoConfirm} onClose={onUndoClose} />}
     {state.status === 'cancelled' && <p className="copilot-proposal-done">취소했습니다. 변경된 내용은 없습니다.</p>}
     {state.status === 'expired' && <p className="copilot-proposal-done">승인하지 않은 제안이에요. 지금 데이터로 다시 요청해 주세요.</p>}
     {(state.status === 'open' || state.status === 'saving') && <div className="copilot-proposal-actions">
@@ -362,6 +404,20 @@ export default function CopilotChat({ onAction, onDataChanged }: {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyItems, setHistoryItems] = useState<ConversationSummary[] | null>(null)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [favorites, setFavorites] = useState<string[]>(readFavorites)
+  const [favoriteNote, setFavoriteNote] = useState<string | null>(null)
+
+  const toggleFavorite = (question: string) => {
+    const exists = favorites.includes(question)
+    if (!exists && favorites.length >= MAX_FAVORITES) {
+      setFavoriteNote(`즐겨찾기는 ${MAX_FAVORITES}개까지예요. 하나를 지우고 다시 눌러 주세요.`)
+      return
+    }
+    setFavoriteNote(null)
+    const next = exists ? favorites.filter(item => item !== question) : [...favorites, question]
+    setFavorites(next)
+    writeStorage(FAVORITES_KEY, JSON.stringify(next))
+  }
 
   const { ref: logRef, onScroll: onLogScroll, follow: followLog } = useStickToBottom(messages)
 
@@ -396,7 +452,7 @@ export default function CopilotChat({ onAction, onDataChanged }: {
         {
           id: userId + 1, role: 'assistant', text: result.message, pending: false, traceId: result.trace_id,
           proposal: result.proposal ?? undefined, proposalState, conditions: result.conditions, unparsed: result.unparsed,
-          download: result.download ?? undefined,
+          download: result.download ?? undefined, suggestions: result.suggestions ?? [],
         },
       ]
     })
@@ -516,10 +572,12 @@ export default function CopilotChat({ onAction, onDataChanged }: {
         conditions: result.conditions,
         unparsed: result.unparsed,
         download: result.download ?? undefined,
+        suggestions: result.suggestions ?? [],
         proposalState: result.proposal ? { status: 'open', selected: result.proposal.options[0]?.squad_id ?? 0 } : undefined,
       })
       lastList.current = listOf(result) ?? lastList.current
       result.ui_actions.forEach(onAction)
+      void refreshTodo()  // 방금 처리한 일이 목록과 아이콘 숫자에 반영되게
     } catch (error) {
       updateAssistant(answerId, { pending: false, error: `오류: ${error instanceof Error ? error.message : String(error)}` })
     } finally {
@@ -550,7 +608,7 @@ export default function CopilotChat({ onAction, onDataChanged }: {
   const approve = async (id: number, proposal: Proposal, state: ProposalState, traceId?: string) => {
     updateProposal(id, { status: 'saving', error: undefined })
     try {
-      const response = await fetch(`${API_BASE}/copilot/apply`, {
+      const response = await fetch(`${API_BASE}/copilot/${isDecision(proposal) ? 'apply-decision' : 'apply'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(applyBody(proposal, state, traceId)),
@@ -558,6 +616,7 @@ export default function CopilotChat({ onAction, onDataChanged }: {
       if (!response.ok) throw new Error(await errorDetail(response))
       updateProposal(id, { status: 'approved', done: await response.json() as ApplyResponse, doneAt: new Date().toISOString() })
       onDataChanged()
+      void refreshTodo()
     } catch (error) {
       updateProposal(id, { status: 'open', error: `실패: ${error instanceof Error ? error.message : String(error)}` })
     }
@@ -591,6 +650,7 @@ export default function CopilotChat({ onAction, onDataChanged }: {
       const result = await response.json() as { message: string; undone_at: string; skipped: UndoSkip[] }
       updateProposal(id, { undo: { status: 'done', message: result.message, at: result.undone_at, skipped: result.skipped } })
       onDataChanged()
+      void refreshTodo()
     } catch (error) {
       updateProposal(id, { undo: { ...undo, status: 'preview', error: `되돌리지 못했어요: ${error instanceof Error ? error.message : String(error)}` } })
     }
@@ -609,6 +669,7 @@ export default function CopilotChat({ onAction, onDataChanged }: {
       <span title={title ?? undefined}>{title ?? '새 대화'}</span>
       <button type="button" onClick={startNew} disabled={busy || (messages.length === 0 && !conversationId)} title="새 대화 시작">+ 새 대화</button>
     </div>
+    <TodoBar onAsk={ask} disabled={busy} />
     <div className="copilot-main">
     {historyOpen && <HistoryPanel items={historyItems} error={historyError} currentId={conversationId}
       onOpen={open} onDelete={remove} onClose={() => setHistoryOpen(false)} />}
@@ -616,9 +677,9 @@ export default function CopilotChat({ onAction, onDataChanged }: {
       {messages.length === 0 && <div className="legal-chat-empty">
         <Mascot size={88} mood="wave" />
         <h3>업무 Chatbot이에요.</h3>
-        <p>인원 조회, 편성·해제 제안, 현황·교육 미달·이상 데이터 점검을 도와드려요.<br />데이터 변경은 [승인]을 눌렀을 때만 일어나고, 변경 기록에 남아요.</p>
+        <p>인원 조회, 편성·해제·결재 처리 제안, 현황·교육 미달·이상 데이터 점검을 도와드려요.<br />자주 쓰는 질문은 말풍선의 ☆를 눌러 즐겨찾기로 두세요.<br />데이터 변경은 [승인]을 눌렀을 때만 일어나고, 변경 기록에 남아요.</p>
         {([
-          ['오늘 확인할 일', briefing.items],
+          // '오늘 확인할 일'은 대화를 해도 사라지지 않게 창 맨 위 고정 막대(TodoBar)에 있습니다.
           ['지난번에 하다 만 일', briefing.unfinished],
           ['자주 쓰는 요청', briefing.frequent],
         ] as const).map(([heading, list]) => list.length > 0 && <div key={heading} className="copilot-briefing" aria-label={heading}>
@@ -632,7 +693,15 @@ export default function CopilotChat({ onAction, onDataChanged }: {
         </div>
       </div>}
       {messages.map(message => message.role === 'user'
-        ? <div key={message.id} className="legal-chat-bubble is-user">{message.text}</div>
+        ? <div key={message.id} className="legal-chat-bubble is-user">
+          {message.text}
+          <button type="button" className={`copilot-star ${favorites.includes(message.text) ? 'is-on' : ''}`}
+            onClick={() => toggleFavorite(message.text)} aria-pressed={favorites.includes(message.text)}
+            title={favorites.includes(message.text) ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가'}
+            aria-label={favorites.includes(message.text) ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가'}>
+            {favorites.includes(message.text) ? '★' : '☆'}
+          </button>
+        </div>
         : <div key={message.id} className="legal-chat-row">
           <span className="legal-chat-avatar"><Mascot size={30} mood={message.pending ? 'thinking' : 'idle'} /></span>
           <div className="legal-chat-bubble is-assistant">
@@ -646,6 +715,10 @@ export default function CopilotChat({ onAction, onDataChanged }: {
               onClick={() => downloadFile(message.id, message.download!)}>
               ⬇ 내려받기 · {message.download.filename} ({message.download.rows}건)
             </button>}
+            {message.suggestions && message.suggestions.length > 0 && <div className="copilot-suggestions" aria-label="이어서 할 수 있는 일">
+              {message.suggestions.map(item => <button key={item.prompt} type="button" disabled={busy} onClick={() => ask(item.prompt)}
+                title={`"${item.prompt}"`}>{item.label}</button>)}
+            </div>}
             {message.error && <p className="is-error">{message.error}</p>}
             {message.pending && <PendingStatus />}
             {message.proposal && message.proposalState && <ProposalCard
@@ -663,6 +736,13 @@ export default function CopilotChat({ onAction, onDataChanged }: {
     </div>
     </div>
 
+    {(favorites.length > 0 || favoriteNote) && <div className="copilot-favorites" aria-label="즐겨찾기 질문">
+      {favorites.map(item => <span key={item} className="copilot-favorite">
+        <button type="button" disabled={busy} onClick={() => ask(item)} title={`"${item}" 보내기`}>★ {item}</button>
+        <button type="button" onClick={() => toggleFavorite(item)} aria-label={`즐겨찾기에서 ${item} 지우기`} title="즐겨찾기에서 빼기">✕</button>
+      </span>)}
+      {favoriteNote && <small>{favoriteNote}</small>}
+    </div>}
     <form className="legal-chat-form" onSubmit={submit}>
       <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} rows={2} maxLength={500}
         placeholder="예: 2소대 해군 병사 보여줘 (Shift+Enter 줄바꿈)" aria-label="Copilot 요청" />

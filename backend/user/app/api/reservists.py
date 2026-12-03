@@ -45,6 +45,7 @@ from user.app.services.person_profile import ProfileError, profile_options, save
 from user.app.services.assignment import grouped_candidates, is_assignable, not_assignable_reason
 from user.app.services.person import create_person
 from user.app.services.person_search import PersonSearch, search_people
+from user.app.services.person_status import operational_statuses
 from user.app.services.training import (
 	OVERDUE_GRACE_DAYS,
 	ROUND_SCHEDULED,
@@ -433,6 +434,7 @@ def list_persons_with_training_summary(
 		assigned=assigned,
 	))
 	hours_by_person = _current_roster_hours(db, people)
+	statuses_by_person = operational_statuses(db, people)
 	latest_records: dict[tuple[str, int], Education] = {}
 	person_ids = [person.military_number for person in people]
 	if person_ids:
@@ -486,6 +488,7 @@ def list_persons_with_training_summary(
 				for column in Person.__table__.columns
 			},
 			"training_hours_summary": summary,
+			"operational_statuses": statuses_by_person[person.military_number],
 		}))
 	return result
 

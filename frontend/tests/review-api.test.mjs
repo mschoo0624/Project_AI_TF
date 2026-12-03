@@ -14,7 +14,7 @@ const classifierUrl = compile('classifierApi')
 const api = await import(compile('api', { './classifierApi': classifierUrl }))
 const classifier = await import(classifierUrl)
 let calls, events, rows
-const person = { military_number: '22-1', name: 'DB 대상자', service_year: 3, branch: '육군', position: '행정병' }
+const person = { military_number: '22-1', name: 'DB 대상자', service_year: 3, branch: '육군', position: '행정병', operational_statuses: ['보류', '편성 가능'] }
 const submission = (id, status = 'pending') => ({ id, filename: 'fixture.pdf', military_number: '22-1', applicant_name: '문서 대상자',
   application_type: 'policy.school_student', reason_category: '각급학교 학생', status, context: {}, created_at: '2026-05-01T00:00:00Z',
   extraction: { fields: { document_title: { value: '재학증명서' } } }, verification: { result: 'insufficient', result_label: '근거 부족', checks: [], related_provisions: [] } })
@@ -27,7 +27,8 @@ beforeEach(() => {
     if (options.method) return Response.json({ ok: true })
     if (url === '/classifier-api/submissions') return Response.json(rows)
     if (url === '/api/postponements') return Response.json(rows.map((row, i) => ({ id: i + 1, person_id: '22-1', classifier_submission_id: row.id, status: row.status, category: row.application_type, reason: '학생 신청', type: 'hold' })))
-    if (url === '/api/persons/22-1') return Response.json(person)
+    if (url === '/api/persons/roster') return Response.json([person])
+    if (url === '/api/travel-records/roster') return Response.json([])
     throw new Error(`Unexpected request: ${url}`)
   }
 })
@@ -36,25 +37,42 @@ test('all views share real submissions and pending confirmation counts', async (
   const data = await api.fetchBootstrap()
   assert.equal(data.people.length, 1)
   assert.equal(data.people[0].name, person.name)
-  assert.equal(data.people[0].classification, '방침보류')
+  assert.equal(data.people[0].classification, '보류')
   assert.equal(data.people[0].total_hours, null)
   assert.equal(data.people[0].documents.length, 3)
+  assert.equal(data.people[0].pending_count, 2)
   assert.equal(api.countReviewDocuments(data.queue), 2)
+  assert.equal(data.queue[0].current_classification, '보류')
+  assert.equal(data.queue[0].if_accepted_classification, '방침보류')
   assert.equal(data.queue[1].status, '확인요청')
   assert.equal(data.queue[0].file_path, '/classifier-api/submissions/qwen_pending/pdf')
   assert.equal(data.queue[0].verification.result, 'insufficient')
+  assert.deepEqual(data.completed.map(document => document.id), ['qwen_approved'])
+  assert.equal(calls.filter(c => c.url === '/api/persons/roster').length, 1)
+  assert.ok(!calls.some(c => c.url.startsWith('/api/persons/') && c.url !== '/api/persons/roster'))
   assert.ok(!calls.some(c => c.url.includes('data.json')))
 })
 
-test('old records cannot populate the empty new roster or inbox', async () => {
+test('business applications without PDFs remain in the roster without inventing review documents', async () => {
   const original = globalThis.fetch
   rows = []
-  globalThis.fetch = async (url, options) => url === '/api/postponements'
-    ? Response.json([{ id: 99, person_id: 'legacy-person', classifier_submission_id: 'old-id', status: 'approved' }])
-    : original(url, options)
+  globalThis.fetch = async (url, options) => {
+    if (url === '/api/postponements') return Response.json([
+      { id: 99, person_id: person.military_number, classifier_submission_id: 'old-id', status: 'approved', type: 'hold', reason: '종료된 보류' },
+      { id: 100, person_id: person.military_number, classifier_submission_id: null, status: 'pending', type: 'delay', reason: '수동 신청' },
+    ])
+    if (url === '/api/persons/roster') return Response.json([{ ...person, operational_statuses: ['편성 가능'] }])
+    return original(url, options)
+  }
   const data = await api.fetchBootstrap()
-  assert.deepEqual(data.people, [])
+  assert.equal(data.people.length, 1)
+  assert.equal(data.people[0].name, person.name)
+  assert.equal(data.people[0].classification, '일반')
+  assert.equal(data.people[0].pending_count, 1)
+  assert.deepEqual(data.people[0].documents, [])
   assert.deepEqual(data.queue, [])
+  assert.deepEqual(data.completed, [])
+  assert.ok(!calls.some(c => c.url.includes('data.json')))
 })
 
 test('unlinked PDFs can be verified but cannot be approved', async () => {

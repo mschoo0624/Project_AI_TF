@@ -34,6 +34,13 @@ def ensure_person_detail_columns(connection: Connection) -> None:
             connection.execute(text(f"ALTER TABLE person ADD COLUMN {name} {column_type}"))
 
 
+def main_db_path() -> Path:
+    """File behind the business engine; the worklog and classifier stores share it."""
+    if engine.url.get_backend_name() != "sqlite" or not engine.url.database or engine.url.database == ":memory:":
+        raise RuntimeError("Shared stores need a file-based SQLite DATABASE_URL")
+    return Path(engine.url.database)
+
+
 def init_db() -> None:
     """Import models and create any missing SQLite tables."""
     from user.app import models  # noqa: F401
@@ -62,12 +69,27 @@ def init_db() -> None:
     training_batch_columns = {
         column["name"]: column for column in inspect(engine).get_columns("training_result_batch")
     }
+    travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
     with engine.begin() as connection:
         ensure_person_detail_columns(connection)
         if "unit_code" not in prosecution_document_columns:
             connection.execute(text("ALTER TABLE prosecution_document ADD COLUMN unit_code VARCHAR(20)"))
         from user.app.services.prosecution_defaults import seed_unit_settings
         seed_unit_settings(connection)
+        if "departure_date" in travel_columns:
+            for column, ddl in (
+                ("kind", "VARCHAR(10) NOT NULL DEFAULT 'stay'"),
+                ("source", "VARCHAR(20) NOT NULL DEFAULT '수동입력'"),
+                ("role", "VARCHAR(20) NOT NULL DEFAULT ''"),
+                ("organization", "VARCHAR(100) NOT NULL DEFAULT ''"),
+                ("intl_confirmed", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("doc_confirmed", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("doc_memo", "VARCHAR(200) NOT NULL DEFAULT ''"),
+                ("dual_national", "BOOLEAN NOT NULL DEFAULT 0"),
+                ("mma_checked", "BOOLEAN NOT NULL DEFAULT 0"),
+            ):
+                if column not in travel_columns:
+                    connection.execute(text(f"ALTER TABLE travel_record ADD COLUMN {column} {ddl}"))
         if "is_active" not in user_columns:
             connection.execute(text("ALTER TABLE app_user ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
         if "unit_code" not in user_columns:

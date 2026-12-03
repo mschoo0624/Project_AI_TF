@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { personStatusLabel } from './personStatus'
 
 const additionalFields = ['callup_unit', 'assembly_time', 'response_time', 'address'] as const
 type AdditionalField = typeof additionalFields[number]
@@ -53,7 +54,7 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
   const field = (key: keyof Draft) => {
     const value = person[key]
     if (!draft) {
-      if (key === 'status') return { active: '복무 중', on_leave: '휴가 중', inactive: '비활성' }[person.status] ?? person.status
+      if (key === 'status') return personStatusLabel(person.status)
       return value || (additionalFields.some(field => field === key) ? '' : '미등록')
     }
     const choices = key === 'branch' ? options?.branches

@@ -21,11 +21,13 @@ from pydantic.json_schema import SkipJsonSchema
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from user.app.copilot import work_log
+from user.app.services import prosecution_documents
 from user.app.copilot.approvals import TYPE_NAMES, PendingPostponementsArgs, pending_items
 from user.app.copilot.changes import ChangeKind, Period, changed_people, clock, label_for
 from user.app.copilot.common import ToolResult, josa, squad_label
 from user.app.copilot.filters import PersonFilter, resolve_people
-from user.app.copilot.insights import KST
+from user.app.copilot.insights import KST, collect_status
 from user.app.copilot.schemas import Download
 from user.app.models.person import Person
 from user.app.services.assignment import personnel_category
@@ -42,9 +44,9 @@ _lock = threading.Lock()
 class ExportArgs(PersonFilter):
 	"""조건은 PersonFilter 그대로. 결재 대기 신청 목록도 내보낼 수 있다."""
 
-	subject: Literal["members", "pending_postponements", "changed_people"] = Field(
+	subject: Literal["members", "pending_postponements", "changed_people", "status", "work_log", "prosecution_documents"] = Field(
 		default="members",
-		description="members=인원 명단, pending_postponements=결재 대기 보류·연기 신청, changed_people=기간 안에 수정된 인원")
+		description="members=인원 명단, pending_postponements=결재 대기 보류·연기 신청, changed_people=기간 안에 수정된 인원, status=오늘 현황·보고 숫자 표, work_log=기간 안에 처리한 업무 정리표")
 	period: Period | None = Field(default=None, description="수정된 시점 (changed_people일 때). 오늘·어제·이번 주·최근 7일·이번 달")
 	change_kind: ChangeKind | None = Field(default=None, description="수정 종류 (changed_people일 때). 편성·훈련 기록·결재. 없으면 모두")
 	kind: Literal["보류", "연기"] | None = Field(default=None, description="신청 종류 (pending_postponements일 때)")
@@ -211,7 +213,50 @@ def _pending(db: Session, args: ExportArgs) -> ToolResult:
 	return _done(label, ["군번", "이름", "구분", "훈련 연도", "신청 사유", "서류 상태", "부족한 항목", "제출 파일"], rows, chips)
 
 
+def _status(db: Session) -> ToolResult:
+	"""오늘 현황 숫자를 '항목, 값' 표로. 대화 답변·보고서 초안과 같은 계산(collect_status)을 쓴다."""
+	snap = collect_status(db)
+	rows: list[list[object]] = [
+		["기준일", f"{datetime.now(KST):%Y-%m-%d}"],
+		["전체 인원", len(snap.people)], ["복무 중", len(snap.active)],
+		["편성 대상 미편성", len(snap.unassigned)],
+		["올해 교육 대상", len(snap.targets)], ["교육 이수 완료", len(snap.targets) - len(snap.short)], ["교육 미달", len(snap.short)],
+		["고발 검토 대상", len(snap.prosecution)],
+		["보류 상태", len(snap.held)], ["승인된 보류", snap.approved_by_type.get("보류", 0)], ["승인된 연기", snap.approved_by_type.get("연기", 0)],
+		["결재 대기 보류·연기 신청", snap.pending_postponements], ["전입 확인 대기", snap.pending_transfers],
+		["이상 데이터 종류", len(snap.issues)],
+	]
+	return _done("예비군 현황", ["항목", "값"], rows, ["현황"])
+
+
+def _work_log(db: Session, args: ExportArgs) -> ToolResult:
+	"""기간 안에 처리한 업무를 종류별로. "오늘 처리한 업무 정리해줘" 답변과 같은 계산(work_log.collect)."""
+	period = args.period or "오늘"
+	tallies = work_log.collect(db, period)
+	if not tallies:
+		return ToolResult(f"{period} 처리한 업무 기록이 없어서 파일을 만들지 않았어요.", conditions=[period, "처리한 업무"])
+	rows = [[name, tally.count, clock(tally.last_at), ", ".join(sorted(tally.actors))]
+		for name, tally in sorted(tallies.items(), key=lambda pair: pair[1].last_at or datetime.min, reverse=True)]
+	return _done(f"{period} 처리한 업무", ["업무", "건수", "마지막 처리", "처리한 사람"], rows, [period, "처리한 업무"])
+
+
+def _prosecution_documents(db: Session) -> ToolResult:
+	"""저장된 고발장 현황. 고발장 본문(범죄사실·주민번호 앞자리 등)은 담지 않고 목록 정보만 넣는다."""
+	items = prosecution_documents.list_documents(db)
+	if not items:
+		return ToolResult("저장된 고발장이 없어서 파일을 만들지 않았어요.", conditions=["고발장"])
+	rows = [[item["person_id"], item["name"], item["document_number"], item["version"], item["created_at"][:10], item["updated_at"][:10]]
+		for item in items]
+	return _done("저장된 고발장 현황", ["군번", "이름", "문서번호", "저장 횟수", "만든 날", "수정한 날"], rows, ["고발장", "저장됨"])
+
+
 def export_list(db: Session, args: ExportArgs) -> ToolResult:
+	if args.subject == "prosecution_documents":
+		return _prosecution_documents(db)
+	if args.subject == "work_log":
+		return _work_log(db, args)
+	if args.subject == "status":
+		return _status(db)
 	if args.subject == "pending_postponements":
 		return _pending(db, args)
 	return _changed(db, args) if args.subject == "changed_people" else _members(db, args)

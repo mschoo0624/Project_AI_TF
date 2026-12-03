@@ -48,35 +48,6 @@
 .training-hours-track--full { height: 28px; }
 .training-hours-track--compact { height: 12px; overflow: hidden; }
 
-/* ── Compact: current-year bar (올해) stacked above the cumulative bar (누적) ── */
-.training-hours-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.training-hours-bar-row {
-  display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) 46px;
-  align-items: center;
-  gap: 6px;
-}
-.training-hours-bar-value {
-  color: #34445a;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  line-height: 1;
-  text-align: right;
-  white-space: nowrap;
-}
-.training-hours-bar-label {
-  color: #56677f;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-}
 .training-hours-track--year {
   height: 8px;
   overflow: hidden;
@@ -84,7 +55,6 @@
 /* Larger bars in the roster table. Selector is intentionally specific so it also beats
    `.rm-person-table .training-hours-track--compact { height:15px }` in ResourceManagement.css. */
 .training-hours-bar.training-hours-bar--compact .training-hours-track.training-hours-track--year { height: 14px; }
-.training-hours-bar.training-hours-bar--compact .training-hours-track.training-hours-track--compact { height: 16px; }
 .training-hours-year-fill {
   display: block;
   height: 100%;

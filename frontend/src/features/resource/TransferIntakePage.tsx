@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { personStatusLabel } from './personStatus'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const branches = ['육군', '해군', '공군', '해병대']
@@ -327,7 +328,7 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
             <div><dt>출신 유형</dt><dd>{person.origin_type || '미등록'}</dd></div>
             <div><dt>소속 부대</dt><dd>{person.unit || '미등록'}</dd></div>
             <div><dt>직책 / 주특기</dt><dd>{person.position || '미등록'} / {person.specialty || '미등록'}</dd></div>
-            <div><dt>상태</dt><dd>{person.status === 'active' ? '복무 중' : person.status === 'on_leave' ? '휴가 중' : person.status}</dd></div>
+            <div><dt>상태</dt><dd>{personStatusLabel(person.status)}</dd></div>
             <div><dt>접수일</dt><dd>{new Date(transfer.submitted_at).toLocaleDateString('ko-KR')}</dd></div>
           </dl>
           <section className="rm-transfer-training" aria-label={`${person.name} 훈련 이력`}>
