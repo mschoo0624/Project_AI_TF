@@ -532,46 +532,10 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
   font-size:12px;
 }
 .rm-person-footer nav button.is-current { border-color:#2865df; background:#2865df; color:#fff; }
-.rm-person-detail-backdrop {
-  position:fixed;
-  z-index:900;
-  inset:0;
-  display:grid;
-  place-items:center;
-  padding:28px;
-  background:rgba(18,27,42,.48);
-}
-.rm-person-detail {
-  width:min(980px,100%);
-  max-height:min(88vh,900px);
-  display:flex;
-  flex-direction:column;
-  min-width:0;
-  min-height:0;
-  border:1px solid #dce2ec;
-  border-radius:10px;
-  background:#fff;
-  overflow:hidden;
-  box-shadow:0 20px 60px rgba(15,29,52,.24);
-}
-.rm-detail-heading {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:12px;
-  min-height:60px;
-  padding:0 20px;
-  background:#1e2d48;
-  color:#fff;
-}
-.rm-detail-heading h2 { margin:0; font-size:23px; color:#fff; font-weight:650; }
-.rm-detail-heading button { padding:7px 12px; border:0; border-radius:5px; background:#1476df; color:#fff; font-size:13px; }
 .rm-detail-heading-actions { display:flex; align-items:center; gap:8px; }
 .rm-detail-heading .rm-detail-auto-assign { border:1px solid #6a92d7; background:#fff; color:#1c5fc7; font-weight:650; }
 .rm-detail-heading .rm-detail-auto-assign:hover { background:#edf4ff; }
 .rm-detail-heading .rm-detail-auto-assign:disabled { opacity:.55; cursor:not-allowed; }
-.rm-person-detail>.rm-detail-heading { flex:none; }
-.rm-detail-body { flex:1; min-height:0; overflow:auto; padding:0 0 24px; }
 .rm-detail-tabs { display:flex; gap:8px; margin:0 20px 15px; border-bottom:1px solid #e2e8f0; }
 .rm-detail-tabs button { padding:10px 9px; border:0; border-bottom:2px solid transparent; background:transparent; color:#657389; font-size:13px; }
 .rm-detail-tabs button.is-active { border-bottom-color:#2670ed; color:#2062d7; font-weight:700; }
@@ -789,10 +753,6 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-detail-note { margin:12px 24px; color:#8b96a4; font-size:13px; }
 
 @media (max-width:700px) {
-  .rm-person-detail-backdrop { padding:12px; }
-  .rm-person-detail { width:100%; max-height:calc(100dvh - 24px); }
-  .rm-detail-heading { min-height:58px; padding:0 16px; }
-  .rm-detail-heading h2 { font-size:20px; }
   .rm-training-panel--records .rm-training-panel-heading h4 { font-size:20px; }
   .rm-detail-person { gap:12px; padding:13px 16px; }
   .rm-detail-person h3 { font-size:19px; }

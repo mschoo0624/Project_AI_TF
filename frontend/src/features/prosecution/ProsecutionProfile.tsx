@@ -1,5 +1,6 @@
 import { useProsecutionQuery } from './useProsecutionQuery'
 import type { ProsecutionTarget, ProsecutionTrainingProgress, ProsecutionTrainingRecord } from './types'
+import '../../components/PersonnelDetailTheme.css'
 
 export default function ProsecutionProfile({ target, onClose }: { target: ProsecutionTarget; onClose: () => void }) {
   const { data, loading, error } = useProsecutionQuery<{
@@ -8,7 +9,7 @@ export default function ProsecutionProfile({ target, onClose }: { target: Prosec
   const progress = data?.progress ?? []
   const records = data?.records ?? []
 
-  return <div className="rm-prosecution-profile" role="dialog" aria-modal="true" aria-label={`${target.name} 훈련 이력`}>
+  return <div className="rm-prosecution-profile-backdrop"><div className="rm-prosecution-profile" role="dialog" aria-modal="true" aria-label={`${target.name} 훈련 이력`}>
     <header>
       <div><p>PROSECUTION PROFILE</p><h2>{target.name}</h2><span>{target.military_number} · {target.service_year ?? '-'}년차 · {target.branch} · {target.rank ?? '-'}</span></div>
       <button type="button" onClick={onClose} aria-label="프로필 닫기">×</button>
@@ -35,5 +36,5 @@ export default function ProsecutionProfile({ target, onClose }: { target: Prosec
             </table></div>}
         </>}
     </div>
-  </div>
+  </div></div>
 }

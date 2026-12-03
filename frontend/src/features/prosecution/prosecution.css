@@ -3,26 +3,24 @@
 .rm-prosecution-roster-table td small { display:block; margin-top:4px; color:#697a90; font-size:12px; }
 .rm-prosecution-training-review .rm-person-table tbody tr { cursor:default; }
 .rm-prosecution-badge { display:inline-block; padding:5px 8px; border-radius:4px; background:#ffe4e1; color:#b3342e; font-size:11px; font-weight:700; }
-.rm-prosecution-profile { position:fixed; inset:7vh 12vw; z-index:60; display:flex; flex-direction:column; overflow:hidden; border:1px solid #cbd7e8; border-radius:10px; background:#fff; box-shadow:0 20px 60px rgba(21,45,74,.25); }
-.rm-prosecution-profile::before { content:''; position:fixed; inset:0; z-index:-1; background:rgba(20,30,25,.38); }
-.rm-prosecution-profile>header { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:20px 24px; background:#f8faff; border-bottom:1px solid #dce4f0; }
-.rm-prosecution-profile>header p { margin:0 0 5px; color:#627287; font-size:12px; font-weight:600; }
-.rm-prosecution-profile>header h2 { margin:0; color:#202b3b; font-size:24px; }
-.rm-prosecution-profile>header span { display:block; margin-top:5px; color:#7b8797; font-size:12px; }
-.rm-prosecution-profile>header button { width:32px; height:32px; border:1px solid #cbd7e8; border-radius:5px; background:#fff; color:#25476a; font-size:20px; }
-.rm-prosecution-profile-body { min-height:0; overflow:auto; padding:20px 24px 30px; }
-.rm-prosecution-profile-body h3 { margin:20px 0 9px; color:#354255; font-size:14px; }
-.rm-prosecution-profile-reason { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid #f0d1cd; border-radius:6px; background:#fff7f5; color:#8f514d; font-size:12px; }
-.rm-prosecution-profile-reason span { color:#b3342e; font-weight:700; }
-.rm-prosecution-progress { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
-.rm-prosecution-progress>div { display:grid; grid-template-columns:55px minmax(0,1fr) auto; align-items:center; gap:8px; padding:10px; border:1px solid #e2e7ef; border-radius:6px; background:#fafcff; color:#344153; font-size:11px; }
-.rm-prosecution-progress small { overflow:hidden; color:#8a96a5; text-overflow:ellipsis; white-space:nowrap; }
-.rm-prosecution-progress b { color:#536b8e; font-size:10px; white-space:nowrap; }
+.rm-prosecution-profile-body h3 { margin:20px 0 12px; color:#1f3047; font-size:16px; font-weight:650; }
+.rm-prosecution-profile-reason { display:flex; align-items:center; gap:14px; padding:12px; border:1px solid #e1aaa5; border-radius:8px; background:#fff5f3; }
+.rm-prosecution-profile-reason strong { flex:none; color:#586a82; font-size:14px; font-weight:650; }
+.rm-prosecution-profile-reason span { min-width:0; color:#bd3333; font-size:16px; font-weight:600; overflow-wrap:anywhere; }
+.rm-prosecution-progress { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.rm-prosecution-progress>div { display:grid; grid-template-columns:58px minmax(0,1fr); align-items:center; column-gap:12px; row-gap:4px; min-height:76px; padding:12px; border:1px solid #e0e7f0; border-radius:8px; background:#f8fafc; color:#344153; }
+.rm-prosecution-progress>div>span { grid-row:1/3; color:#586a82; font-size:14px; font-weight:650; }
+.rm-prosecution-progress small { grid-column:2; min-width:0; color:#43546a; font-size:14px; overflow-wrap:anywhere; }
+.rm-prosecution-progress b { grid-column:2; min-width:0; color:#1764d2; font-size:16px; font-weight:600; overflow-wrap:anywhere; }
 .rm-prosecution-progress>div.is-risk { border-color:#e1aaa5; background:#fff5f3; }
-.rm-prosecution-history { overflow:auto; border:1px solid #e2e7ef; border-radius:7px; }
-.rm-prosecution-history table { width:100%; min-width:620px; border-collapse:collapse; font-size:11px; }
-.rm-prosecution-history th { padding:9px 10px; background:#f7f9fc; color:#657389; text-align:left; }
-.rm-prosecution-history td { padding:10px; border-top:1px solid #e5eaf1; color:#344153; white-space:nowrap; }
+.rm-prosecution-progress>div.is-risk b { color:#bd3333; }
+.rm-prosecution-history { overflow:auto; border:1px solid #e0e7f0; border-radius:8px; }
+.rm-prosecution-history table { width:100%; min-width:510px; border-collapse:collapse; font-size:12px; }
+.rm-prosecution-history th { padding:8px 7px; background:#f7f9fc; color:#657389; font-size:12px; text-align:left; white-space:nowrap; }
+.rm-prosecution-history td { padding:8px 6px; border-top:1px solid #e5eaf1; color:#344153; white-space:nowrap; }
+@media(max-width:700px) {
+  .rm-prosecution-progress { grid-template-columns:minmax(0,1fr); }
+}
 
 .prosecution-draft {
   --prosecution-blue:var(--review-blue,#087af4);
@@ -107,6 +105,3 @@
 .rm-prosecution-write { padding:7px 12px; font-size:12px; font-weight:600; white-space:nowrap; }
 .rm-prosecution-roster-table tbody tr:hover { background:#f5f9ff; }
 .rm-prosecution-roster-table tbody tr:focus-visible { outline:2px solid var(--review-blue,#087af4); outline-offset:-2px; }
-
-/* ── 훈련 이력 프로필: 내용 높이에 맞춰 가운데 정렬 (아래 빈 공간 제거) ── */
-.rm-prosecution-profile { inset:0; margin:auto; width:min(1100px,92vw); height:fit-content; max-height:86vh; }

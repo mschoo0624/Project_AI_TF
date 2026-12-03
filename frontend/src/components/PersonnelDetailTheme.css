@@ -1,0 +1,103 @@
+.rm-person-detail-backdrop,
+.review-modal-backdrop,
+.rm-prosecution-profile-backdrop {
+  position:fixed;
+  z-index:900;
+  inset:0;
+  display:grid;
+  place-items:center;
+  padding:28px;
+  background:rgba(18,27,42,.48);
+}
+
+.rm-person-detail,
+.review-person-modal,
+.rm-prosecution-profile {
+  width:min(980px,100%);
+  max-height:min(88vh,900px);
+  display:flex;
+  flex-direction:column;
+  min-width:0;
+  min-height:0;
+  border:1px solid #dce2ec;
+  border-radius:10px;
+  background:#fff;
+  color:#263248;
+  overflow:hidden;
+  box-shadow:0 20px 60px rgba(15,29,52,.24);
+  font-family:'IBM Plex Sans KR',Arial,sans-serif;
+  font-size:14px;
+  line-height:1.5;
+}
+
+.rm-detail-heading,
+.review-person-modal-header,
+.rm-prosecution-profile>header {
+  display:flex;
+  flex:none;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  min-height:60px;
+  padding:0 20px;
+  background:#1e2d48;
+  color:#fff;
+}
+
+.rm-detail-heading h2,
+.review-person-modal-header h2,
+.rm-prosecution-profile>header h2 {
+  margin:0;
+  color:#fff;
+  font-size:23px;
+  font-weight:650;
+}
+
+.rm-detail-heading button,
+.review-person-modal-header .review-close,
+.rm-prosecution-profile>header>button {
+  flex-shrink:0;
+  padding:7px 12px;
+  border:0;
+  border-radius:5px;
+  background:#1476df;
+  color:#fff;
+  font-family:inherit;
+  font-size:13px;
+  cursor:pointer;
+}
+
+.review-person-modal-header,
+.rm-prosecution-profile>header { padding:12px 20px; }
+.review-person-modal-header>div,
+.rm-prosecution-profile>header>div { min-width:0; overflow-wrap:anywhere; }
+.review-person-modal-header .review-modal-eyebrow,
+.rm-prosecution-profile>header p { margin:0 0 4px; color:#cbd5e1; font-size:12px; font-weight:650; }
+.review-person-modal-header .review-muted,
+.rm-prosecution-profile>header span { display:block; margin:4px 0 0; color:#dbe6f5; font-size:14px; }
+.review-person-modal-header .review-close,
+.rm-prosecution-profile>header>button { min-width:40px; min-height:34px; font-size:20px; line-height:1; }
+
+.rm-detail-body,
+.review-person-modal-body,
+.rm-prosecution-profile-body { flex:1; min-height:0; overflow:auto; }
+.rm-detail-body { padding:0 0 24px; }
+.review-person-modal-body,
+.rm-prosecution-profile-body { padding:20px 20px 24px; font-size:16px; }
+
+@media (max-width:700px) {
+  .rm-person-detail-backdrop,
+  .review-modal-backdrop,
+  .rm-prosecution-profile-backdrop { padding:12px; }
+  .rm-person-detail,
+  .review-person-modal,
+  .rm-prosecution-profile { width:100%; max-height:calc(100dvh - 24px); }
+  .rm-detail-heading,
+  .review-person-modal-header,
+  .rm-prosecution-profile>header { min-height:58px; padding-inline:16px; }
+  .rm-detail-heading h2,
+  .review-person-modal-header h2,
+  .rm-prosecution-profile>header h2 { font-size:20px; }
+  .review-person-modal-body,
+  .rm-prosecution-profile-body { padding:16px 16px 20px; }
+}

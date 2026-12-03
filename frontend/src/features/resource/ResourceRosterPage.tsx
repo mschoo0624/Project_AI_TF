@@ -5,6 +5,7 @@ import PersonProfileFields from './PersonProfileFields'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
 import { personStatusLabel } from './personStatus'
+import '../../components/PersonnelDetailTheme.css'
 
 type Squad = {
   id: number

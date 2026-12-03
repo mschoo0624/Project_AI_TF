@@ -4,6 +4,7 @@ import {
   type Bootstrap, type Person, type QueueItem,
 } from './api'
 import './ReviewManagement.css'
+import '../../components/PersonnelDetailTheme.css'
 import PostponementModule from './PostponementModule'
 import EvidenceReviewPanel from './EvidenceReviewPanel'
 import EvidencePdf from './EvidencePdf'
