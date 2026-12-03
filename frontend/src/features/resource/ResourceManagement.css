@@ -118,18 +118,19 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 
 
 /* 자원관리 내부 메뉴 및 편성인원목록 전용 스타일 — 다른 기능 화면에 적용되지 않습니다. */
-.rm-shell { --rm-unit:calc(var(--screen-height) / 920); --workspace-tabs-height:calc(var(--rm-unit) * 56); min-width:0; min-height:0; height:calc(var(--screen-height) - var(--topbar-height)); display:flex; flex-direction:column; overflow:hidden; background:#f9fbff; color:#263248; font-size:14px; }
+.rm-shell { --rm-unit:calc(var(--screen-height) / 920); --workspace-tabs-height:calc(var(--rm-unit) * 44); min-width:0; min-height:0; height:calc(var(--screen-height) - var(--topbar-height)); display:flex; flex-direction:column; overflow:hidden; background:#f9fbff; color:#263248; font-size:14px; }
 .workspace:has(.rm-shell) { min-width:0; }
 .workspace-content:has(.rm-shell) { width:100%; }
 .rm-shell, .rm-shell * { box-sizing:border-box; }
 .rm-shell button, .rm-shell select, .rm-shell input { font:inherit; }
 .rm-shell button { cursor:pointer; }
 .rm-shell button:disabled { opacity:.45; cursor:not-allowed; }
-.rm-top-tabs { flex:none; display:flex; align-items:stretch; height:var(--workspace-tabs-height); gap:4px; padding:0 5px; overflow-x:auto; border-bottom:1px solid #b9bdc7; background:#f9fbff; }
-.rm-top-tab { position:relative; min-width:165px; padding:0 21px; border:1px solid #c9cbd0; border-bottom:0; border-radius:13px 13px 0 0; background:#fafbfe; color:#898d94; font-size:19px!important; white-space:nowrap; }
-.rm-top-tab.is-active { background:#fff; color:#25394f; font-weight:700; }
+.rm-top-tabs { flex:none; display:flex; align-items:stretch; height:var(--workspace-tabs-height); gap:2px; padding:0 24px; overflow-x:auto; border-bottom:1px solid #dbe0e9; background:#fff; }
+.rm-top-tab { position:relative; min-width:0; padding:0 18px; border:0; border-radius:0; background:transparent; color:#5c6b80; font-size:15px!important; font-weight:600; white-space:nowrap; transition:color 120ms ease, background 120ms ease; }
+.rm-top-tab:hover { background:#f4f8ff; color:#263248; }
+.rm-top-tab.is-active { background:transparent; color:#1764d2; box-shadow:inset 0 -2px 0 #2260df; }
 .rm-transfer-tab-count { display:inline-grid; min-width:20px; height:20px; margin-left:8px; padding:0 5px; place-items:center; border-radius:10px; background:#c53b35; color:#fff; font-size:11px; font-weight:700; vertical-align:middle; }
-.rm-top-tab.is-active::after { content:''; position:absolute; bottom:0; left:17%; width:66%; height:3px; border-radius:3px; background:#117ef1; }
+.rm-top-tab.is-active::after { content:none; }
 .rm-tab-pane[hidden] { display:none!important; }
 /* All resource tabs share the remaining space below the tab bar. */
 .rm-tab-pane { flex:1; min-height:0; overflow:hidden; }
@@ -139,8 +140,8 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-tab-pane .review-main-content { flex:1; min-height:0; overflow:auto; padding:calc(var(--rm-unit) * 9) 28px calc(var(--rm-unit) * 14) 12px; }
 .rm-tab-pane .review-inbox-grid { height:100%; min-height:0; }
 .rm-tab-pane .review-confirm-panel { min-height:0; }
-/* 중첩된 보류·연기 검토 화면의 높이는 자원관리 상단 탭(56px)을 기준으로 계산합니다. */
-.rm-tab-pane { --workspace-tabs-height: 56px; }
+/* 중첩된 보류·연기 검토 화면의 높이는 자원관리 상단 탭(44px)을 기준으로 계산합니다. */
+.rm-tab-pane { --workspace-tabs-height: 44px; }
 .rm-roster-tab-container { display:flex; height:100%; min-height:0; flex-direction:column; overflow:hidden; }
 .rm-roster-subtabs { display:flex; flex:none; gap:5px; padding:7px 18px 0; border-bottom:1px solid #d8e0eb; background:#fff; }
 .rm-roster-subtabs button { position:relative; min-height:37px; padding:0 13px; border:0; border-bottom:2px solid transparent; background:transparent; color:#63738a; font-size:12px; white-space:nowrap; }
@@ -228,7 +229,7 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
   .rm-transfer-item { padding:12px; }
   .rm-transfer-person-details { gap:10px; }
 }
-.rm-empty-pane { min-height:calc(100vh - var(--topbar-height) - 56px); background:#f9fbff; }
+.rm-empty-pane { min-height:calc(100vh - var(--topbar-height) - 44px); background:#f9fbff; }
 /* 편성인원목록 — 화면 내부 스타일. 다른 기능/전투편성 화면에는 적용하지 않습니다. */
 .rm-roster-layout {
   display:grid;

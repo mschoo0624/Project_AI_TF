@@ -10,7 +10,7 @@ export type SizeKey = 'small' | 'normal' | 'large' | 'side' | 'third' | 'twoThir
 export const WIDGET_ORDER: WidgetId[] = ['user', 'banner', 'search', 'calendar', 'schedule', 'today', 'work', 'contact', 'shortcuts', 'composition', 'briefing']
 export const WIDGET_LABELS: Record<WidgetId, string> = {
   user: '사용자 정보', banner: '배너·공지', search: '대상자 조회', calendar: '달력', schedule: '주요 일정',
-  today: '오늘 현황', work: '업무 알림', contact: '연락 알림', shortcuts: '바로가기', composition: '대상자 구성', briefing: '오늘 확인할 일',
+  today: '오늘 현황', work: '내 할 일', contact: '연락 알림', shortcuts: '바로가기', composition: '대상자 구성', briefing: '오늘 확인할 일',
 }
 // 이동·크기변경·숨김이 모두 불가능한 위젯
 export const LOCKED_WIDGETS: WidgetId[] = ['user', 'banner']
