@@ -136,16 +136,17 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-tab-pane { flex:1; min-height:0; overflow:hidden; }
 .rm-empty-pane { background:#f9fbff; }
 .rm-tab-pane>.review-management { height:100%; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
-.rm-tab-pane .workspace-subtabs { flex:none; height:calc(var(--rm-unit) * 45); }
+.rm-tab-pane .workspace-subtabs { flex:none; height:38px; }
 .rm-tab-pane .review-main-content { flex:1; min-height:0; overflow:auto; padding:calc(var(--rm-unit) * 9) 28px calc(var(--rm-unit) * 14) 12px; }
 .rm-tab-pane .review-inbox-grid { height:100%; min-height:0; }
 .rm-tab-pane .review-confirm-panel { min-height:0; }
 /* 중첩된 보류·연기 검토 화면의 높이는 자원관리 상단 탭(44px)을 기준으로 계산합니다. */
 .rm-tab-pane { --workspace-tabs-height: 44px; }
 .rm-roster-tab-container { display:flex; height:100%; min-height:0; flex-direction:column; overflow:hidden; }
-.rm-roster-subtabs { display:flex; flex:none; gap:5px; padding:7px 18px 0; border-bottom:1px solid #d8e0eb; background:#fff; }
-.rm-roster-subtabs button { position:relative; min-height:37px; padding:0 13px; border:0; border-bottom:2px solid transparent; background:transparent; color:#63738a; font-size:12px; white-space:nowrap; }
-.rm-roster-subtabs button.is-active { border-bottom-color:#2670ed; color:#1c5fc7; font-weight:700; }
+.rm-roster-subtabs { display:flex; flex:none; align-items:stretch; gap:2px; height:38px; padding:0 24px; border-bottom:1px solid #dbe0e9; background:#fff; }
+.rm-roster-subtabs button { padding:0 14px; border:0; background:transparent; color:#5c6b80; font-size:13px!important; font-weight:500; white-space:nowrap; }
+.rm-roster-subtabs button:hover { background:#f4f8ff; color:#263248; }
+.rm-roster-subtabs button.is-active { color:#1764d2; font-weight:700; box-shadow:inset 0 -2px 0 #2260df; }
 .rm-roster-subtab-pane { flex:1; min-height:0; overflow:hidden; }
 .rm-roster-subtab-pane[hidden] { display:none!important; }
 
