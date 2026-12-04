@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 from datetime import datetime, timezone
+from hashlib import sha256
+from uuid import uuid4
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -15,7 +17,8 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.assignment import (
-    POSITION_SPECIALTIES, _audit_assignment, eligible_assignment_people, formation_group, rank_candidates_for_position,
+    POSITION_SPECIALTIES, _audit_assignment, begin_assignment_write_lock, classify_person_specialty,
+    eligible_assignment_people, formation_group, personnel_category, rank_candidates_for_position,
 )
 from user.app.services.audit import record_change
 
@@ -26,6 +29,10 @@ ALLOWED_CHILDREN = {
     "platoon": {"squad"},
     "squad": set(),
 }
+
+
+class FormationPreviewChanged(ValueError):
+    """The formation pool or target squads changed after preview."""
 
 
 def _audit_organization(
@@ -334,6 +341,355 @@ def plan_vacancies(db: Session, selected_id: int,
             "remaining_eligible": len(available) - len(planned)}
 
 
+def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
+    from user.app.services.person_status import (
+        assignment_blockers, assignment_exclusion_reason, operational_statuses,
+    )
+
+    nodes = _nodes(db)
+    selected = _get(nodes, selected_id)
+    target_nodes = [node for node in [selected, *_descendants(nodes, selected_id)]
+                    if node.kind == "squad" and node.squad_id is not None]
+    people = list(db.scalars(select(Person).order_by(Person.military_number)))
+    blockers = assignment_blockers(db, people)
+    statuses = operational_statuses(db, people)
+    unassigned = [person for person in people if person.squad_id is None]
+    eligible = eligible_assignment_people(db, unassigned)
+    eligible_ids = {person.military_number for person in eligible}
+    excluded = [person for person in unassigned if person.military_number not in eligible_ids]
+    squads = {
+        squad.id: squad for squad in db.scalars(
+            select(Squad).where(Squad.id.in_([node.squad_id for node in target_nodes]))
+        )
+    }
+    squad_names = {squad_id: squad.name for squad_id, squad in squads.items()}
+    plan = plan_vacancies(db, selected_id, people=people)
+    planned = plan["planned"]
+    planned_by_squad: dict[int, list[Person]] = defaultdict(list)
+    planned_by_group: Counter[tuple[str, str, str | None]] = Counter()
+    for person, squad_id in planned:
+        planned_by_squad[squad_id].append(person)
+        planned_by_group[formation_group(person)] += 1
+
+    existing_by_squad: dict[int, list[Person]] = defaultdict(list)
+    for person in people:
+        if person.squad_id is not None:
+            existing_by_squad[person.squad_id].append(person)
+
+    group_capacity: Counter[tuple[str, str, str | None]] = Counter()
+    group_existing: Counter[tuple[str, str, str | None]] = Counter()
+    candidate_counts = Counter(formation_group(person) for person in eligible)
+    remaining_slots = 0
+    for node in target_nodes:
+        squad_id = node.squad_id
+        current = existing_by_squad.get(squad_id, [])
+        virtual = [*current, *planned_by_squad.get(squad_id, [])]
+        groups = {formation_group(person) for person in virtual}
+        capacity = node.planned_strength or DEFAULT_SQUAD_CAPACITY
+        remaining_slots += max(0, capacity - len(virtual))
+        if len(groups) != 1:
+            continue
+        group = next(iter(groups))
+        group_capacity[group] += capacity
+        group_existing[group] += len(current)
+
+    gap_groups = set(candidate_counts) | set(group_capacity)
+    gaps = []
+    for group in sorted(gap_groups):
+        vacancy_count = max(0, group_capacity[group] - group_existing[group])
+        candidate_count = candidate_counts[group]
+        difference = candidate_count - vacancy_count
+        gaps.append({
+            "branch": group[0],
+            "category": group[1],
+            "position": group[2],
+            "vacancies": vacancy_count,
+            "compatible_candidates": candidate_count,
+            "gap": difference,
+            "shortage": max(0, -difference),
+            "surplus": max(0, difference),
+            "planned_assignments": planned_by_group[group],
+        })
+
+    assignment_rows = [
+        {
+            "military_number": person.military_number,
+            "name": person.name,
+            "branch": person.branch,
+            "category": personnel_category(person.rank),
+            "position": person.position,
+            "squad_id": squad_id,
+            "squad_name": squad_names.get(squad_id, str(squad_id)),
+            "tier": classify_person_specialty(person, person.position or ""),
+        }
+        for person, squad_id in planned
+    ]
+    planned_ids = {person.military_number for person, _ in planned}
+    unplaced = []
+    for person in eligible:
+        if person.military_number in planned_ids:
+            continue
+        group = formation_group(person)
+        reason = ("선택한 단위에 남은 빈자리가 없습니다." if remaining_slots == 0
+                  else "군별·인원구분·직책이 호환되는 빈자리가 없습니다.")
+        unplaced.append({
+            "military_number": person.military_number,
+            "name": person.name,
+            "branch": person.branch,
+            "category": personnel_category(person.rank),
+            "position": person.position,
+            "reason": reason,
+            "group": {"branch": group[0], "category": group[1], "position": group[2]},
+        })
+
+    excluded_by_reason: Counter[str] = Counter()
+    rows = []
+    for person in people:
+        is_assigned = person.squad_id is not None
+        exclusion_reason = assignment_exclusion_reason(blockers.get(person.military_number)) \
+            if not is_assigned else None
+        if exclusion_reason:
+            excluded_by_reason[exclusion_reason] += 1
+        rows.append({
+            "military_number": person.military_number,
+            "name": person.name,
+            "branch": person.branch,
+            "rank": person.rank,
+            "category": personnel_category(person.rank),
+            "position": person.position,
+            "specialty": person.specialty,
+            "squad_id": person.squad_id,
+            "squad_name": squads[person.squad_id].name if person.squad_id in squads else None,
+            "operational_statuses": list(statuses[person.military_number]),
+            "assignment_state": "assigned" if is_assigned else (
+                "excluded" if exclusion_reason else "eligible"
+            ),
+            "exclusion_reason": exclusion_reason,
+        })
+
+    target_node_ids = sorted(node.id for node in [selected, *_descendants(nodes, selected_id)])
+    snapshot = {
+        "scope_id": selected_id,
+        "nodes": [
+            {"id": node.id, "parent_id": node.parent_id, "kind": node.kind,
+             "squad_id": node.squad_id, "planned_strength": node.planned_strength}
+            for node in (nodes[node_id] for node_id in target_node_ids)
+        ],
+        "people": [
+            {column.name: getattr(person, column.name) for column in Person.__table__.columns}
+            for person in people
+        ],
+        "blockers": blockers,
+        "statuses": statuses,
+        "audit_log_watermark": db.scalar(select(func.max(AuditLog.id))) or 0,
+    }
+    snapshot_digest = sha256(json.dumps(
+        snapshot, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    preview_id = sha256(json.dumps({
+        "snapshot": snapshot_digest,
+        "assignments": [(row["military_number"], row["squad_id"]) for row in assignment_rows],
+    }, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+    assigned_count = sum(person.squad_id is not None for person in people)
+    return {
+        "scope_id": selected_id,
+        "preview_id": preview_id,
+        "counts": {
+            "total_people": len(people),
+            "assigned": assigned_count,
+            "eligible_candidates": len(eligible),
+            "excluded_candidates": len(excluded),
+            "remaining_eligible": len(eligible) - len(planned),
+        },
+        "excluded_by_reason": dict(excluded_by_reason),
+        "people": rows,
+        "gap_analysis": gaps,
+        "assignments": assignment_rows,
+        "unplaced": unplaced,
+        "total_shortfall": plan["shortfall"],
+    }
+
+
+def formation_overview(db: Session, selected_id: int) -> dict[str, object]:
+    """Read the roster pool, shared eligibility reasons, and scoped vacancy plan."""
+    return _formation_plan_data(db, selected_id)
+
+
+def confirm_formation_preview(
+    db: Session, selected_id: int, preview_id: str,
+    actor_user_id: int, actor_label: str,
+) -> dict[str, object]:
+    """Revalidate and atomically apply the exact current preview under a SQLite write lock."""
+    try:
+        begin_assignment_write_lock(db)
+        current = _formation_plan_data(db, selected_id)
+        if current["preview_id"] != preview_id:
+            raise FormationPreviewChanged(
+                "미리보기 후 인원·자격·분대 정보가 변경되었습니다. 다시 미리보기해 주세요."
+            )
+        if not current["assignments"]:
+            raise ValueError("편성할 호환 후보가 없습니다.")
+
+        from user.app.services.person_status import prosecution_review_people
+
+        by_id = {person.military_number: person for person in db.scalars(select(Person))}
+        flagged = prosecution_review_people(
+            db, [by_id[row["military_number"]] for row in current["assignments"]],
+        )
+        trace_id = uuid4().hex
+        for row in current["assignments"]:
+            person = by_id[row["military_number"]]
+            squad_id = row["squad_id"]
+            person.squad_id = squad_id
+            db.add(Assignment(
+                person_id=person.military_number, squad_id=squad_id,
+                assigned_date=date.today(), status="assigned",
+            ))
+            after: dict[str, int | str] = {"squad_id": squad_id, "scope_id": selected_id}
+            if person.military_number in flagged:
+                after["review_warning"] = "고발 검토 대상"
+            detail = [{
+                "military_number": person.military_number,
+                "name": person.name,
+                "squad_id": squad_id,
+                "from_squad_id": None,
+            }]
+            db.add(AuditLog(
+                user_id=actor_user_id,
+                action="assign",
+                table_name="assignment",
+                entity_key=person.military_number,
+                actor_label=actor_label,
+                before_data=json.dumps({"squad_id": None}, ensure_ascii=False),
+                after_data=json.dumps(after, ensure_ascii=False),
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                source="화면",
+                trace_id=trace_id,
+                summary=f"전투편성 자동편성 {person.name} → {row['squad_name']}",
+                detail=json.dumps(detail, ensure_ascii=False),
+            ))
+        db.commit()
+        return {
+            "trace_id": trace_id,
+            "scope_id": selected_id,
+            "total_assigned": len(current["assignments"]),
+            "total_shortfall": current["total_shortfall"],
+            "assigned": current["assignments"],
+            "remaining_eligible": current["counts"]["remaining_eligible"],
+            "excluded_candidates": current["counts"]["excluded_candidates"],
+        }
+    except Exception:
+        db.rollback()
+        raise
+
+
+def undo_formation_auto_fill(
+    db: Session, selected_id: int, trace_id: str,
+    actor_user_id: int, actor_label: str,
+) -> dict[str, object]:
+    """Undo only unchanged, still-eligible members from the latest scoped auto-fill."""
+    try:
+        begin_assignment_write_lock(db)
+        auto_fill_logs = list(db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "assign",
+                AuditLog.table_name == "assignment",
+                AuditLog.summary.like("전투편성 자동편성 %"),
+            ).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        ))
+        latest_trace = None
+        for row in auto_fill_logs:
+            try:
+                data = json.loads(row.after_data or "{}")
+            except json.JSONDecodeError as error:
+                raise ValueError("자동편성 감사 기록을 읽을 수 없습니다.") from error
+            if data.get("scope_id") == selected_id:
+                latest_trace = row.trace_id
+                break
+        if latest_trace is None or latest_trace != trace_id:
+            raise ValueError("마지막 자동편성만 되돌릴 수 있습니다. 편제 정보를 새로고침하세요.")
+        if db.scalar(select(AuditLog.id).where(
+            AuditLog.action == "organization.auto_fill_undo",
+            AuditLog.trace_id == trace_id,
+        )) is not None:
+            raise ValueError("이 자동편성은 이미 되돌렸습니다.")
+        logs = [row for row in auto_fill_logs if row.trace_id == trace_id]
+        if not logs:
+            raise ValueError("되돌릴 자동편성 기록을 찾을 수 없습니다.")
+
+        entries = []
+        for row in logs:
+            try:
+                data = json.loads(row.after_data or "{}")
+                detail = json.loads(row.detail or "[]")
+            except json.JSONDecodeError as error:
+                raise ValueError("자동편성 감사 기록을 읽을 수 없습니다.") from error
+            if data.get("scope_id") != selected_id or len(detail) != 1:
+                raise ValueError("자동편성 감사 기록이 예상한 형식과 다릅니다.")
+            entries.append(detail[0])
+
+        people = {person.military_number: person for person in db.scalars(select(Person))}
+        from user.app.services.person_status import assignment_blockers, assignment_exclusion_reason
+
+        present = [people[item["military_number"]] for item in entries
+                   if item["military_number"] in people]
+        blockers = assignment_blockers(db, present)
+        undone = []
+        skipped = []
+        for item in entries:
+            person = people.get(item["military_number"])
+            if person is None:
+                skipped.append({"military_number": item["military_number"], "reason": "인원 정보가 없습니다."})
+                continue
+            if person.squad_id != item["squad_id"]:
+                skipped.append({
+                    "military_number": person.military_number,
+                    "name": person.name,
+                    "reason": "자동편성 후 해제되었거나 다른 분대로 이동했습니다.",
+                })
+                continue
+            blocker = blockers.get(person.military_number)
+            if blocker:
+                skipped.append({
+                    "military_number": person.military_number,
+                    "name": person.name,
+                    "reason": assignment_exclusion_reason(blocker) or "편성 확인 필요",
+                })
+                continue
+            db.execute(delete(Assignment).where(
+                Assignment.person_id == person.military_number,
+                Assignment.squad_id == item["squad_id"],
+            ))
+            person.squad_id = None
+            undone.append({
+                "military_number": person.military_number,
+                "name": person.name,
+                "squad_id": item["squad_id"],
+            })
+
+        db.add(AuditLog(
+            user_id=actor_user_id,
+            action="organization.auto_fill_undo",
+            table_name="assignment",
+            entity_key=trace_id,
+            actor_label=actor_label,
+            before_data=json.dumps({"trace_id": trace_id}, ensure_ascii=False),
+            after_data=json.dumps({"undone": len(undone), "skipped": skipped}, ensure_ascii=False),
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            source="화면",
+            trace_id=trace_id,
+            summary=f"전투편성 자동편성 되돌리기 {len(undone)}명",
+            detail=json.dumps(undone, ensure_ascii=False),
+        ))
+        db.commit()
+        return {"trace_id": trace_id, "undone": undone, "skipped": skipped,
+                "undone_count": len(undone), "skipped_count": len(skipped)}
+    except Exception:
+        db.rollback()
+        raise
+
+
 def root_node_id(db: Session) -> int | None:
     return db.scalar(select(OrganizationNode.id).where(OrganizationNode.kind == "root")
                      .order_by(OrganizationNode.id).limit(1))
@@ -344,9 +700,10 @@ def assign_vacancies(
     actor_user_id: int | None = None, actor_label: str = "system",
 ) -> dict[str, object]:
     """Fill vacancies in existing squads without changing the hierarchy."""
-    plan = plan_vacancies(db, selected_id)
-    assignments: list[dict[str, object]] = []
     try:
+        begin_assignment_write_lock(db)
+        plan = plan_vacancies(db, selected_id)
+        assignments: list[dict[str, object]] = []
         for candidate, squad_id in plan["planned"]:
             candidate.squad_id = squad_id
             db.add(Assignment(person_id=candidate.military_number, squad_id=squad_id,

@@ -10,6 +10,7 @@ from collections import Counter
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, selectinload
 
 from user.app.database import get_db
@@ -17,11 +18,12 @@ from user.app.models.squad import Squad
 from user.app.models.person import Person
 from user.app.models.user import User
 from user.app.schemas.assignment import AssignmentConfirmation, AssignmentPlan, AutomaticAssignmentPlan
-from user.app.services.auth import require_scheduler, require_viewer
+from user.app.services.auth import require_authenticated_scheduler, require_viewer
 from user.app.services.specialties import specialty_metadata
 from user.app.services.assignment import (
 	auto_assign_people,
 	available_assignment_candidates,
+	begin_assignment_write_lock,
 	confirm_assignment_selections,
 	fill_squad_positions,
 	personnel_category,
@@ -32,12 +34,12 @@ from user.app.services.assignment import (
 router = APIRouter(prefix="/squads", tags=["squads"])
 
 
-@router.post("/{squad_id}/fill-positions", dependencies=[Depends(require_scheduler)])
+@router.post("/{squad_id}/fill-positions", dependencies=[Depends(require_authenticated_scheduler)])
 def fill_positions(
 	squad_id: int,
 	plan: AssignmentPlan,
 	db: Session = Depends(get_db),
-	actor: User = Depends(require_scheduler),
+	actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
 	try:
 		return fill_squad_positions(
@@ -51,6 +53,9 @@ def fill_positions(
 		)
 	except ValueError as error:
 		raise HTTPException(status_code=400, detail=str(error)) from error
+	except OperationalError as error:
+		db.rollback()
+		raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
 @router.get("/assignment-candidates", dependencies=[Depends(require_viewer)])
@@ -61,21 +66,28 @@ def assignment_candidates(
 	return available_assignment_candidates(db, position)
 
 
-@router.post("/assignments/confirm", dependencies=[Depends(require_scheduler)])
+@router.post("/assignments/confirm", dependencies=[Depends(require_authenticated_scheduler)])
 def confirm_assignments(
 	payload: AssignmentConfirmation,
 	db: Session = Depends(get_db),
-	actor: User = Depends(require_scheduler),
+	actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
 	try:
-		return confirm_assignment_selections(
+		begin_assignment_write_lock(db)
+		result = confirm_assignment_selections(
 			db,
 			((selection.person_id, selection.squad_id) for selection in payload.assignments),
+			commit=False,
 			actor_user_id=actor.id,
 			actor_label=actor.username,
 		)
+		db.commit()
+		return result
 	except ValueError as error:
 		raise HTTPException(status_code=400, detail=str(error)) from error
+	except OperationalError as error:
+		db.rollback()
+		raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
 @router.post("/assignments/review-warning", dependencies=[Depends(require_viewer)])
@@ -90,25 +102,33 @@ def assignment_review_warning(
 	return {"flagged": bool(prosecution_review_people(db, people))}
 
 
-@router.post("/assignments/reset", dependencies=[Depends(require_scheduler)])
+@router.post("/assignments/reset", dependencies=[Depends(require_authenticated_scheduler)])
 def reset_assignments(
 	db: Session = Depends(get_db),
-	actor: User = Depends(require_scheduler),
+	actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, int]:
-	return reset_assignment_pool(db, actor.id, actor.username)
+	try:
+		begin_assignment_write_lock(db)
+		return reset_assignment_pool(db, actor.id, actor.username)
+	except OperationalError as error:
+		db.rollback()
+		raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
-@router.post("/assignments/auto", dependencies=[Depends(require_scheduler)])
+@router.post("/assignments/auto", dependencies=[Depends(require_authenticated_scheduler)])
 def auto_assignments(
 	plan: AutomaticAssignmentPlan,
 	db: Session = Depends(get_db),
-	actor: User = Depends(require_scheduler),
+	actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
 	try:
 		return auto_assign_people(db, plan.limit, actor.id, actor.username)
 	
 	except ValueError as error:
 		raise HTTPException(status_code=400, detail=str(error)) from error
+	except OperationalError as error:
+		db.rollback()
+		raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
 @router.get("/assignments/recommendations/{person_id}", dependencies=[Depends(require_viewer)])
