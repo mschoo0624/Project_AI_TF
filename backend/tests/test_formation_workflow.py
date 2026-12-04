@@ -149,7 +149,7 @@ def test_preview_is_read_only_confirm_revalidates_exact_plan_and_undo_logs(tmp_p
     engine = _engine(tmp_path / "workflow.db")
     with Session(engine) as db:
         node = _formation(db, capacity=2)
-        _person(db, "candidate", branch="해병대")
+        _person(db, "candidate", branch="해병대", mobilization_status="동원미지정")
         db.commit()
         node_id = node.id
         before = {
@@ -178,6 +178,7 @@ def test_preview_is_read_only_confirm_revalidates_exact_plan_and_undo_logs(tmp_p
         result = confirm_formation_preview(db, node_id, current["preview_id"], None, "scheduler")
         assert result["assigned"] == current["assignments"]
         assert db.get(Person, "candidate").squad_id == node.squad_id
+        assert db.get(Person, "candidate").mobilization_status == "동원지정"
         logs = list(db.scalars(select(AuditLog).where(
             AuditLog.trace_id == result["trace_id"], AuditLog.action == "assign",
         )))
@@ -187,6 +188,7 @@ def test_preview_is_read_only_confirm_revalidates_exact_plan_and_undo_logs(tmp_p
         undone = undo_formation_auto_fill(db, node_id, result["trace_id"], None, "scheduler")
         assert undone["undone_count"] == 1
         assert db.get(Person, "candidate").squad_id is None
+        assert db.get(Person, "candidate").mobilization_status == "동원미지정"
         assert db.scalar(select(AuditLog.id).where(
             AuditLog.action == "organization.auto_fill_undo",
             AuditLog.trace_id == result["trace_id"],

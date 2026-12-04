@@ -92,7 +92,8 @@ def save_profile(
         if "callup_release_date" in values:
             person.callup_release_date = values["callup_release_date"]
         if mobilization != (person.mobilization_status or ""):
-            apply_mobilization_status_change(db, person, mobilization)
+            apply_mobilization_status_change(db, person, mobilization,
+                                             actor_user_id=actor_user_id, actor_label=actor)
         recalculate_person(
             db, person.military_number, 1, "status_change", actor,
             actor_user_id=actor_user_id,

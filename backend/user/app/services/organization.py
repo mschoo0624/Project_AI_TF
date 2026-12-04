@@ -21,6 +21,7 @@ from user.app.services.assignment import (
     eligible_assignment_people, formation_group, personnel_category, rank_candidates_for_position,
 )
 from user.app.services.audit import record_change
+from user.app.services.formation_designation import designate_for_assignment, restore_on_release
 
 KINDS = {"root", "company", "platoon", "squad"}
 ALLOWED_CHILDREN = {
@@ -107,7 +108,9 @@ def release_members(db: Session, selected_id: int, person_id: str | None = None,
             ))
             released.append({"military_number": person.military_number, "name": person.name,
                              "squad_id": person.squad_id})
+            previous_squad = person.squad_id
             person.squad_id = None
+            restore_on_release(db, person, previous_squad, actor_user_id, actor_label)
         if released:
             scope = "" if selected.kind == "root" else f"{selected.name} "
             record_change(db, "release", f"{scope}편성 해제 {len(released)}명", released)
@@ -546,6 +549,7 @@ def confirm_formation_preview(
                 person_id=person.military_number, squad_id=squad_id,
                 assigned_date=date.today(), status="assigned",
             ))
+            designate_for_assignment(db, person, squad_id, actor_user_id, actor_label)
             after: dict[str, int | str] = {"squad_id": squad_id, "scope_id": selected_id}
             if person.military_number in flagged:
                 after["review_warning"] = "고발 검토 대상"
@@ -662,6 +666,7 @@ def undo_formation_auto_fill(
                 Assignment.squad_id == item["squad_id"],
             ))
             person.squad_id = None
+            restore_on_release(db, person, item["squad_id"], actor_user_id, actor_label)
             undone.append({
                 "military_number": person.military_number,
                 "name": person.name,
@@ -708,6 +713,8 @@ def assign_vacancies(
             candidate.squad_id = squad_id
             db.add(Assignment(person_id=candidate.military_number, squad_id=squad_id,
                               assigned_date=date.today(), status="assigned"))
+            designate_for_assignment(db, candidate, squad_id, actor_label=actor_label,
+                                     actor_user_id=actor_user_id)
             assignments.append({"military_number": candidate.military_number,
                                 "name": candidate.name, "squad_id": squad_id})
         if assignments:

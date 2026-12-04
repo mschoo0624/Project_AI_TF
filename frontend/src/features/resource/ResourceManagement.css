@@ -1356,6 +1356,7 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
   background:#fff;
   box-shadow:var(--org-shadow);
 }
+.rm-org-roster { min-height:min(460px,70vh); }
 .rm-org-roster-heading,.rm-org-gap-panel>header {
   flex:none;
   display:flex;

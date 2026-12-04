@@ -146,7 +146,7 @@ def test_non_assignable_transfer_is_confirmed_without_a_squad_or_designation_cha
 		assert db.scalars(select(Assignment)).all() == []
 
 
-def test_undesignated_transfer_can_join_designated_members_without_changing_designation():
+def test_undesignated_transfer_becomes_designated_when_assigned():
 	with make_session() as db:
 		db.add(Squad(id=1, name="mixed designation"))
 		db.add(Person(military_number="existing", name="existing", branch="육군", rank="병장",
@@ -158,9 +158,9 @@ def test_undesignated_transfer_can_join_designated_members_without_changing_desi
 		transfer = submit_transfer_intake(payload, db)
 		result = confirm_transfer_intake(transfer.id, db)
 		assert result.assigned_squad_id == 1
-		assert result.operational_statuses == ["동원미지정", "편성 완료"]
+		assert result.operational_statuses == ["편성 완료"]
 		assert db.get(Person, "existing").squad_id == 1
-		assert db.get(Person, payload.person.military_number).mobilization_status == "동원미지정"
+		assert db.get(Person, payload.person.military_number).mobilization_status == "동원지정"
 
 
 def test_officer_type_two_round_accepts_28_hours() -> None:
@@ -363,12 +363,12 @@ def test_transfer_preserves_confirmed_round_one_absence_and_current_year_complet
 	current_result = db.scalars(select(TrainingYearResult).where(
 		TrainingYearResult.person_id == payload.person.military_number,
 		TrainingYearResult.service_year == 2,
-		TrainingYearResult.training_type == "동원훈련Ⅱ형",
+		TrainingYearResult.training_type == "동원훈련Ⅰ형",
 	)).one()
 	assert carryover.current_round == 3
 	assert round_state.current_round == 3
 	assert current_result.unmet_hours == 0
-	assert db.get(Person, payload.person.military_number).mobilization_status == "동원미지정"
+	assert db.get(Person, payload.person.military_number).mobilization_status == "동원지정"
 	db.close()
 
 

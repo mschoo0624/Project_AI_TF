@@ -17,6 +17,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.audit import record_change
+from user.app.services.formation_designation import designate_for_assignment, restore_on_release
 from user.app.services.specialties import ARMY_REFERENCE, POSITION_SPECIALTIES, TEST_POSITION_SPECIALTIES
 
 SPECIALTY_TO_POSITION: dict[str, str] = {
@@ -137,7 +138,7 @@ def reconcile_assignment_eligibility(
 	actor_user_id: int | None = None, actor_label: str = "system",
 	today: date | None = None,
 ) -> dict[str, object]:
-	"""Release invalid memberships without changing designation or training history; caller commits."""
+	"""Release invalid memberships and restore assignment-created designation changes."""
 	from user.app.services.person_status import assignment_blockers
 
 	members = list(db.scalars(select(Person).where(Person.squad_id.is_not(None))))
@@ -153,13 +154,17 @@ def reconcile_assignment_eligibility(
 			reason = "분대의 군별·인원 구분·직책 불일치"
 		if reason is None:
 			continue
+		previous_squad = person.squad_id
+		if previous_squad is None:
+			continue
 		before = {"military_number": person.military_number, "name": person.name,
-		          "squad_id": person.squad_id, "reason": reason}
+		          "squad_id": previous_squad, "reason": reason}
 		db.execute(update(Assignment).where(
 			Assignment.person_id == person.military_number,
 			Assignment.squad_id == person.squad_id, Assignment.status == "assigned",
 		).values(status="released"))
 		person.squad_id = None
+		restore_on_release(db, person, previous_squad, actor_user_id, actor_label)
 		released.append(before)
 	if released:
 		record_change(db, "release", f"편성 자격 변경 자동 해제 {len(released)}명", released)
@@ -370,6 +375,7 @@ def fill_squad_positions(
 						status="assigned",
 					)
 				)
+				designate_for_assignment(db, person, squad_id, actor_user_id, actor_label)
 				remaining.remove(person)
 				assigned_people.append(person)
 				assigned.append({"military_number": person.military_number, "name": person.name})
@@ -500,6 +506,7 @@ def confirm_assignment_selections(
 					status="assigned",
 				)
 			)
+			designate_for_assignment(db, person, squad_id, actor_user_id, actor_label)
 			assigned.append({"military_number": person_id, "name": person.name, "squad_id": squad_id})
 		result = {"total_assigned": len(assigned), "assigned": assigned}
 		if assigned:
@@ -527,7 +534,9 @@ def reset_assignment_pool(
 	try:
 		assigned_people = list(db.scalars(select(Person).where(Person.squad_id.is_not(None))).all())
 		for person in assigned_people:
+			previous_squad = person.squad_id
 			person.squad_id = None
+			restore_on_release(db, person, previous_squad, actor_user_id, actor_label)
 		reset_count = len(assigned_people)
 		db.query(Assignment).delete(synchronize_session=False)
 		if reset_count:
@@ -627,6 +636,7 @@ def auto_assign_people(
 						status="assigned",
 					)
 				)
+				designate_for_assignment(db, person, squad.id, actor_user_id, actor_label)
 				assigned.append({
 					"military_number": person.military_number,
 					"name": person.name,
@@ -755,6 +765,7 @@ def reassign_person(
 		db.query(Assignment).filter(Assignment.person_id == person_id).delete(synchronize_session=False)
 		person.squad_id = squad_id
 		db.add(Assignment(person_id=person_id, squad_id=squad_id, assigned_date=date.today(), status="assigned"))
+		designate_for_assignment(db, person, squad_id, actor_user_id, actor_label)
 		moved = {"military_number": person_id, "name": person.name, "from_squad_id": previous, "squad_id": squad_id}
 		record_change(db, "move", f"재편성 {person.name} ({previous}번 → {squad_id}번 분대)", [moved])
 		_audit_assignment(db, actor_user_id, actor_label, "assignment.move",

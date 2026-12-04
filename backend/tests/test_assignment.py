@@ -271,7 +271,7 @@ def test_designated_and_undesignated_people_can_share_a_compatible_squad(mode):
         assert designated.squad_id == undesignated.squad_id == 1
         assert all("편성 완료" in labels and "편성 가능" not in labels
                    for labels in operational_statuses(db, [designated, undesignated]).values())
-        assert undesignated.mobilization_status == "동원미지정"
+        assert undesignated.mobilization_status == "동원지정"
 
 
 @pytest.mark.parametrize("designation", [None, "해당없음", "unknown"])
@@ -285,7 +285,239 @@ def test_missing_or_unknown_designation_is_not_a_formation_condition(designation
         result = confirm_assignment_selections(db, [("allowed", 1)]) if mode == "manual" else auto_assign_people(db)
         assert result["total_assigned"] == 1
         assert person.squad_id == 1
-        assert person.mobilization_status == designation
+        assert person.mobilization_status == "동원지정"
+
+
+def test_assignment_move_release_restores_conflicting_values_and_audits():
+    import json
+    from user.app.models.annual_status import AnnualStatus
+    from user.app.services.person_status import operational_statuses
+
+    with make_session() as db:
+        db.add_all([Squad(id=1, name="first"), Squad(id=2, name="second")])
+        person = add_person(db, "roundtrip", "행정병", "3111101", service_year=2)
+        person.mobilization_status = "동원미지정"
+        db.add(AnnualStatus(person_id="roundtrip", service_year=2, mobilization_status="동원지정"))
+        db.commit()
+        confirm_assignment_selections(db, [("roundtrip", 1)], actor_label="tester")
+        assert person.mobilization_status == "동원지정"
+        assert "동원 상태 확인 필요" not in operational_statuses(db, [person])["roundtrip"]
+        log = db.scalars(select(AuditLog).where(AuditLog.action == "assignment.designation")).one()
+        assert log.actor_label == "tester" and log.entity_key == "roundtrip"
+        assert json.loads(log.before_data)["mobilization_status"] == "동원미지정"
+        assert json.loads(log.after_data)["squad_id"] == 1
+        reassign_person(db, "roundtrip", 2)
+        reset_assignment_pool(db)
+        assert person.mobilization_status == "동원미지정"
+        assert db.get(AnnualStatus, ("roundtrip", 2)).mobilization_status == "동원지정"
+        assert "동원 상태 확인 필요" in operational_statuses(db, [person])["roundtrip"]
+        assert db.scalar(select(AuditLog.id).where(AuditLog.action == "assignment.designation_restore"))
+
+
+def test_move_redesignates_a_later_manual_change_without_losing_original_status():
+    with make_session() as db:
+        db.add_all([Squad(id=1, name="first"), Squad(id=2, name="second")])
+        person = add_person(db, "move", "행정병", "3111101", service_year=2)
+        person.mobilization_status = "동원미지정"
+        db.commit()
+        confirm_assignment_selections(db, [("move", 1)])
+        apply_mobilization_status_change(db, person, "동원미지정")
+        db.commit()
+        reassign_person(db, "move", 2)
+        assert person.mobilization_status == "동원지정"
+        reset_assignment_pool(db)
+        assert person.mobilization_status == "동원미지정"
+
+
+def test_missing_historical_status_is_not_invented_when_assigning():
+    from user.app.services.training import load_training_inputs, mobilization_status_for_year
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="unknown history"))
+        person = add_person(db, "unknown-history", "행정병", "3111101", service_year=2)
+        person.mobilization_status = None
+        db.commit()
+        confirm_assignment_selections(db, [("unknown-history", 1)])
+        inputs = load_training_inputs(db, [person])["unknown-history"]
+        assert mobilization_status_for_year(db, person, 1) is None
+        assert mobilization_status_for_year(db, person, 1, inputs=inputs) is None
+        reset_assignment_pool(db)
+        assert person.mobilization_status is None
+
+
+def test_existing_members_are_synchronized_once_and_restored_on_release():
+    from sync_formation_designations import synchronize
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="existing"))
+        person = add_person(db, "existing-sync", "행정병", "3111101", service_year=2, squad_id=1)
+        person.mobilization_status = "동원미지정"
+        db.add(Assignment(person_id=person.military_number, squad_id=1,
+                          assigned_date=date.today(), status="assigned"))
+        db.commit()
+        assert synchronize(db) == {"members": 1, "stored_changed": 1, "annual_changed": 1}
+        db.commit()
+        assert synchronize(db) == {"members": 1, "stored_changed": 0, "annual_changed": 0}
+        assert person.squad_id == 1 and person.mobilization_status == "동원지정"
+        reset_assignment_pool(db)
+        assert person.mobilization_status == "동원미지정"
+
+
+def test_restart_does_not_replace_restored_missing_designation(monkeypatch):
+    from user.app import database
+    from user.app.models.annual_status import AnnualStatus
+
+    db = make_session()
+    engine = db.get_bind()
+    db.add(Squad(id=1, name="restart"))
+    person = add_person(db, "restart", "행정병", "3111101", service_year=2)
+    person.mobilization_status = None
+    db.commit()
+    confirm_assignment_selections(db, [("restart", 1)])
+    reset_assignment_pool(db)
+    db.close()
+    monkeypatch.setattr(database, "engine", engine)
+    database.init_db()
+    with Session(engine) as check:
+        assert check.get(Person, "restart").mobilization_status is None
+        assert check.get(AnnualStatus, ("restart", 2)) is None
+
+
+def test_assignment_preserves_prior_year_carryover_and_restores_missing_current_record():
+    from user.app.models.annual_status import AnnualStatus
+    from user.app.models.training_recalculation import TrainingCarryover
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="carryover"))
+        person = add_person(db, "carryover", "행정병", "3111101", service_year=2)
+        person.rank = "병장"
+        person.mobilization_status = "동원미지정"
+        db.commit()
+        recalculate_person(db, "carryover")
+        db.commit()
+        before = [(r.origin_year, r.training_type, r.remaining_hours)
+                  for r in db.scalars(select(TrainingCarryover))]
+        assert before
+        confirm_assignment_selections(db, [("carryover", 1)])
+        after = [(r.origin_year, r.training_type, r.remaining_hours)
+                 for r in db.scalars(select(TrainingCarryover))]
+        assert before == after
+        from user.app.services.training import mobilization_status_for_year
+        assert mobilization_status_for_year(db, person, 1) == "동원미지정"
+        assert db.get(AnnualStatus, ("carryover", 2)).mobilization_status == "동원지정"
+        reset_assignment_pool(db)
+        assert person.mobilization_status == "동원미지정"
+        assert db.get(AnnualStatus, ("carryover", 2)) is None
+
+
+def test_assignment_keeps_existing_historical_calculations_and_allocations():
+    from user.app.models.training_recalculation import (
+        TrainingCarryover, TrainingCarryoverResolution, TrainingYearResult,
+    )
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="history"))
+        person = add_person(db, "history", "행정병", "3111101", service_year=2)
+        person.rank = "병장"
+        person.mobilization_status = "동원미지정"
+        record = Education(person_id="history", education_year=2, training_year=date.today().year,
+                           training_type="동원훈련Ⅰ형", training_round=1, training_hours=8,
+                           attendance_status="completed", source_kind="estimated")
+        carryover = TrainingCarryover(person_id="history", origin_year=1,
+                                     training_type="동원훈련Ⅰ형", origin_round=1,
+                                     original_hours=20, remaining_hours=12, status="open")
+        previous = TrainingYearResult(person_id="history", service_year=1,
+                                      training_type="동원훈련Ⅰ형", required_hours=20,
+                                      counted_hours=0, credited_hours=0, unmet_hours=20,
+                                      carryover_status="open")
+        db.add_all([record, carryover, previous])
+        db.flush()
+        db.add(TrainingCarryoverResolution(carryover_id=carryover.id, education_id=record.id, hours=8))
+        db.commit()
+        before = (carryover.id, carryover.original_hours, carryover.remaining_hours, carryover.status,
+                  previous.id, previous.required_hours, previous.unmet_hours, previous.recalculated_at)
+        confirm_assignment_selections(db, [("history", 1)])
+        after = (carryover.id, carryover.original_hours, carryover.remaining_hours, carryover.status,
+                 previous.id, previous.required_hours, previous.unmet_hours, previous.recalculated_at)
+        assert after == before
+        assert db.scalars(select(TrainingCarryoverResolution)).one().hours == 8
+        current = db.scalars(select(TrainingYearResult).where(
+            TrainingYearResult.person_id == "history", TrainingYearResult.service_year == 2,
+            TrainingYearResult.training_type == "동원훈련Ⅰ형",
+        )).one()
+        assert current.required_hours == 28 and current.unmet_hours == 28
+        reset_assignment_pool(db)
+        assert (carryover.id, carryover.original_hours, carryover.remaining_hours, carryover.status,
+                previous.id, previous.required_hours, previous.unmet_hours, previous.recalculated_at) == before
+        assert db.scalars(select(TrainingCarryoverResolution)).one().hours == 8
+
+
+def test_rollover_restores_current_year_without_rewriting_assignment_year():
+    from user.app.models.annual_status import AnnualStatus
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="rollover"))
+        person = add_person(db, "rollover", "행정병", "3111101", service_year=2)
+        person.mobilization_status = "동원미지정"
+        db.add(AnnualStatus(person_id="rollover", service_year=2, mobilization_status="동원미지정"))
+        db.commit()
+        confirm_assignment_selections(db, [("rollover", 1)])
+        person.service_year = 3
+        db.commit()
+        reset_assignment_pool(db)
+        assert db.get(AnnualStatus, ("rollover", 2)).mobilization_status == "동원지정"
+        assert db.get(AnnualStatus, ("rollover", 3)).mobilization_status == "동원미지정"
+
+
+def test_later_student_change_releases_and_restores_assignment_changed_designation():
+    with make_session() as db:
+        db.add(Squad(id=1, name="later change"))
+        person = add_person(db, "later", "행정병", "3111101", service_year=2)
+        person.mobilization_status = "동원미지정"
+        db.commit()
+        confirm_assignment_selections(db, [("later", 1)])
+        apply_mobilization_status_change(db, person, "학생예비군")
+        db.commit()
+        assert person.squad_id is None
+        assert person.mobilization_status == "동원미지정"
+
+
+def test_assignment_recalculation_failure_rolls_back_everything(monkeypatch):
+    from user.app.models.annual_status import AnnualStatus
+    from user.app.models.formation_designation import FormationDesignation
+    from user.app.services import training_recalculation
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="rollback"))
+        person = add_person(db, "rollback", "행정병", "3111101", service_year=2)
+        person.mobilization_status = "동원미지정"
+        db.commit()
+        def fail(*args, **kwargs):
+            raise RuntimeError("recalculation failed")
+        monkeypatch.setattr(training_recalculation, "recalculate_person", fail)
+        with pytest.raises(RuntimeError, match="recalculation failed"):
+            confirm_assignment_selections(db, [("rollback", 1)])
+        assert person.squad_id is None and person.mobilization_status == "동원미지정"
+        assert db.get(FormationDesignation, "rollback") is None
+        assert db.get(AnnualStatus, ("rollback", 2)) is None
+        assert db.scalar(select(Assignment.id)) is None
+
+
+def test_release_does_not_delete_a_later_semester_record():
+    from user.app.models.annual_status import AnnualStatus
+
+    with make_session() as db:
+        db.add(Squad(id=1, name="semester"))
+        person = add_person(db, "semester", "행정병", "3111101", service_year=2)
+        person.mobilization_status = "동원미지정"
+        db.commit()
+        confirm_assignment_selections(db, [("semester", 1)])
+        db.get(AnnualStatus, ("semester", 2)).semester_completed = True
+        db.commit()
+        with pytest.raises(ValueError, match="학기 이수"):
+            reset_assignment_pool(db)
+        assert person.squad_id == 1
+        assert db.get(AnnualStatus, ("semester", 2)).semester_completed is True
 
 
 @pytest.mark.parametrize(("before", "after"), [("동원지정", "동원미지정"), ("동원미지정", "동원지정")])

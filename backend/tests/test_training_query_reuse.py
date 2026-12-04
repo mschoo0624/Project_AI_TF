@@ -109,7 +109,7 @@ def test_shared_inputs_keep_query_count_constant_and_default_calls_reload(db):
             loaded_query_count = len(queries)
             results = [training.all_training_progress(db, person, inputs=inputs[person.military_number])
                        for person in people[:count]]
-            assert len(queries) == loaded_query_count == 4
+            assert len(queries) == loaded_query_count == 5
             assert results[0][0]["prosecution_risk"] is True
     finally:
         event.remove(db.bind, "before_cursor_execute", capture)
