@@ -347,7 +347,7 @@ function App() {
       <div className="account-area"><DevAccountSwitcher /></div><div className="account-area"><TrainingAuthControl /></div>
     </header>
     <div className="system-body">
-      <aside className="sidebar" aria-label="주 메뉴">
+      <aside className={`sidebar${activePage === 'onnuri' ? ' chat-launcher-away' : ''}`} aria-label="주 메뉴">
         <SidebarClock />
         <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="대시보드로 이동" title="대시보드로 이동">
           <Icon name="dashboard" size={20} />대시보드
@@ -385,7 +385,8 @@ function App() {
         </div>
         <MessengerLauncher open={messengerOpen} unread={unreadTotal}
           onToggle={() => messengerOpen ? setMessengerOpen(false) : openMessenger(messengerRoom)} />
-        {activePage !== 'onnuri' && <ChatLauncher open={chatOpen} onToggle={() => { setMessengerOpen(false); setChatOpen(value => !value) }} />}
+        {/* 온누리 AI 전체 화면에서는 CSS(chat-launcher-away)로 런처를 서서히 숨기고 메신저를 아래로 내립니다. 언마운트하지 않아야 애니메이션이 됩니다. */}
+        <ChatLauncher open={chatOpen} onToggle={() => { setMessengerOpen(false); setChatOpen(value => !value) }} />
       </aside>
       <main className="workspace">
         <div className={`workspace-content${activePage === 'onnuri' ? ' is-onnuri' : ''}`}>

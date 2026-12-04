@@ -85,3 +85,13 @@
 
 @media (max-width:1500px) { .onnuri-page { grid-template-columns:232px minmax(0,1fr) minmax(340px,34%); } }
 @media (prefers-reduced-motion:reduce) { .onnuri-cards button { transition:none; } }
+
+/* 온누리 AI 전체 화면: 사이드바 아래의 챗봇 런처는 서서히 사라지고, 메신저 버튼이 그 자리로 부드럽게 내려옵니다.
+   (메신저 버튼은 bottom:156px로 런처 위에 고정돼 있어, 런처만 없애면 빈 공간 위에 떠 있게 됩니다.) */
+.sidebar .messenger-launcher { transition:bottom .4s cubic-bezier(.4,0,.2,1), background .15s; }
+.sidebar .chat-launcher-area { transition:opacity .25s ease, transform .4s cubic-bezier(.4,0,.2,1), visibility 0s linear 0s; }
+.sidebar.chat-launcher-away .messenger-launcher { bottom:16px; }
+.sidebar.chat-launcher-away .chat-launcher-area { opacity:0; transform:translateY(32px); visibility:hidden; pointer-events:none; transition:opacity .25s ease, transform .4s cubic-bezier(.4,0,.2,1), visibility 0s linear .4s; }
+@media (prefers-reduced-motion:reduce) {
+  .sidebar .messenger-launcher, .sidebar .chat-launcher-area, .sidebar.chat-launcher-away .chat-launcher-area { transition:none; }
+}
