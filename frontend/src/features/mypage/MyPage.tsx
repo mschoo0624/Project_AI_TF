@@ -3,6 +3,7 @@ import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, getLastActivity, readAuth } from '
 import { dongdaesOfAudit, unitName } from './orgData'
 import { DEFAULT_SECURITY_INFO, EMPTY_PROFILE_EXTRA, PROFILE_EXTRA, SECURITY_INFO, WORK_STATUS } from './mypageData'
 import MyPlanner from './MyPlanner'
+import LogoutAuditCard from './LogoutAuditCard'
 import './myPage.css'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -60,30 +61,54 @@ export default function MyPage({ onCustomize, onLogout, onGoWorklog }: {
       </div>
     </header>
 
-    <section className="mp-card mp-profile" aria-labelledby="mp-profile-title">
-      <div className="mp-profile-top">
-        <div className="mp-avatar" aria-hidden="true">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7" /></svg>
+    <div className="mp-top">
+      <section className="mp-card mp-profile" aria-labelledby="mp-profile-title">
+        <div className="mp-profile-top">
+          <div className="mp-avatar" aria-hidden="true">
+            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7" /></svg>
+          </div>
+          <div className="mp-profile-name">
+            <h2 id="mp-profile-title"><span>{extra.rank !== '-' ? `${extra.rank} ` : ''}{name}</span><em className="mp-badge">{position}</em></h2>
+            <span>{unit}</span>
+          </div>
+          {/* 연락처 수정·비밀번호 변경은 DB(연락처 컬럼)·계정 데이터 변경이 필요해 아직 연결하지 않았습니다. */}
+          <div className="mp-actions">
+            <button type="button" className="mp-button" disabled title="준비 중입니다 (연락처 저장 DB 필요)">연락처 수정</button>
+            <button type="button" className="mp-button" disabled title="준비 중입니다">비밀번호 변경</button>
+          </div>
         </div>
-        <div className="mp-profile-name">
-          <h2 id="mp-profile-title"><span>{extra.rank !== '-' ? `${extra.rank} ` : ''}{name}</span><em className="mp-badge">{position}</em></h2>
-          <span>{unit}</span>
+        <dl className="mp-info">
+          <div><dt>계급</dt><dd>{extra.rank}</dd></div>
+          <div><dt>이름</dt><dd>{name}</dd></div>
+          <div><dt>군번</dt><dd>{user.service_number || '-'}</dd></div>
+          <div><dt>권한</dt><dd>{position}</dd></div>
+          <div><dt>소속부대</dt><dd>{unit}</dd></div>
+          <div><dt>연락처</dt><dd>{extra.phone}</dd></div>
+        </dl>
+      </section>
+      <section className="mp-card" aria-labelledby="mp-work-title">
+        <div className="mp-card-head">
+          <h2 id="mp-work-title">{work.sectionTitle}</h2>
+          <button type="button" className="mp-link" onClick={onGoWorklog}>업무일지로 이동</button>
         </div>
-        {/* 연락처 수정·비밀번호 변경은 DB(연락처 컬럼)·계정 데이터 변경이 필요해 아직 연결하지 않았습니다. */}
-        <div className="mp-actions">
-          <button type="button" className="mp-button" disabled title="준비 중입니다 (연락처 저장 DB 필요)">연락처 수정</button>
-          <button type="button" className="mp-button" disabled title="준비 중입니다">비밀번호 변경</button>
+        <div className="mp-tiles">
+          {work.summary.map(item => <div className="mp-tile" key={item.label}>
+            <span>{item.label}</span>
+            <strong className={item.tone ? `is-${item.tone}` : undefined}>{item.value}<small> 건</small></strong>
+          </div>)}
         </div>
-      </div>
-      <dl className="mp-info">
-        <div><dt>계급</dt><dd>{extra.rank}</dd></div>
-        <div><dt>이름</dt><dd>{name}</dd></div>
-        <div><dt>군번</dt><dd>{user.service_number || '-'}</dd></div>
-        <div><dt>권한</dt><dd>{position}</dd></div>
-        <div><dt>소속부대</dt><dd>{unit}</dd></div>
-        <div><dt>연락처</dt><dd>{extra.phone}</dd></div>
-      </dl>
-    </section>
+        <div className="mp-table-wrap">
+          <table className="mp-table">
+            <thead><tr><th scope="col">업무</th><th scope="col">구분</th><th scope="col">기한</th><th scope="col">상태</th></tr></thead>
+            <tbody>
+              {work.rows.map(row => <tr key={row.task}>
+                <td>{row.task}</td><td>{row.category}</td><td>{row.due}</td><td className={`is-${row.tone}`}>{row.status}</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
 
     {period && extra.enlistDate && extra.dischargeDate && <section className="mp-card" aria-labelledby="mp-service-title">
       <div className="mp-card-head">
@@ -121,30 +146,9 @@ export default function MyPage({ onCustomize, onLogout, onGoWorklog }: {
       </div>
     </section>}
 
-    <MyPlanner userKey={user.username} />
+    {position === '감사실' && <LogoutAuditCard auditCode={user.unit_code} />}
 
-    <section className="mp-card" aria-labelledby="mp-work-title">
-      <div className="mp-card-head">
-        <h2 id="mp-work-title">{work.sectionTitle}</h2>
-        <button type="button" className="mp-link" onClick={onGoWorklog}>업무일지로 이동</button>
-      </div>
-      <div className="mp-tiles">
-        {work.summary.map(item => <div className="mp-tile" key={item.label}>
-          <span>{item.label}</span>
-          <strong className={item.tone ? `is-${item.tone}` : undefined}>{item.value}<small> 건</small></strong>
-        </div>)}
-      </div>
-      <div className="mp-table-wrap">
-        <table className="mp-table">
-          <thead><tr><th scope="col">업무</th><th scope="col">구분</th><th scope="col">기한</th><th scope="col">상태</th></tr></thead>
-          <tbody>
-            {work.rows.map(row => <tr key={row.task}>
-              <td>{row.task}</td><td>{row.category}</td><td>{row.due}</td><td className={`is-${row.tone}`}>{row.status}</td>
-            </tr>)}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    <MyPlanner userKey={user.username} />
 
     <section className="mp-security" aria-label="계정 보안">
       <div className="mp-card"><span>최근 접속</span><strong>{security.lastLogin}</strong></div>

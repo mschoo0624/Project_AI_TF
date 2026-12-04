@@ -48,3 +48,23 @@ def recent_changes(db: Session, limit: int = 10) -> list[AuditLog]:
 		select(AuditLog).where(AuditLog.summary.is_not(None))  # 권한 감사 기록(before/after_data)은 빼고 편성 변경만
 		.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit)
 	).all())
+
+
+LOGOUT_PENDING_ACTION = "logout.pending_tasks"
+LOGOUT_REASONS = {"manual": "직접 로그아웃", "auto": "자동 로그아웃(무활동)"}
+
+
+def record_logout_with_pending(db: Session, user_id: int | None, username: str, reason: str, items: list[dict]) -> None:
+	"""확인할 일이 남은 채 로그아웃한 기록. 감사실이 감사할 때 보도록 audit_log에 남긴다.
+
+	summary는 비워 둔다(편성 변경 이력 recent_changes에 섞이지 않게). 내용은 after_data(JSON)에 있다.
+	"""
+	db.add(AuditLog(
+		user_id=user_id,
+		action=LOGOUT_PENDING_ACTION,
+		table_name="auth_session",
+		actor_label=username,
+		created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+		source=LOGOUT_REASONS.get(reason, LOGOUT_REASONS["manual"]),
+		after_data=json.dumps({"reason": reason, "pending_count": len(items), "items": items}, ensure_ascii=False),
+	))

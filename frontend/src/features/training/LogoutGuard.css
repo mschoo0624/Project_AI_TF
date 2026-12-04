@@ -1,0 +1,13 @@
+.logout-guard-backdrop { position:fixed; inset:0; z-index:3000; display:flex; align-items:center; justify-content:center; padding:24px; background:rgba(19,24,32,.5); }
+.logout-guard { width:min(420px,100%); padding:22px 22px 18px; border-top:5px solid #d9730d; border-radius:12px; background:#fff; box-shadow:0 20px 50px rgba(19,24,32,.3); color:#263248; }
+.logout-guard header { display:flex; align-items:center; gap:10px; }
+.logout-guard-icon { flex:none; width:30px; height:30px; display:grid; place-items:center; border-radius:50%; background:#fff1e0; color:#d9730d; font-size:18px; font-weight:800; }
+.logout-guard h2 { margin:0; color:#131820; font-size:17px; font-weight:700; }
+.logout-guard ul { margin:14px 0 10px; padding:0; max-height:220px; overflow:auto; list-style:none; }
+.logout-guard li { margin-bottom:6px; padding:8px 12px; border:1px solid #f3dcc0; border-left:3px solid #d9730d; border-radius:8px; background:#fffaf3; font-size:13px; }
+.logout-guard p { margin:0 0 16px; color:#657389; font-size:12px; }
+.logout-guard footer { display:flex; justify-content:flex-end; gap:8px; }
+.logout-guard button { height:36px; padding:0 16px; border:1px solid #dce2ed; border-radius:20px; background:#fff; color:#263248; font-size:13px; font-weight:600; cursor:pointer; }
+.logout-guard button.is-primary { border-color:#2260df; background:#2260df; color:#fff; }
+.logout-guard button.is-danger { border-color:#efcbc6; background:#fff5f5; color:#b42323; }
+.logout-guard button:hover { filter:brightness(.96); }
