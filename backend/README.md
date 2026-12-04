@@ -1,6 +1,8 @@
 ## Security Notice
 Authentication and role enforcement are temporarily disabled across API workflows. Personnel and training data, exports, and write operations are accessible without a token. Do not expose this service to untrusted networks.
 
+For a new local database, start the backend with `make dev`; `init_db()` creates missing tables and initial structure. `DB_PATH` or `DATABASE_URL` can select a separate database. The test seed below is destructive and must only be run intentionally.
+
 ## 통합 DB 테스트 자료 초기화
 
 `reset_test_data.py`는 **기존 로그인 계정·세션, 예비군, 편성 이력, 훈련/보류/연기/출입국/전입 기록, 감사·대화 이력, 업무일지(PDF 스냅샷 포함), 제출 메타데이터, 저장된 고발 문서, 동대 일정**을 지우고 가상 예비군 120명과 테스트 계정 6개를 만듭니다. 부대/분대 구조와 훈련 정책은 보존합니다. 원본 제출 PDF 및 출입국 첨부 파일은 삭제하지 않습니다. 서류 AI 검토함은 새 PDF 업로드부터 시험하도록 비워 둡니다.
