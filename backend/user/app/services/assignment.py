@@ -126,6 +126,12 @@ def formation_group(person: Person) -> tuple[str, str, str | None]:
 	return branch_group, personnel_category(person.rank), person.position
 
 
+def begin_assignment_write_lock(db: Session) -> None:
+	if db.get_bind().dialect.name != "sqlite":
+		raise RuntimeError("Formation writes require SQLite transaction locking.")
+	db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def reconcile_assignment_eligibility(
 	db: Session, people: list[Person] | None = None, *,
 	actor_user_id: int | None = None, actor_label: str = "system",
@@ -306,6 +312,7 @@ def fill_squad_positions(
 		raise ValueError(f"Squad {squad_id} not found")
 
 	try:
+		begin_assignment_write_lock(db)
 		remaining = list(
 			db.scalars(
 				select(Person).where(
@@ -548,6 +555,7 @@ def auto_assign_people(
 		raise ValueError("Assignment limit must be positive")
 
 	try:
+		begin_assignment_write_lock(db)
 		reset_assignment_pool(db, actor_user_id, actor_label, commit=False)
 		people = list(
 			db.scalars(

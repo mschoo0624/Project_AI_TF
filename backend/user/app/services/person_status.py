@@ -106,6 +106,16 @@ def assignment_blockers(
     return blocked
 
 
+def assignment_exclusion_reason(blocker: str | None) -> str | None:
+    if blocker is None:
+        return None
+    labels = set(blocker.split(" · "))
+    for reason in ("보류", "연기", "비활성", "0년차", "학생예비군"):
+        if reason in labels:
+            return reason
+    return "편성 확인 필요"
+
+
 def prosecution_review_people(
     db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
 ) -> set[str]:
