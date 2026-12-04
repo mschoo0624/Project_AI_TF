@@ -31,10 +31,10 @@ def test_summary_uses_unique_people_and_current_service_year():
             Education(person_id='1', education_year=1, training_hours=0, attendance_status='unexcused_absence', training_round=1, confirmed_by='unit-test'),
             Education(person_id='1', education_year=1, training_hours=0, attendance_status='unexcused_absence', training_round=3, confirmed_by='unit-test'),
             Education(person_id='4', education_year=2, training_hours=8, attendance_status='completed'),
-            Postponement(person_id='2', reason='test', training_year=1, status='approved'),
-            Postponement(person_id='2', reason='duplicate', training_year=1, status='approved'),
-            Postponement(person_id='0', reason='pending', training_year=1, status='pending'),
-            Postponement(person_id='4', reason='past', training_year=1, status='approved'),
+            Postponement(person_id='2', reason='test', training_year=date.today().year, status='approved'),
+            Postponement(person_id='2', reason='duplicate', training_year=date.today().year, status='approved'),
+            Postponement(person_id='0', reason='pending', training_year=date.today().year, status='pending'),
+            Postponement(person_id='4', reason='past', training_year=date.today().year - 1, status='approved'),
         ])
         db.commit()
         result = dashboard_summary(db)
@@ -43,11 +43,12 @@ def test_summary_uses_unique_people_and_current_service_year():
         assert result['prosecution_people'] == 1
         assert result['absent_people'] == 1
         assert result['training_targets'] == 4
-        assert result['training_completed'] == 1
-        # The dashboard must agree with the detailed training page, including carryover.
+        assert result['training_completed'] == 2
+        # Completion is current-year only; historical debt stays in detailed progress.
         progress = [all_training_progress(db, person)[person.service_year] for person in people]
         assert result['training_targets'] == sum(p['required_hours'] > 0 for p in progress)
-        assert result['training_completed'] == sum(p['required_hours'] > 0 and p['completed'] for p in progress)
+        assert result['training_completed'] == sum(p['required_hours'] > 0 and p['unmet_required_hours'] == 0
+                                                  and p['training_status'] != 'NEEDS_REVIEW' for p in progress)
         assert result['prosecution_people'] == sum(p['prosecution_risk'] for p in progress)
 
 
@@ -60,6 +61,29 @@ def test_empty_database_summary():
             assert summary[key] == 0
         assert summary['composition']['positions'] == []
         assert sum(summary['composition']['service_years'].values()) == 0
+
+
+def test_overlapping_badges_count_once_per_metric_not_as_disjoint_populations():
+    from user.app.services.person_status import operational_statuses
+
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        person = Person(military_number='overlap', name='Test', branch='육군', rank='병장',
+                        service_year=2, position='소총수', mobilization_status='동원미지정', status='active')
+        db.add(person)
+        db.add_all([
+            Postponement(person_id='overlap', reason='test', type=kind,
+                         training_year=date.today().year, status='approved')
+            for kind in ('hold', 'delay')
+        ])
+        db.add(Education(person_id='overlap', education_year=1, training_year=date.today().year - 1,
+                         training_type='동원훈련Ⅰ형', attendance_status='무단불참',
+                         training_hours=0, confirmed_by='unit-test'))
+        db.commit()
+        assert {'보류', '연기', '동원미지정', '고발대상자'} <= set(operational_statuses(db, [person])['overlap'])
+        counts = dashboard_summary(db)
+        assert counts['total_people'] == counts['held_or_delayed'] == counts['prosecution_people'] == 1
 
 
 def test_training_review_list_includes_missing_record_and_excludes_approved_postponement():

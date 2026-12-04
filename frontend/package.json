@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test src/features/training/trainingHours.test.mjs",
+    "test": "node --test src/features/training/trainingHours.test.mjs src/features/resource/TrainingHoursBar.test.mjs src/features/resource/personStatus.test.mjs src/features/review/api.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview"
   },

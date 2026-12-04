@@ -9,6 +9,8 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from user.app.database import Base
 
+DEFAULT_SQUAD_CAPACITY = 11
+
 if TYPE_CHECKING:
     from user.app.models.person import Person
 

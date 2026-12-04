@@ -30,6 +30,7 @@ type TravelRosterEntry = {
 }
 
 export type Person = {
+  operational_statuses: string[]
   travel?: TravelTreatment[]
   person_id: string
   name: string
@@ -103,7 +104,7 @@ function toDocument(item: Submission): Document {
     reviewer: null, reviewed_at: item.status === 'approved' ? item.approved_at ?? item.decided_at : item.decided_at, verification: item.verification }
 }
 // 출입국 직권 처리는 제출 서류가 없으므로 명부에 따로 합칩니다.
-async function addTravelPeople(people: Person[], signal?: AbortSignal) {
+async function addTravelPeople(people: Person[], statuses: ReadonlyMap<string, string[]>, signal?: AbortSignal) {
   let entries: TravelRosterEntry[] = []
   let failed = false
   try {
@@ -123,12 +124,14 @@ async function addTravelPeople(people: Person[], signal?: AbortSignal) {
       existing.travel = entry.decisions
       existing.reasons = [...existing.reasons, ...reasons]
       // 서류로 승인된 분류가 없거나, 직권 보류가 있으면 직권 분류를 보여줍니다.
-      if (existing.classification === '일반' || entry.classification === '법규보류') existing.classification = entry.classification
+      if (existing.classification === '해당없음' || entry.classification === '법규보류')
+        existing.classification = entry.classification === '일반' ? '해당없음' : entry.classification
       continue
     }
     people.push({ person_id: entry.person_id, name: entry.name, occupation: entry.position, branch: entry.branch,
+      operational_statuses: statuses.get(entry.person_id) ?? ['명부 미등록'],
       discharge_year: null, mobilization_designated: ['지정', '동원지정', 'designated'].includes(entry.mobilization_status ?? ''),
-      resource_year: entry.service_year, classification: entry.classification, exemption_type: null, rule_code: '출입국 직권',
+      resource_year: entry.service_year, classification: entry.classification === '일반' ? '해당없음' : entry.classification, exemption_type: null, rule_code: '출입국 직권',
       mobilization: entry.mobilization_status ?? '—', training: '출입국 직권 처리', hours: null, makeup_hours: null,
       carryover: null, total_hours: null, reasons, alerts: [], pending_count: 0, documents: [], travel: entry.decisions })
   }
@@ -136,32 +139,32 @@ async function addTravelPeople(people: Person[], signal?: AbortSignal) {
 export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
   const { submissions: loaded, postponements: allRecords } = await loadSubmissionData(signal)
   const submissions = loaded.filter(item => analysisComplete(item) || item.reanalysis)
-  const records = allRecords.filter(r => submissions.some(s => s.id === r.classifier_submission_id))
+  const records = allRecords
   const ids = [...new Set([...submissions.map(s => s.military_number), ...records.map(r => r.person_id)])].filter(Boolean)
-  const matches = await Promise.all(ids.map(async id => {
-    const response = await fetch(`${API_BASE}/persons/${encodeURIComponent(id)}`, { signal })
-    if (response.status === 404) return [id, null] as const
-    if (!response.ok) throw new Error('등록 인원을 불러오지 못했습니다.')
-    return [id, await response.json() as MatchedPerson] as const
-  }))
-  const byId = new Map(matches)
+  const roster = await request<(MatchedPerson & { operational_statuses: string[] })[]>(`${API_BASE}/persons/roster`, { signal })
+  const byId = new Map(roster.map(person => [person.military_number, person]))
   const people: Person[] = ids.map(id => {
     const person = byId.get(id)
     const docs = submissions.filter(s => s.military_number === id)
     const approved = records.filter(r => r.person_id === id && r.status === 'approved')
+    const labels = person?.operational_statuses ?? []
+    const currentClassification = labels.includes('보류') ? '보류' : labels.includes('연기') ? '연기' : '해당없음'
     return { person_id: id, name: person?.name ?? docs[0]?.applicant_name ?? id, occupation: person?.position ?? null,
       branch: person?.branch ?? '—', discharge_year: null, mobilization_designated: ['지정', '동원지정', 'designated'].includes(person?.mobilization_status ?? ''),
-      resource_year: person?.service_year ?? null, classification: approved.length ? classification(approved[0].category ?? approved[0].type) : '일반',
+      resource_year: person?.service_year ?? null, classification: currentClassification,
+      operational_statuses: person?.operational_statuses ?? ['명부 미등록'],
       exemption_type: null, rule_code: approved[0]?.category ?? null, mobilization: person?.mobilization_status ?? '—', training: '범위 확인 필요',
       hours: null, makeup_hours: null, carryover: null, total_hours: null,
       reasons: approved.map(r => `승인된 신청: ${r.reason}`), alerts: approved.length ? ['승인 기록 기준입니다. 실제 적용 기간과 훈련 범위를 확인하세요.'] : [],
-      pending_count: docs.filter(s => s.status === 'pending').length, documents: docs.map(toDocument) }
+      pending_count: docs.filter(s => s.status === 'pending').length
+        + records.filter(r => r.person_id === id && !r.classifier_submission_id && r.status === 'pending').length,
+      documents: docs.map(toDocument) }
   })
-  await addTravelPeople(people, signal)
+  await addTravelPeople(people, new Map(roster.map(person => [person.military_number, person.operational_statuses])), signal)
   const documents: QueueItem[] = submissions.map(s => ({ ...toDocument(s), submission: s,
     person_id: s.military_number || '대상자 미연결', person_name: byId.get(s.military_number)?.name ?? (s.applicant_name || '성명 미확인'),
     occupation: byId.get(s.military_number)?.position ?? null, waiting_days: Math.max(0, Math.floor((Date.now() - Date.parse(s.created_at)) / 86400000)),
-    current_classification: people.find(p => p.person_id === s.military_number)?.classification ?? '일반',
+    current_classification: people.find(p => p.person_id === s.military_number)?.classification ?? '해당없음',
     if_accepted_classification: classification(s.application_type), application_date: s.created_at }))
   const queue = documents.filter(item => item.submission.status === 'pending')
   const completed = documents.filter(item => item.submission.status === 'approved' || item.submission.status === 'declined')

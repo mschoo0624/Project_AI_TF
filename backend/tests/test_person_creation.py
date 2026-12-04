@@ -4,6 +4,7 @@ from sqlalchemy.pool import StaticPool
 
 from user.app.models.education import Education
 from user.app.models.person import Person
+from user.app.models.squad import Squad
 from user.app.schemas.person import PersonCreate
 from user.app.services.person import create_person
 from user.app.services.training import completed_training_hours
@@ -46,6 +47,8 @@ def test_add_new_person_null_previous_hours() -> None:
 
 def test_add_new_person_zero_previous_hours() -> None:
     db = make_session()
+    db.add(Squad(id=1, name="test"))
+    db.commit()
     payload = PersonCreate(
         military_number="24-70000003",
         name="이신규",

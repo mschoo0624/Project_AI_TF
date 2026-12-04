@@ -388,12 +388,14 @@ def init_db() -> None:
 
 
 def _ensure_squad_based_hierarchy(connection) -> None:
-    """One-time correction: 11 per squad; remove the old parked starter squads.
+    """Initialize squad capacities and remove the old parked starter squads.
 
     This runs in init_db's transaction. People remain in the database; anyone
     assigned to the obsolete starter squads becomes unassigned. Assignment
     rows referring to deleted squads are removed to keep foreign keys valid.
     """
+    from user.app.models.squad import DEFAULT_SQUAD_CAPACITY
+
     roots = connection.execute(text("""
         SELECT id, name FROM organization_node WHERE kind = 'root' ORDER BY id
     """)).mappings().all()
@@ -485,11 +487,14 @@ def _ensure_squad_based_hierarchy(connection) -> None:
                 connection.execute(text("""
                     INSERT INTO organization_node
                         (parent_id, kind, name, squad_id, planned_strength)
-                    VALUES (:parent, 'squad', :name, :squad, 11)
-                """), {'parent': platoon_id, 'name': f'{squad_number}분대', 'squad': squad_id})
+                    VALUES (:parent, 'squad', :name, :squad, :capacity)
+                """), {'parent': platoon_id, 'name': f'{squad_number}분대', 'squad': squad_id,
+                       'capacity': DEFAULT_SQUAD_CAPACITY})
     # Quota belongs to a squad. Platoon/root quotas are derived, not stored
     # independently, so a newly added or removed squad changes the total.
-    connection.execute(text("UPDATE organization_node SET planned_strength = 11 WHERE kind = 'squad'"))
+    connection.execute(text("""UPDATE organization_node SET planned_strength = :capacity
+                               WHERE kind = 'squad' AND planned_strength IS NULL"""),
+                       {"capacity": DEFAULT_SQUAD_CAPACITY})
     connection.execute(text("UPDATE organization_node SET planned_strength = NULL WHERE kind != 'squad'"))
 
 

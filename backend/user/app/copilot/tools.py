@@ -32,8 +32,9 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
 from user.app.services.assignment import (
-	is_assignable, not_assignable_reason, personnel_category, recommend_squads_for,
+	personnel_category, recommend_squads_for,
 )
+from user.app.services.person_status import assignment_blockers
 from user.app.services.organization import plan_vacancies, root_node_id
 from user.app.services.person_search import squad_ids_for_platoon
 from user.app.services.person_search import PersonSearch, search_people
@@ -150,12 +151,16 @@ def _who(person: Person, particle: tuple[str, str] = ("은", "는")) -> str:
 def _preview_pending(db: Session, transfer: TransferIntake, pending_total: int) -> ToolResult:
 	# 확인 전이라 DB에 Person이 없다. 세션에 넣지 않은 임시 객체로 추천만 계산한다.
 	person = Person(**{**transfer.person_details, "squad_id": None})
-	options = _options(db, recommend_squads_for(db, person))
 	actions = [
 		UiAction(type="navigate", tab="roster", subtab="transfers"),
 		UiAction(type="highlight", tab="roster", subtab="transfers", ids=[transfer.military_number]),
 	]
 	waiting = f" 확인 대기 중인 전입자는 모두 {pending_total}명이에요." if pending_total > 1 else ""
+	blocked = assignment_blockers(db, [person])
+	if person.military_number in blocked:
+		return ToolResult(f"{_who(person)} {blocked[person.military_number]}이므로 전입 확인 후에도 미편성으로 등록됩니다.{waiting}",
+		                  actions)
+	options = _options(db, recommend_squads_for(db, person))
 	if not options:
 		return ToolResult(
 			f"{_who(person)} 전입 확인 대기 중인데, 호환되는 분대가 없어서 지금 확인하면 실패해요. "
@@ -175,12 +180,13 @@ def _propose_for_person(db: Session, person: Person) -> ToolResult:
 	if person.squad_id is not None:
 		# 이미 편성된 사람에게 "편성해줘" = 다른 분대로 옮기기. 막다른 답 대신 재편성 카드를 보여준다.
 		return propose_move(db, MoveArgs(military_number=person.military_number))
-	if not is_assignable(person):
-		return ToolResult(f"{_who(person)} 편성 대상이 아니에요 ({not_assignable_reason(person)}).")
+	blocked = assignment_blockers(db, [person])
+	if person.military_number in blocked:
+		return ToolResult(f"{_who(person)} 편성 대상이 아니에요 ({blocked[person.military_number]}).")
 	options = _options(db, recommend_squads_for(db, person))
 	if not options:
 		return ToolResult(f"{_who(person)} 편성할 수 있는 {person.branch} {personnel_category(person.rank)} 분대가 없어요 "
-			"(같은 군별·구분이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
+			"(같은 군별·구분·직책이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
 	return ToolResult(
 		f"{_who(person, ('의', '의'))} 추천 분대 {len(options)}곳이에요. 카드에서 분대를 고르고 [승인]을 누르면 편성됩니다.",
 		proposal=Proposal(
@@ -291,8 +297,9 @@ def propose_move(db: Session, args: MoveArgs) -> ToolResult:
 	if person.squad_id is None:
 		# 아직 편성 전이면 재편성이 아니라 일반 편성 추천이다.
 		return _propose_for_person(db, person)
-	if not is_assignable(person):
-		return ToolResult(f"{_who(person)} 편성 대상이 아니에요 ({not_assignable_reason(person)}). "
+	blocked = assignment_blockers(db, [person])
+	if person.military_number in blocked:
+		return ToolResult(f"{_who(person)} 편성 대상이 아니에요 ({blocked[person.military_number]}). "
 			f"옮기지 말고 해제하려면 \"{person.name} 편성 해제해줘\"라고 해 주세요.")
 
 	current = squad_label(db, person.squad_id)
@@ -311,7 +318,7 @@ def propose_move(db: Session, args: MoveArgs) -> ToolResult:
 	where = f"{', '.join(sorted(avoid))}를 뺀 " if avoid else ""
 	if not options:
 		return ToolResult(f"{who} {where}옮길 수 있는 {person.branch} {personnel_category(person.rank)} 분대가 없어요 "
-			"(같은 군별·구분이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
+			"(같은 군별·구분·직책이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
 	return ToolResult(
 		f"{who} {where}옮길 수 있는 분대 {len(options)}곳이에요. 카드에서 분대를 고르고 [승인]하면 옮겨집니다.",
 		[UiAction(type="navigate", tab="roster", subtab="people"),
@@ -321,7 +328,7 @@ def propose_move(db: Session, args: MoveArgs) -> ToolResult:
 			title=f"{person.name} 재편성 ({current} → ?)",
 			person_id=person.military_number,
 			options=options,
-			notes=[f"현재 {current}에서 빠지고 고른 분대로 옮겨집니다. 같은 군별·구분이면서 빈자리가 있는 분대만 보여요."],
+			notes=[f"현재 {current}에서 빠지고 고른 분대로 옮겨집니다. 같은 군별·구분·직책이면서 빈자리가 있는 분대만 보여요."],
 		),
 	)
 
@@ -352,13 +359,14 @@ def _plan_bulk(db: Session, people: list[Person]) -> tuple[list[dict[str, object
 	placed = {item["military_number"] for item in planned}
 	reasons: dict[str, int] = {}
 	no_room: dict[str, int] = {}
+	blocked = assignment_blockers(db, people)
 	for person in people:
 		if person.military_number in placed:
 			continue
-		if not is_assignable(person):
-			reason = f"편성 대상 아님 ({not_assignable_reason(person)})"
+		if person.military_number in blocked:
+			reason = f"편성 대상 아님 ({blocked[person.military_number]})"
 		else:
-			group = f"{person.branch} {personnel_category(person.rank)}"
+			group = f"{person.branch} {personnel_category(person.rank)} {person.position}"
 			no_room[group] = no_room.get(group, 0) + 1
 			reason = f"{group} 분대에 빈자리 없음"
 		reasons[reason] = reasons.get(reason, 0) + 1
