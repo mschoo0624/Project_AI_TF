@@ -106,7 +106,7 @@ def plan_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoPl
 					if member.military_number != number
 				})
 				if groups and groups != {formation_group(person)}:
-					reason = "원래 분대와 군별·인원 구분·직책 불일치"
+					reason = "원래 분대와 군별 호환성·인원 구분·직책 불일치"
 				else:
 					groups.add(formation_group(person))
 			if reason:

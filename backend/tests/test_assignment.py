@@ -27,6 +27,7 @@ from user.app.services.assignment import (
     reassign_person,
     reconcile_assignment_eligibility,
     eligible_assignment_people,
+    formation_group,
     squad_capacity,
 )
 from user.app.services.training import apply_mobilization_status_change, training_plan
@@ -532,7 +533,7 @@ def test_confirm_rejects_mixed_branch_or_personnel_category_squad() -> None:
     db.commit()
     confirm_assignment_selections(db, [("first", 1)])
     second = add_person(db, "second", "행정병", "3111 101")
-    second.branch = "해군"
+    second.branch = "공군"
     db.commit()
 
     try:
@@ -540,6 +541,28 @@ def test_confirm_rejects_mixed_branch_or_personnel_category_squad() -> None:
         raise AssertionError("mixed squad assignment should fail")
     except ValueError as error:
         assert "cannot mix" in str(error)
+    db.close()
+
+
+def test_confirm_allows_navy_marine_mix_but_keeps_personnel_categories_separate() -> None:
+    db = make_session()
+    db.add(Squad(id=1, name="해군·해병대 병사 분대"))
+    navy = add_person(db, "navy", "행정병", "3111 101")
+    navy.rank, navy.branch = "병장", "해군"
+    marine = add_person(db, "marine", "행정병", "3111 101")
+    marine.rank, marine.branch = "병장", "해병대"
+    db.commit()
+
+    confirm_assignment_selections(db, [("navy", 1), ("marine", 1)])
+    assert db.get(Person, "navy").squad_id == db.get(Person, "marine").squad_id == 1
+    assert formation_group(db.get(Person, "navy")) == formation_group(db.get(Person, "marine"))
+
+    nco = add_person(db, "nco", "행정병", "3111 101")
+    nco.rank, nco.branch = "하사", "해군"
+    db.commit()
+    with pytest.raises(ValueError, match="cannot mix"):
+        confirm_assignment_selections(db, [("nco", 1)])
+    assert db.get(Person, "nco").squad_id is None
     db.close()
 
 
@@ -621,24 +644,27 @@ def test_auto_assign_creates_overflow_squads_for_unassigned_people() -> None:
     db.close()
 
 
-def test_auto_assign_keeps_overflow_groups_separate() -> None:
+def test_auto_assign_separates_army_but_combines_navy_and_marine_groups() -> None:
     db = make_session()
     db.add(Squad(id=1, name="1분대"))
     for index in range(12):
         add_person(db, f"army-{index:02d}", "행정병", "3111 101", service_year=3)
     navy = add_person(db, "navy", "행정병", "3111 101", service_year=3)
     navy.branch = "해군"
+    marine = add_person(db, "marine", "행정병", "3111 101", service_year=3)
+    marine.branch = "해병대"
     db.commit()
 
     auto_assign_people(db)
 
     squad_groups = {
-        squad.id: {(person.branch, personnel_category(person.rank))
+        squad.id: {formation_group(person)
                    for person in db.scalars(select(Person).where(Person.squad_id == squad.id)).all()}
         for squad in db.scalars(select(Squad).order_by(Squad.id)).all()
     }
     assert all(len(groups) <= 1 for groups in squad_groups.values())
     assert db.get(Person, "navy").squad_id != db.get(Person, "army-00").squad_id
+    assert db.get(Person, "navy").squad_id == db.get(Person, "marine").squad_id
     db.close()
 
 

@@ -75,6 +75,13 @@ def _plan(person: Person, year: int) -> list[dict[str, int | str]]:
     return training_plan(year, person.mobilization_status, person.branch, person.rank, person.position)
 
 
+def _test_rank(number: int, rank: str) -> str:
+    scenario, variant = divmod(number - 1, 5)
+    if variant == 4 and (scenario <= 14 or scenario in {16, 20, 22, 23}):
+        return "병장"
+    return rank
+
+
 def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                  actor: User, today: date) -> Person:
     number = scenario * 5 + variant + 1
@@ -92,10 +99,11 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
         mobilization = "학생예비군"
     branch = ("육군", "해군", "공군", "해병대", "육군")[variant]
     specialty = demo_specialty(number, branch)
+    rank = _test_rank(number, ("병장", "병장", "병장", "중사", "대위")[variant])
     person = Person(
         military_number=f"TEST-{number:04d}", name=f"가상{SCENARIOS[scenario]}{variant + 1}",
         branch=branch,
-        rank=("병장", "병장", "병장", "중사", "대위")[variant],
+        rank=rank,
         unit="가상동대A" if variant < 3 else "가상동대B", specialty=specialty.code,
         origin_type="현역", service_year=year, discharge_date=date(today.year - year, 1, 1),
         position=specialty.position, status="active", mobilization_status=mobilization,
@@ -265,7 +273,7 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
 
 
 def update_test_specialties(db: Session) -> dict[str, object]:
-    """Update only fixture job fields; do not reset users or linked business history."""
+    """Update only fixture formation fields; do not reset users or linked business history."""
     people = [db.get(Person, f"TEST-{number:04d}") for number in range(1, 121)]
     if any(person is None for person in people):
         raise RuntimeError("All TEST-0001 through TEST-0120 must exist. No data was updated.")
@@ -276,16 +284,18 @@ def update_test_specialties(db: Session) -> dict[str, object]:
         if person is None:
             raise RuntimeError("Test person disappeared during update.")
         specialty = demo_specialty(number, person.branch)
-        before = {"position": person.position, "specialty": person.specialty}
+        before = {"position": person.position, "specialty": person.specialty, "rank": person.rank}
         person.position, person.specialty = specialty.position, specialty.code
+        person.rank = _test_rank(number, person.rank)
         categories[specialty.category] += 1
         positions.add(specialty.position)
         codes.add(specialty.code)
-        if before != {"position": person.position, "specialty": person.specialty}:
+        after = {"position": person.position, "specialty": person.specialty, "rank": person.rank}
+        if before != after:
             db.add(AuditLog(
                 action="test_data.specialties", table_name="person", entity_key=person.military_number,
                 actor_label="test_data_update", before_data=json.dumps(before, ensure_ascii=False),
-                after_data=json.dumps({"position": person.position, "specialty": person.specialty}, ensure_ascii=False),
+                after_data=json.dumps(after, ensure_ascii=False),
             ))
     fixture_numbers = {person.military_number for person in people if person is not None}
     fixture_intakes = {f"INTAKE-{number:04d}": number + 5 for number in range(1, 4)}
@@ -295,16 +305,18 @@ def update_test_specialties(db: Session) -> dict[str, object]:
         details = dict(intake.person_details)
         person = db.get(Person, intake.military_number)
         if person is not None:
-            details.update(position=person.position, specialty=person.specialty)
+            details.update(position=person.position, specialty=person.specialty, rank=person.rank)
         else:
-            specialty = demo_specialty(fixture_intakes[intake.military_number], details["branch"])
-            details.update(position=specialty.position, specialty=specialty.code)
+            number = fixture_intakes[intake.military_number]
+            specialty = demo_specialty(number, details["branch"])
+            details.update(position=specialty.position, specialty=specialty.code,
+                           rank=_test_rank(number, details["rank"]))
         intake.person_details = details
     db.flush()
     if db.execute(text("PRAGMA foreign_key_check")).all():
         raise RuntimeError("Foreign-key verification failed; roll back the update.")
     return {"updated_reservists": 120, "positions": len(positions), "specialties": len(codes),
-            "categories": dict(categories)}
+            "categories": dict(categories), "test_data_prefix": "TEST-"}
 
 
 def backup_database(path: Path) -> Path:
@@ -324,7 +336,7 @@ def main() -> None:
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--confirm-reset", action="store_true", help="Delete ALL accounts, personnel and linked history")
     actions.add_argument("--update-specialties-only", action="store_true",
-                         help="Back up and update TEST-0001..0120 job fields only; retain accounts/history")
+                         help="Back up and update TEST-0001..0120 formation fields only; retain accounts/history")
     actions.add_argument("--reconcile-assignments", action="store_true",
                          help="Back up and release ineligible or mixed-position squad memberships; retain designation/history")
     args = parser.parse_args()

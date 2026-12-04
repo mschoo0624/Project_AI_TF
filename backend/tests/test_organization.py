@@ -15,6 +15,7 @@ from user.app.models.squad import Squad
 from user.app.services.organization import (
     assign_vacancies, create_unit, delete_unit, expand_formation, hierarchy, move_unit, release_members, rename_unit,
 )
+from user.app.services.assignment import formation_group
 
 
 def make_session() -> Session:
@@ -64,7 +65,7 @@ def test_isolated_formation_pool_respects_capacity_and_all_group_dimensions(capa
         for number in ("wrong-branch", "wrong-category", "wrong-position"):
             add_person(db, number)
         db.flush()
-        db.get(Person, "wrong-branch").branch = "해군"
+        db.get(Person, "wrong-branch").branch = "공군"
         db.get(Person, "wrong-category").rank = "하사"
         db.get(Person, "wrong-position").position = "통신병"
         db.commit()
@@ -80,6 +81,28 @@ def test_isolated_formation_pool_respects_capacity_and_all_group_dimensions(capa
         with pytest.raises(ValueError, match="정원"):
             confirm_assignment_selections(db, [(overflow.military_number, node.squad_id)])
         assert overflow.squad_id is None
+
+
+def test_scoped_fill_allows_navy_and_marine_but_not_different_personnel_category():
+    with make_session() as db:
+        root = OrganizationNode(kind="root", name="navy and marine")
+        db.add(root)
+        db.commit()
+        node = create_unit(db, root.id, "squad", "shared naval squad")
+        node.planned_strength = 3
+        add_person(db, "navy-member", node.squad_id, "해군")
+        add_person(db, "marine-candidate", branch="해병대")
+        add_person(db, "nco-candidate", branch="해군")
+        db.get(Person, "nco-candidate").rank = "하사"
+        db.commit()
+
+        result = assign_vacancies(db, node.id)
+
+        assert result["total_assigned"] == 1
+        assert db.get(Person, "marine-candidate").squad_id == node.squad_id
+        assert db.get(Person, "nco-candidate").squad_id is None
+        members = list(db.scalars(select(Person).where(Person.squad_id == node.squad_id)))
+        assert {formation_group(person) for person in members} == {("해군·해병대", "병사", "행정병")}
 
 
 def test_restart_preserves_configured_squad_capacity():

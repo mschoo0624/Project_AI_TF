@@ -17,7 +17,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.audit import record_change
-from user.app.services.specialties import ARMY_REFERENCE, POSITION_SPECIALTIES
+from user.app.services.specialties import ARMY_REFERENCE, POSITION_SPECIALTIES, TEST_POSITION_SPECIALTIES
 
 SPECIALTY_TO_POSITION: dict[str, str] = {
 	"행정": "행정병",
@@ -122,7 +122,8 @@ def eligible_assignment_people(db: Session, people: list[Person]) -> list[Person
 
 
 def formation_group(person: Person) -> tuple[str, str, str | None]:
-	return person.branch, personnel_category(person.rank), person.position
+	branch_group = "해군·해병대" if person.branch in {"해군", "해병대"} else person.branch
+	return branch_group, personnel_category(person.rank), person.position
 
 
 def reconcile_assignment_eligibility(
@@ -200,6 +201,23 @@ def classify_specialty(position: str, specialty: str | None) -> str:
 	return "기타" if code else "보충"
 
 
+def is_test_fixture_person(person: Person) -> bool:
+	match = re.fullmatch(r"TEST-(\d{4})", person.military_number)
+	return match is not None and 1 <= int(match.group(1)) <= 120
+
+
+def classify_person_specialty(person: Person, position: str) -> str:
+	if not is_test_fixture_person(person):
+		return classify_specialty(position, person.specialty)
+	code = normalize_specialty(person.specialty)
+	primary, alternate = TEST_POSITION_SPECIALTIES.get(position, ((), ()))
+	if code in primary:
+		return "적소"
+	if code in alternate:
+		return "유사"
+	return "기타" if code else "보충"
+
+
 def personnel_category(rank: str | None) -> str:
 	"""Group personnel into the three formation categories."""
 	if rank in SOLDIER_RANKS:
@@ -224,7 +242,7 @@ def rank_candidates(
 	candidates = [
 		AssignmentCandidate(
 			person,
-			classify_specialty(position, person.specialty),
+			classify_person_specialty(person, position),
 			personnel_category(person.rank),
 		)
 		for person in people
@@ -334,7 +352,7 @@ def fill_squad_positions(
 				person = candidate.person
 				person_group = formation_group(person)
 				if squad_group and squad_group != {person_group}:
-					raise ValueError("A squad cannot mix branches, personnel categories or 직책")
+					raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
 				squad_group.add(person_group)
 				person.squad_id = squad_id
 				db.add(
@@ -452,13 +470,13 @@ def confirm_assignment_selections(
 			person_group = formation_group(person)
 			known_group = selected_groups.get(squad_id)
 			if known_group is not None and known_group != person_group:
-				raise ValueError("A squad cannot mix branches, personnel categories or 직책")
+				raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
 			existing_groups = {
 				formation_group(member)
 				for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()
 			}
 			if existing_groups and existing_groups != {person_group}:
-				raise ValueError("A squad cannot mix branches, personnel categories or 직책")
+				raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
 			if squad_id not in before:
 				# 이 승인에서 넣기 전의 인원을 한 번만 센다(이후 추가분은 added로 센다).
 				before[squad_id] = db.scalar(select(func.count()).select_from(Person).where(Person.squad_id == squad_id)) or 0
@@ -525,7 +543,7 @@ def auto_assign_people(
 	actor_user_id: int | None = None,
 	actor_label: str = "system",
 ) -> dict[str, object]:
-	"""Distribute designated, eligible people by branch, category and the same position."""
+	"""Distribute eligible people by compatible branch, category and the same position."""
 	if limit is not None and limit < 1:
 		raise ValueError("Assignment limit must be positive")
 
@@ -579,7 +597,7 @@ def auto_assign_people(
 				position_people = [person for person in group_people if person.position == position]
 				ordered.extend(rank_candidates_for_position(position_people, position or ""))
 			ordered.extend(
-				AssignmentCandidate(person, classify_specialty(person.position or "", person.specialty), group[1])
+				AssignmentCandidate(person, classify_person_specialty(person, person.position or ""), group[1])
 				for person in group_people
 				if person.position is None
 			)
@@ -669,9 +687,9 @@ def recommend_squads_for(
 		if groups and groups != {group}:
 			continue
 		position_count = sum(member.position == person.position for member in members)
-		tier = classify_specialty(person.position or "", person.specialty)
+		tier = classify_person_specialty(person, person.position or "")
 		matching_specialty_count = sum(
-			classify_specialty(person.position or "", member.specialty) == tier
+			classify_person_specialty(member, person.position or "") == tier
 			for member in members
 			if member.position == person.position
 		)
@@ -722,7 +740,7 @@ def reassign_person(
 		members = [member for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()]
 		groups = {formation_group(member) for member in members}
 		if groups and groups != {formation_group(person)}:
-			raise ValueError("A squad cannot mix branches, personnel categories or 직책")
+			raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
 		if len(members) >= squad_capacity(db, squad_id):
 			raise ValueError("옮길 분대에 빈자리가 없습니다.")
 		previous = person.squad_id
