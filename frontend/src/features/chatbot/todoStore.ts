@@ -50,3 +50,5 @@ export function useTodo(): TodoState {
 }
 
 export const taskCount = (items: TodoItem[]) => items.filter(item => item.task !== false).length
+
+export const getTodoState = (): TodoState => state

@@ -6,7 +6,10 @@ import json
 import hashlib
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from typing import Literal
+
+from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -34,6 +37,7 @@ from user.app.services.auth import (
     issue_session,
     _now,
     require_approver,
+    require_viewer,
     verify_password,
 )
 
@@ -145,8 +149,13 @@ def who_am_i(user: User = Depends(get_current_user)) -> User:
     return user
 
 
+class LogoutRequest(BaseModel):
+    reason: Literal["manual", "auto"] = "manual"
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(
+    payload: LogoutRequest | None = None,
     credentials=Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> None:
@@ -159,8 +168,74 @@ def logout(
     if session is not None and session.revoked_at is None:
         from user.app.services.auth import _now
 
+        _log_pending_tasks(db, session.user_id, (payload or LogoutRequest()).reason)
         session.revoked_at = _now()
         db.commit()
+
+
+def _log_pending_tasks(db: Session, user_id: int, reason: str) -> None:
+    """확인할 일(오늘 확인할 일)이 남은 채 로그아웃하면 감사 로그에 남긴다. 실패해도 로그아웃은 막지 않는다."""
+    try:
+        from user.app.copilot.briefing import build_briefing
+        from user.app.services.audit import record_logout_with_pending
+
+        items = [{"text": item.text} for item in build_briefing(db).items if item.task]
+        if not items:
+            return
+        user = db.get(User, user_id)
+        record_logout_with_pending(db, user_id, user.username if user else "알 수 없음", reason, items)
+    except Exception:  # noqa: BLE001 - 기록 실패 때문에 로그아웃이 안 되면 안 된다
+        db.rollback()
+
+
+class LogoutAuditRead(BaseModel):
+    id: int
+    created_at: str
+    username: str
+    unit_code: str
+    position: str
+    reason: str
+    reason_label: str
+    pending_count: int
+    items: list[str]
+
+
+@router.get("/logout-audit", response_model=list[LogoutAuditRead])
+def list_logout_audit(
+    limit: int = Query(default=100, ge=1, le=500),
+    _: User = Depends(require_viewer),
+    db: Session = Depends(get_db),
+) -> list[LogoutAuditRead]:
+    """감사실용: 확인할 일이 남은 채 로그아웃한 기록(최신순)."""
+    from user.app.services.audit import LOGOUT_PENDING_ACTION, LOGOUT_REASONS
+
+    rows = db.execute(
+        select(AuditLog, User)
+        .join(User, User.id == AuditLog.user_id, isouter=True)
+        .where(AuditLog.action == LOGOUT_PENDING_ACTION)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(limit)
+    ).all()
+    result: list[LogoutAuditRead] = []
+    for log, user in rows:
+        try:
+            body = json.loads(log.after_data or "{}")
+        except ValueError:
+            body = {}
+        items = [str(item.get("text", "")) for item in body.get("items", []) if isinstance(item, dict)]
+        reason = body.get("reason", "manual")
+        result.append(LogoutAuditRead(
+            id=log.id,
+            created_at=log.created_at.isoformat(),
+            username=log.actor_label,
+            unit_code=user.unit_code if user else "",
+            position=user.position if user else "",
+            reason=reason,
+            reason_label=LOGOUT_REASONS.get(reason, reason),
+            pending_count=int(body.get("pending_count", len(items))),
+            items=items,
+        ))
+    return result
 
 
 @router.post("/users", response_model=UserRead, status_code=status.HTTP_201_CREATED)

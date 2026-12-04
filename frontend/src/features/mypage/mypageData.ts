@@ -89,7 +89,7 @@ export const WORK_STATUS: Record<Position, WorkStatus> = {
       { task: '동대 업무일지 점검', category: '업무일지', due: '오늘', status: '오늘 마감', tone: 'warn' },
       { task: '고발대상자 처리 검토', category: '대상자 관리', due: '11.26', status: '점검 중', tone: 'info' },
       { task: '훈련 결과 감사', category: '교육훈련', due: '11.30', status: '점검 중', tone: 'info' },
-      { task: '송정동대 시정 요청 확인', category: '업무일지', due: '12.02', status: '시정 요청', tone: 'muted' },
+      { task: '오치2동대 시정 요청 확인', category: '업무일지', due: '12.02', status: '시정 요청', tone: 'muted' },
     ],
   },
 }
