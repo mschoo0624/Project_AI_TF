@@ -10,6 +10,7 @@ from user.app.database import Base, _ensure_squad_based_hierarchy
 from user.app.models.assignment import Assignment
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
+from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
 from user.app.services.organization import (
     assign_vacancies, create_unit, delete_unit, expand_formation, hierarchy, move_unit, release_members, rename_unit,
@@ -23,10 +24,102 @@ def make_session() -> Session:
     return Session(engine)
 
 
+def test_scoped_formation_prefers_matching_supplied_army_specialty():
+    with make_session() as db:
+        root = OrganizationNode(kind="root", name="test")
+        db.add(root)
+        db.commit()
+        squad = create_unit(db, root.id, "squad", "test squad")
+        squad.planned_strength = 1
+        for number, code in (("a-other", "1112"), ("z-exact", "1111")):
+            db.add(Person(military_number=number, name=number, branch="육군", rank="병장",
+                          specialty=code, position="소총수", service_year=1,
+                          status="active", mobilization_status="동원지정"))
+        db.commit()
+        result = assign_vacancies(db, squad.id)
+        assert result["total_assigned"] == 1
+        assert db.get(Person, "z-exact").squad_id == squad.squad_id
+        assert db.get(Person, "a-other").squad_id is None
+
+
 def add_person(db: Session, number: str, squad_id: int | None = None, branch: str = "육군") -> None:
     db.add(Person(military_number=number, name=number, branch=branch, rank="병장",
                   specialty="3111101", position="행정병", service_year=1,
-                  status="active", squad_id=squad_id))
+                  status="active", mobilization_status="동원지정", squad_id=squad_id))
+
+
+@pytest.mark.parametrize("capacity", [2, 11, 14])
+def test_isolated_formation_pool_respects_capacity_and_all_group_dimensions(capacity):
+    from user.app.services.assignment import confirm_assignment_selections
+
+    with make_session() as db:
+        root = OrganizationNode(kind="root", name="capacity test")
+        db.add(root)
+        db.commit()
+        node = create_unit(db, root.id, "squad", "capacity test squad")
+        node.planned_strength = capacity
+        add_person(db, "existing", node.squad_id)
+        for index in range(capacity + 3):
+            add_person(db, f"eligible-{index:02d}")
+        for number in ("wrong-branch", "wrong-category", "wrong-position"):
+            add_person(db, number)
+        db.flush()
+        db.get(Person, "wrong-branch").branch = "해군"
+        db.get(Person, "wrong-category").rank = "하사"
+        db.get(Person, "wrong-position").position = "통신병"
+        db.commit()
+        result = assign_vacancies(db, node.id)
+        assert result["total_assigned"] == capacity - 1
+        assert result["total_shortfall"] == 0
+        members = list(db.scalars(select(Person).where(Person.squad_id == node.squad_id)))
+        assert len(members) == capacity
+        assert {(person.branch, person.rank, person.position) for person in members} == {("육군", "병장", "행정병")}
+        for number in ("wrong-branch", "wrong-category", "wrong-position"):
+            assert db.get(Person, number).squad_id is None
+        overflow = db.scalar(select(Person).where(Person.military_number.like("eligible-%"), Person.squad_id.is_(None)))
+        with pytest.raises(ValueError, match="정원"):
+            confirm_assignment_selections(db, [(overflow.military_number, node.squad_id)])
+        assert overflow.squad_id is None
+
+
+def test_restart_preserves_configured_squad_capacity():
+    with make_session() as db:
+        root = OrganizationNode(kind="root", name="configured")
+        db.add(root)
+        db.commit()
+        node = create_unit(db, root.id, "squad", "configured squad")
+        node.planned_strength = 14
+        db.commit()
+        _ensure_squad_based_hierarchy(db.connection())
+        db.commit()
+        assert db.get(OrganizationNode, node.id).planned_strength == 14
+
+
+def test_scoped_fill_uses_same_position_and_excludes_current_blockers():
+    with make_session() as db:
+        root = OrganizationNode(kind="root", name="test")
+        db.add(root)
+        db.commit()
+        node = create_unit(db, root.id, "squad", "test")
+        node.planned_strength = 3
+        add_person(db, "existing", node.squad_id)
+        for number in ("a-held", "b-undesignated", "c-signal", "z-admin"):
+            add_person(db, number)
+        db.flush()
+        db.get(Person, "b-undesignated").mobilization_status = "동원미지정"
+        db.get(Person, "c-signal").position = "통신병"
+        db.add(Postponement(person_id="a-held", type="hold", status="approved", reason="test"))
+        db.commit()
+        result = assign_vacancies(db, node.id)
+        assert result["total_assigned"] == 2
+        assert result["total_shortfall"] == 0
+        assert result["eligible_candidates"] == 3
+        assert result["remaining_eligible"] == 1
+        assert result["excluded_candidates"] == 1
+        assert db.get(Person, "z-admin").squad_id == node.squad_id
+        assert db.get(Person, "b-undesignated").squad_id == node.squad_id
+        for number in ("a-held", "c-signal"):
+            assert db.get(Person, number).squad_id is None
 
 
 @pytest.mark.parametrize("scope", ["single", "squad", "platoon"])

@@ -13,6 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm, prosecution
 from user.app.copilot.common import josa, squad_label
@@ -29,11 +30,13 @@ from user.app.database import get_db
 from user.app.models.audit_log import AuditLog
 from user.app.models.copilot import CopilotMessage
 from user.app.models.user import User
+from user.app.models.person import Person
 from user.app.services.assignment import confirm_assignment_selections, reassign_person
 from user.app.services.audit import change_source
 from user.app.services.auth import get_current_user, require_approver, require_scheduler
 from user.app.services.organization import release_members, root_node_id
 from user.app.services.undo import UndoPlan, apply_undo, plan_undo
+from user.app.services.person_status import prosecution_review_people
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 logger = logging.getLogger(__name__)
@@ -291,13 +294,15 @@ def _apply(payload: ApplyRequest, db: Session, actor: User) -> str:
 		if len(payload.assignments) != 1:
 			raise ValueError("옮길 인원과 분대를 하나 골라 주세요.")
 		target = payload.assignments[0]
-		moved = reassign_person(db, target.person_id, target.squad_id)
+		moved = reassign_person(db, target.person_id, target.squad_id,
+		                        actor_user_id=actor.id, actor_label=actor.username)
 		return f"{moved['name']}을(를) 옮겼습니다."
 	if payload.kind in ("assign_squad", "assign_bulk"):
 		if not payload.assignments:
 			raise ValueError("편성할 인원이 없습니다.")
 		result = confirm_assignment_selections(
-			db, ((item.person_id, item.squad_id) for item in payload.assignments))
+			db, ((item.person_id, item.squad_id) for item in payload.assignments),
+			actor_user_id=actor.id, actor_label=actor.username)
 		return f"{result['total_assigned']}명을 편성했습니다."
 	root_id = root_node_id(db)
 	if root_id is None or not payload.person_ids:
@@ -332,6 +337,8 @@ def preview_undo(trace_id: str, client_id: str = Query(pattern=CLIENT_ID_PATTERN
 	label = partial(squad_label, db)
 	plan = plan_undo(db, trace_id, label)
 	_nothing_left(message, plan)
+	returning_ids = [step.military_number for step in plan.steps if step.to_squad_id is not None]
+	returning = list(db.scalars(select(Person).where(Person.military_number.in_(returning_ids))))
 	return UndoPreview(
 		steps=[
 			UndoStepView(person_id=step.military_number, name=step.name,
@@ -340,6 +347,7 @@ def preview_undo(trace_id: str, client_id: str = Query(pattern=CLIENT_ID_PATTERN
 			for step in plan.steps
 		],
 		skipped=_skipped(plan),
+		review_warning=bool(prosecution_review_people(db, returning)),
 	)
 
 

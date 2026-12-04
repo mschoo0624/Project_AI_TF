@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { personStatusLabel } from './personStatus'
+import OperationalStatusBadges from './OperationalStatusBadges'
+import { confirmProsecutionReview, transferReviewWarning } from './personStatus'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const branches = ['육군', '해군', '공군', '해병대']
@@ -39,6 +40,7 @@ type TransferItem = {
   training_records: TrainingRecord[]
   status: 'pending' | 'confirmed' | 'rejected'
   assigned_squad_id: number | null
+  operational_statuses: string[]
   submitted_at: string
   reviewed_at: string | null
 }
@@ -229,10 +231,16 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
 
   const reviewTransfer = async (transfer: TransferItem, decision: 'confirm' | 'reject') => {
     const action = decision === 'confirm' ? '등록' : '반려'
-    if (decision === 'confirm' && !window.confirm(`${transfer.person_details.name} 전입자를 등록하시겠습니까?`)) return
     setWorkingId(transfer.id)
     setError('')
     try {
+      if (decision === 'confirm') {
+        const flagged = await transferReviewWarning(API_BASE, transfer.id)
+        const confirmed = flagged
+          ? confirmProsecutionReview(true, `${transfer.person_details.name} 전입 등록(자격·빈자리 충족 시 자동편성)`)
+          : window.confirm(`${transfer.person_details.name} 전입자를 등록하시겠습니까?`)
+        if (!confirmed) return
+      }
       const response = await fetch(`${API_BASE}/transfers/${transfer.id}/${decision}`, { method: 'PATCH' })
       if (!response.ok) throw new Error(await responseError(response, `전입자 ${action}에 실패했습니다.`))
       onDataChanged()
@@ -318,6 +326,7 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
           <header><div><h2>{person.name}</h2><span>{person.military_number}</span></div>
             <div className="rm-transfer-status-group">
               {transfer.status === 'confirmed' && transfer.assigned_squad_id !== null && <span className="rm-transfer-assigned-squad">자동편성 {transfer.assigned_squad_id}번 분대</span>}
+              {transfer.status === 'confirmed' && transfer.assigned_squad_id === null && <span className="rm-transfer-assigned-squad">미편성 등록</span>}
               <span className={`rm-transfer-status is-${transfer.status}`}>{transfer.status === 'pending' ? '확인 대기' : transfer.status === 'confirmed' ? '등록 완료' : '반려'}</span>
             </div>
           </header>
@@ -328,7 +337,9 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
             <div><dt>출신 유형</dt><dd>{person.origin_type || '미등록'}</dd></div>
             <div><dt>소속 부대</dt><dd>{person.unit || '미등록'}</dd></div>
             <div><dt>직책 / 주특기</dt><dd>{person.position || '미등록'} / {person.specialty || '미등록'}</dd></div>
-            <div><dt>상태</dt><dd>{personStatusLabel(person.status)}</dd></div>
+            <div><dt>상태</dt><dd>{transfer.status === 'confirmed'
+              ? <OperationalStatusBadges statuses={transfer.operational_statuses} />
+              : transfer.status === 'pending' ? '전입 확인 대기' : '전입 반려'}</dd></div>
             <div><dt>접수일</dt><dd>{new Date(transfer.submitted_at).toLocaleDateString('ko-KR')}</dd></div>
           </dl>
           <section className="rm-transfer-training" aria-label={`${person.name} 훈련 이력`}>
@@ -368,7 +379,7 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
             <label>직책 *<input required value={form.position} onChange={event => setForm(current => ({ ...current, position: event.target.value }))} /></label>
             <label>소속 부대<input value={form.unit} onChange={event => setForm(current => ({ ...current, unit: event.target.value }))} /></label>
             <label>주특기<input value={form.specialty} onChange={event => setForm(current => ({ ...current, specialty: event.target.value }))} /></label>
-            <label>상태<select value={form.status} onChange={event => setForm(current => ({ ...current, status: event.target.value }))}><option value="active">복무 중</option><option value="on_leave">휴가 중</option></select></label>
+            <label>등록 상태<select value={form.status} onChange={event => setForm(current => ({ ...current, status: event.target.value }))}><option value="active">활성</option><option value="on_leave">휴가 중</option></select></label>
           </div></section>
           <section className="rm-transfer-form-training"><header><div><h3>이전 훈련 이력</h3><p>실제로 이수한 기록만 입력하세요.</p></div>
             <button type="button" onClick={() => setForm(current => ({ ...current, training_records: [...current.training_records, {

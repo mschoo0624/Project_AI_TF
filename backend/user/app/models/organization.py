@@ -16,5 +16,5 @@ class OrganizationNode(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     squad_id: Mapped[int | None] = mapped_column(ForeignKey("squad.id"), nullable=True)
-    # Confirmed capacity: 11 per squad; parent totals are computed from descendants.
+    # Per-squad configured capacity; parent totals are computed from descendants.
     planned_strength: Mapped[int | None] = mapped_column(Integer, nullable=True)

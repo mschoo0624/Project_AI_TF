@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
-from user.app.services.assignment import is_assignable, not_assignable_reason, personnel_category
-from user.app.services.training import DESIGNATED
+from user.app.services.assignment import formation_group, personnel_category
+from user.app.services.person_status import assignment_blockers
 
 DEFAULT_SQUAD_SIZE = 11
 
@@ -42,11 +42,12 @@ def find_data_issues(db: Session) -> list[DataIssue]:
 		names[node.squad_id] = f"{parent.name} {node.name}" if parent is not None and parent.kind == "platoon" else node.name
 	issues: list[DataIssue] = []
 
-	wrong = [person for person in people if person.squad_id is not None and not is_assignable(person)]
+	blocked = assignment_blockers(db, people)
+	wrong = [person for person in people if person.squad_id is not None and person.military_number in blocked]
 	if wrong:
 		reasons: dict[str, int] = defaultdict(int)
 		for person in wrong:
-			reasons[not_assignable_reason(person)] += 1
+			reasons[blocked[person.military_number]] += 1
 		issues.append(DataIssue(
 			"assigned_not_assignable", "편성 대상이 아닌데 편성됨", [person.military_number for person in wrong],
 			[f"{reason} {count}명" for reason, count in sorted(reasons.items(), key=lambda pair: -pair[1])],
@@ -54,12 +55,12 @@ def find_data_issues(db: Session) -> list[DataIssue]:
 		))
 
 	mixed = {squad_id: group for squad_id, group in members.items()
-		if len({(person.branch, personnel_category(person.rank)) for person in group}) > 1}
+		if len({formation_group(person) for person in group}) > 1}
 	if mixed:
 		issues.append(DataIssue(
-			"mixed_squad", "군별·간부/병사가 섞인 분대",
+			"mixed_squad", "군별·인원 구분·직책이 섞인 분대",
 			[person.military_number for group in mixed.values() for person in group],
-			[f"{names.get(squad_id, f'{squad_id}번 분대')}: " + ", ".join(sorted({f'{p.branch} {personnel_category(p.rank)}' for p in group}))
+			[f"{names.get(squad_id, f'{squad_id}번 분대')}: " + ", ".join(sorted({f'{p.branch} {personnel_category(p.rank)} {p.position or "직책 미등록"}' for p in group}))
 				for squad_id, group in mixed.items()],
 		))
 
@@ -85,14 +86,4 @@ def find_data_issues(db: Session) -> list[DataIssue]:
 			["1~4년차는 동원지정/동원미지정/학생예비군/보류 중 하나여야 합니다."],
 		))
 
-	# 편성되면 동원지정, 해제되면 동원미지정으로 맞춘다(set_assignment_mobilization_status).
-	mismatch = [person for person in people
-		if (person.squad_id is not None) != (person.mobilization_status in DESIGNATED)
-		and person.mobilization_status in DESIGNATED | {"동원미지정", "미지정"}]
-	if mismatch:
-		assigned = sum(person.squad_id is not None for person in mismatch)
-		issues.append(DataIssue(
-			"mobilization_mismatch", "편성 여부와 동원 상태가 다름", [person.military_number for person in mismatch],
-			[f"편성됐는데 동원지정이 아님 {assigned}명", f"미편성인데 동원지정 {len(mismatch) - assigned}명"],
-		))
 	return issues

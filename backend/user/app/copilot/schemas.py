@@ -172,6 +172,7 @@ class UndoPreview(BaseModel):
 
 	steps: list[UndoStepView]
 	skipped: list[UndoSkipView]
+	review_warning: bool
 
 
 class UndoRequest(BaseModel):

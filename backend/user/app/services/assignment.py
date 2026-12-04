@@ -8,24 +8,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from user.app.models.assignment import Assignment
 from user.app.models.audit_log import AuditLog
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
-from user.app.models.squad import Squad
+from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.audit import record_change
-
-POSITION_SPECIALTIES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-	"행정병": (("3111101",), ("311102",)),
-	"병기취급병": (("222101",), ("222102",)),
-	"통신병": (("171101",), ("171102", "171104", "171106")),
-	"의무병": (("411101",), ("411102", "411103", "411104", "411105", "411106")),
-	"운전병": (("241102",), ("241103", "241104", "231101")),
-	"보급병": (("231101",), ("231103", "231104", "231105")),
-}
+from user.app.services.specialties import ARMY_REFERENCE, POSITION_SPECIALTIES
 
 SPECIALTY_TO_POSITION: dict[str, str] = {
 	"행정": "행정병",
@@ -64,37 +56,26 @@ SPECIALTY_TO_POSITION: dict[str, str] = {
 	"231104": "보급병",
 	"231105": "보급병",
 }
+for specialty in ARMY_REFERENCE:
+	SPECIALTY_TO_POSITION[specialty.code] = specialty.position
+	SPECIALTY_TO_POSITION[re.sub(r"[^가-힣a-zA-Z0-9]", "", specialty.name).lower()] = specialty.position
 
 SOLDIER_RANKS = {"이병", "일병", "상병", "병장"}
 NCO_RANKS = {"하사", "중사", "상사", "원사"}
 OFFICER_RANKS = {"소위", "중위", "대위", "소령", "중령", "대령"}
 BRANCHES = ("육군", "해군", "공군", "해병대")
 PERSONNEL_CATEGORIES = ("병사", "부사관", "장교")
+DESIGNATED = {"지정", "동원지정", "designated"}
 
 
 MIN_ASSIGNABLE_SERVICE_YEAR = 1  # 0년차는 편성 대상이 아니다.
-
-
-def is_assignable(person: Person) -> bool:
-	return (
-		person.status == "active"
-		and person.service_year is not None
-		and person.service_year >= MIN_ASSIGNABLE_SERVICE_YEAR
-	)
-
-
-def not_assignable_reason(person: Person) -> str:
-	if person.status != "active":
-		return "비활성 인원"
-	if person.service_year is None:
-		return "연차 미등록"
-	return f"{person.service_year}년차는 편성 대상 아님"
 
 
 # SQL 조건 버전 (service_year가 NULL이면 비교 결과도 거짓이라 함께 제외된다)
 ASSIGNABLE_CONDITIONS = (
 	Person.status == "active",
 	Person.service_year >= MIN_ASSIGNABLE_SERVICE_YEAR,
+	func.length(func.trim(Person.position)) > 0,
 )
 def _audit_assignment(
 	db: Session,
@@ -103,7 +84,18 @@ def _audit_assignment(
 	action: str,
 	before: dict[str, object],
 	after: dict[str, object],
+	assigned_people: Iterable[Person] = (),
 ) -> None:
+	people = list(assigned_people)
+	if people:
+		from user.app.services.person_status import prosecution_review_people
+		flagged = prosecution_review_people(db, people)
+		if flagged:
+			after = {**after, "review_warning": "고발 검토 대상", "review_only": True,
+			         "review_flagged_assignments": [
+				         {"military_number": person.military_number, "squad_id": person.squad_id}
+				         for person in people if person.military_number in flagged
+			         ]}
 	db.add(AuditLog(
 		user_id=actor_user_id,
 		action=action,
@@ -122,13 +114,51 @@ class AssignmentCandidate:
 	personnel_category: str
 
 
-def set_assignment_mobilization_status(db: Session, person: Person, designated: bool) -> None:
-	"""Keep the current training status aligned with squad membership."""
-	from user.app.services.training import apply_mobilization_status_change
+def eligible_assignment_people(db: Session, people: list[Person]) -> list[Person]:
+	from user.app.services.person_status import assignment_blockers
 
-	apply_mobilization_status_change(
-		db, person, "동원지정" if designated else "동원미지정"
-	)
+	blocked = assignment_blockers(db, people)
+	return [person for person in people if person.military_number not in blocked]
+
+
+def formation_group(person: Person) -> tuple[str, str, str | None]:
+	return person.branch, personnel_category(person.rank), person.position
+
+
+def reconcile_assignment_eligibility(
+	db: Session, people: list[Person] | None = None, *,
+	actor_user_id: int | None = None, actor_label: str = "system",
+	today: date | None = None,
+) -> dict[str, object]:
+	"""Release invalid memberships without changing designation or training history; caller commits."""
+	from user.app.services.person_status import assignment_blockers
+
+	members = list(db.scalars(select(Person).where(Person.squad_id.is_not(None))))
+	targets = members if people is None else [person for person in people if person.squad_id is not None]
+	blocked = assignment_blockers(db, targets, today=today)
+	groups: dict[int, set[tuple[str, str, str | None]]] = {}
+	for member in members:
+		groups.setdefault(member.squad_id, set()).add(formation_group(member))
+	released: list[dict[str, object]] = []
+	for person in targets:
+		reason = blocked.get(person.military_number)
+		if reason is None and len(groups.get(person.squad_id, set())) > 1:
+			reason = "분대의 군별·인원 구분·직책 불일치"
+		if reason is None:
+			continue
+		before = {"military_number": person.military_number, "name": person.name,
+		          "squad_id": person.squad_id, "reason": reason}
+		db.execute(update(Assignment).where(
+			Assignment.person_id == person.military_number,
+			Assignment.squad_id == person.squad_id, Assignment.status == "assigned",
+		).values(status="released"))
+		person.squad_id = None
+		released.append(before)
+	if released:
+		record_change(db, "release", f"편성 자격 변경 자동 해제 {len(released)}명", released)
+		_audit_assignment(db, actor_user_id, actor_label, "assignment.release_ineligible",
+		                  {"members": released}, {"released_count": len(released)})
+	return {"released_count": len(released), "released": released}
 
 def normalize_specialty(specialty: str | None) -> str:
 	return re.sub(r"\D", "", specialty or "")
@@ -250,6 +280,10 @@ def fill_squad_positions(
 		values = (quota,) if isinstance(quota, int) else quota.values()
 		if any(value < 0 for value in values):
 			raise ValueError("Position quotas must be non-negative")
+	requested_positions = [position for position, quota in position_quotas.items()
+	                       if (quota if isinstance(quota, int) else sum(quota.values())) > 0]
+	if len(requested_positions) > 1:
+		raise ValueError("한 분대에는 같은 직책만 편성할 수 있습니다.")
 	if db.get(Squad, squad_id) is None:
 		raise ValueError(f"Squad {squad_id} not found")
 
@@ -262,10 +296,14 @@ def fill_squad_positions(
 				)
 			).all()
 		)
+		remaining = eligible_assignment_people(db, remaining)
 		positions: dict[str, object] = {}
 		assigned_total = 0
+		assigned_people: list[Person] = []
+		current_count = db.scalar(select(func.count()).select_from(Person).where(Person.squad_id == squad_id)) or 0
+		space = max(0, squad_capacity(db, squad_id) - current_count)
 		squad_group = {
-			(member.branch, personnel_category(member.rank))
+			formation_group(member)
 			for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()
 		}
 		for position, quota_spec in position_quotas.items():
@@ -291,13 +329,14 @@ def fill_squad_positions(
 				selected = [candidate for candidate in selected if candidate.person.branch == branch_order[0]]
 			assigned = []
 			for candidate in selected:
+				if len(assigned_people) >= space:
+					break
 				person = candidate.person
-				person_group = (person.branch, personnel_category(person.rank))
+				person_group = formation_group(person)
 				if squad_group and squad_group != {person_group}:
-					raise ValueError("A squad cannot mix branches or personnel categories")
+					raise ValueError("A squad cannot mix branches, personnel categories or 직책")
 				squad_group.add(person_group)
 				person.squad_id = squad_id
-				set_assignment_mobilization_status(db, person, True)
 				db.add(
 					Assignment(
 						person_id=person.military_number,
@@ -307,6 +346,7 @@ def fill_squad_positions(
 					)
 				)
 				remaining.remove(person)
+				assigned_people.append(person)
 				assigned.append({"military_number": person.military_number, "name": person.name})
 			assigned_total += len(assigned)
 			requested = sum(quotas_by_category.values())
@@ -333,6 +373,7 @@ def fill_squad_positions(
 			{"total_assigned": 0},
 			{"squad_id": squad_id, "total_assigned": assigned_total,
 			 "total_shortfall": result["total_shortfall"]},
+			assigned_people,
 		)
 		db.commit()
 		return result
@@ -354,6 +395,7 @@ def available_assignment_candidates(
 			)
 		).all()
 	)
+	people = eligible_assignment_people(db, people)
 	result = {branch: {category: [] for category in PERSONNEL_CATEGORIES} for branch in BRANCHES}
 	positions = {position} if position else {person.position for person in people if person.position}
 	for current_position in positions:
@@ -389,8 +431,12 @@ def confirm_assignment_selections(
 		raise ValueError("The same person cannot be selected more than once")
 
 	try:
+		from user.app.services.person_status import assignment_blockers
+		selected_people = [person for person_id, _ in selection_list
+		                   if (person := db.get(Person, person_id)) is not None]
+		blocked = assignment_blockers(db, selected_people)
 		assigned = []
-		selected_groups: dict[int, tuple[str | None, str]] = {}
+		selected_groups: dict[int, tuple[str, str, str | None]] = {}
 		before: dict[int, int] = {}
 		added: dict[int, int] = {}
 		for person_id, squad_id in selection_list:
@@ -399,20 +445,20 @@ def confirm_assignment_selections(
 			person = db.get(Person, person_id)
 			if person is None:
 				raise ValueError(f"Person {person_id} not found")
-			if not is_assignable(person):
-				raise ValueError(f"Person {person_id} is not eligible for assignment ({not_assignable_reason(person)})")
+			if person_id in blocked:
+				raise ValueError(f"Person {person_id} is not eligible for assignment ({blocked[person_id]})")
 			if person.squad_id is not None:
 				raise ValueError(f"Person {person_id} is already assigned")
-			person_group = (person.branch, personnel_category(person.rank))
+			person_group = formation_group(person)
 			known_group = selected_groups.get(squad_id)
 			if known_group is not None and known_group != person_group:
-				raise ValueError("A squad cannot mix branches or personnel categories")
+				raise ValueError("A squad cannot mix branches, personnel categories or 직책")
 			existing_groups = {
-				(member.branch, personnel_category(member.rank))
+				formation_group(member)
 				for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()
 			}
 			if existing_groups and existing_groups != {person_group}:
-				raise ValueError("A squad cannot mix branches or personnel categories")
+				raise ValueError("A squad cannot mix branches, personnel categories or 직책")
 			if squad_id not in before:
 				# 이 승인에서 넣기 전의 인원을 한 번만 센다(이후 추가분은 added로 센다).
 				before[squad_id] = db.scalar(select(func.count()).select_from(Person).where(Person.squad_id == squad_id)) or 0
@@ -421,7 +467,6 @@ def confirm_assignment_selections(
 			added[squad_id] = added.get(squad_id, 0) + 1
 			selected_groups[squad_id] = person_group
 			person.squad_id = squad_id
-			set_assignment_mobilization_status(db, person, True)
 			db.add(
 				Assignment(
 					person_id=person_id,
@@ -437,6 +482,7 @@ def confirm_assignment_selections(
 			_audit_assignment(
 				db, actor_user_id, actor_label, "assignment.confirm",
 				{"total_assigned": 0}, {"total_assigned": len(assigned)},
+				selected_people,
 			)
 		if commit:
 			db.commit()
@@ -450,13 +496,13 @@ def reset_assignment_pool(
 	db: Session,
 	actor_user_id: int | None = None,
 	actor_label: str = "system",
+	*, commit: bool = True,
 ) -> dict[str, int]:
 	"""Move every reservist back to the temporary, unassigned pool."""
 	try:
 		assigned_people = list(db.scalars(select(Person).where(Person.squad_id.is_not(None))).all())
 		for person in assigned_people:
 			person.squad_id = None
-			set_assignment_mobilization_status(db, person, False)
 		reset_count = len(assigned_people)
 		db.query(Assignment).delete(synchronize_session=False)
 		if reset_count:
@@ -465,7 +511,8 @@ def reset_assignment_pool(
 				db, actor_user_id, actor_label, "assignment.reset",
 				{"assigned_count": reset_count}, {"assigned_count": 0},
 			)
-		db.commit()
+		if commit:
+			db.commit()
 		return {"reset_count": reset_count}
 	except Exception:
 		db.rollback()
@@ -478,12 +525,12 @@ def auto_assign_people(
 	actor_user_id: int | None = None,
 	actor_label: str = "system",
 ) -> dict[str, object]:
-	"""Reset assignments and distribute people by branch and personnel category."""
+	"""Distribute designated, eligible people by branch, category and the same position."""
 	if limit is not None and limit < 1:
 		raise ValueError("Assignment limit must be positive")
 
 	try:
-		reset_assignment_pool(db, actor_user_id, actor_label)
+		reset_assignment_pool(db, actor_user_id, actor_label, commit=False)
 		people = list(
 			db.scalars(
 				select(Person).where(*ASSIGNABLE_CONDITIONS).order_by(Person.military_number)
@@ -493,9 +540,10 @@ def auto_assign_people(
 		if not squads:
 			raise ValueError("No squads are available")
 
-		groups: dict[tuple[str, str], list[Person]] = {}
+		people = eligible_assignment_people(db, people)
+		groups: dict[tuple[str, str, str | None], list[Person]] = {}
 		for person in people:
-			groups.setdefault((person.branch, personnel_category(person.rank)), []).append(person)
+			groups.setdefault(formation_group(person), []).append(person)
 
 		def create_squad(parent_id: int | None = None) -> Squad:
 			squad = Squad(name=f"자동편성 {len(squads) + 1}분대", description="자동 확장 편제")
@@ -503,17 +551,22 @@ def auto_assign_people(
 			db.flush()
 			if parent_id is not None:
 				db.add(OrganizationNode(parent_id=parent_id, kind="squad", name=squad.name,
-								squad_id=squad.id, planned_strength=11))
+								squad_id=squad.id, planned_strength=DEFAULT_SQUAD_CAPACITY))
 			squads.append(squad)
 			squad_counts[squad.id] = 0
 			return squad
 
 		position_order = {position: index for index, position in enumerate(POSITION_SPECIALTIES)}
 		assigned: list[dict[str, object]] = []
+		assigned_people: list[Person] = []
 		assigned_count = 0
 		squad_counts = {squad.id: 0 for squad in squads}
 		initial_squads = list(squads)
-		for group_index, (group, group_people) in enumerate(sorted(groups.items())):
+		ordered_groups = sorted(groups.items(), key=lambda item: (
+			item[0][0], item[0][1],
+			position_order.get(item[0][2] or "", len(position_order)), item[0][2] or "",
+		))
+		for group_index, (group, group_people) in enumerate(ordered_groups):
 			group_squads = [initial_squads[group_index]] if group_index < len(initial_squads) else [create_squad()]
 			parent_id = db.scalar(select(OrganizationNode.parent_id).where(
 				OrganizationNode.squad_id == group_squads[0].id
@@ -533,13 +586,13 @@ def auto_assign_people(
 			for candidate in ordered:
 				if limit is not None and assigned_count >= limit:
 					break
-				if squad_counts[group_squads[-1].id] >= 11:
+				if squad_counts[group_squads[-1].id] >= squad_capacity(db, group_squads[-1].id):
 					group_squads.append(create_squad(parent_id))
 				squad = group_squads[-1]
 				person = candidate.person
 				person.squad_id = squad.id
+				assigned_people.append(person)
 				squad_counts[squad.id] += 1
-				set_assignment_mobilization_status(db, person, True)
 				db.add(
 					Assignment(
 						person_id=person.military_number,
@@ -567,6 +620,7 @@ def auto_assign_people(
 			_audit_assignment(
 				db, actor_user_id, actor_label, "assignment.auto",
 				{"total_assigned": 0}, {"total_assigned": len(assigned)},
+				assigned_people,
 			)
 		db.commit()
 		return result
@@ -586,7 +640,7 @@ def recommend_squads_for_person(db: Session, person_id: str) -> list[dict[str, o
 
 
 def squad_capacity(db: Session, squad_id: int) -> int:
-	return db.scalar(select(OrganizationNode.planned_strength).where(OrganizationNode.squad_id == squad_id)) or 11
+	return db.scalar(select(OrganizationNode.planned_strength).where(OrganizationNode.squad_id == squad_id)) or DEFAULT_SQUAD_CAPACITY
 
 
 def recommend_squads_for(
@@ -599,7 +653,9 @@ def recommend_squads_for(
 	Squads at capacity are never recommended. exclude_squad_ids is used when moving an
 	assigned person to another squad (재편성).
 	"""
-	group = (person.branch, personnel_category(person.rank))
+	if not eligible_assignment_people(db, [person]):
+		return []
+	group = formation_group(person)
 	excluded = set(exclude_squad_ids)
 	candidates = []
 	for squad in db.scalars(select(Squad).order_by(Squad.id)).all():
@@ -609,7 +665,7 @@ def recommend_squads_for(
 		capacity = squad_capacity(db, squad.id)
 		if len(members) >= capacity:
 			continue
-		groups = {(member.branch, personnel_category(member.rank)) for member in members}
+		groups = {formation_group(member) for member in members}
 		if groups and groups != {group}:
 			continue
 		position_count = sum(member.position == person.position for member in members)
@@ -642,36 +698,43 @@ def _position_mix(members: list[Person]) -> str:
 	return " · ".join(f"{position} {count}" for position, count in sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])))
 
 
-def reassign_person(db: Session, person_id: str, squad_id: int) -> dict[str, object]:
+def reassign_person(
+	db: Session, person_id: str, squad_id: int, *, commit: bool = True,
+	actor_user_id: int | None = None, actor_label: str = "system",
+) -> dict[str, object]:
 	"""Move an assigned person to another squad in one transaction (재편성).
 
 	Same rules as confirm_assignment_selections: the person must be assignable and the
-	target squad must not mix branch or personnel category; it must also have room.
+	target squad must not mix branch, personnel category or position; it must also have room.
 	"""
 	try:
 		person = db.get(Person, person_id)
 		if person is None:
 			raise ValueError(f"Person {person_id} not found")
-		if not is_assignable(person):
-			raise ValueError(f"Person {person_id} is not eligible for assignment ({not_assignable_reason(person)})")
+		from user.app.services.person_status import assignment_blockers
+		blocked = assignment_blockers(db, [person])
+		if person_id in blocked:
+			raise ValueError(f"Person {person_id} is not eligible for assignment ({blocked[person_id]})")
 		if db.get(Squad, squad_id) is None:
 			raise ValueError(f"Squad {squad_id} not found")
 		if person.squad_id == squad_id:
 			raise ValueError("이미 그 분대에 편성돼 있습니다.")
 		members = [member for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()]
-		groups = {(member.branch, personnel_category(member.rank)) for member in members}
-		if groups and groups != {(person.branch, personnel_category(person.rank))}:
-			raise ValueError("A squad cannot mix branches or personnel categories")
+		groups = {formation_group(member) for member in members}
+		if groups and groups != {formation_group(person)}:
+			raise ValueError("A squad cannot mix branches, personnel categories or 직책")
 		if len(members) >= squad_capacity(db, squad_id):
 			raise ValueError("옮길 분대에 빈자리가 없습니다.")
 		previous = person.squad_id
 		db.query(Assignment).filter(Assignment.person_id == person_id).delete(synchronize_session=False)
 		person.squad_id = squad_id
-		set_assignment_mobilization_status(db, person, True)
 		db.add(Assignment(person_id=person_id, squad_id=squad_id, assigned_date=date.today(), status="assigned"))
 		moved = {"military_number": person_id, "name": person.name, "from_squad_id": previous, "squad_id": squad_id}
 		record_change(db, "move", f"재편성 {person.name} ({previous}번 → {squad_id}번 분대)", [moved])
-		db.commit()
+		_audit_assignment(db, actor_user_id, actor_label, "assignment.move",
+		                  {"squad_id": previous}, {"squad_id": squad_id}, [person])
+		if commit:
+			db.commit()
 		return moved
 	except Exception:
 		db.rollback()

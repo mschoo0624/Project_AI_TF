@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.services.assignment import personnel_category
+from user.app.services.person_status import operational_statuses
 from user.app.services.training import (
-    PARTIAL_HOLD,
     UNEXCUSED_ABSENCE,
     all_training_progress,
     load_training_inputs,
@@ -17,20 +17,18 @@ from user.app.services.training import (
 
 
 def dashboard_counts(db: Session) -> dict[str, int]:
-    people = db.scalars(select(Person)).all()
+    people = list(db.scalars(select(Person)).all())
     inputs = load_training_inputs(db, people)
+    badges = operational_statuses(db, people, inputs=inputs)
 
     counts = dict(total_people=len(people), held_or_delayed=0, prosecution_people=0,
                   training_targets=0, training_completed=0, absent_people=0)
     for person in people:
         source = inputs[person.military_number]
         current = person.service_year
-        annual = source.annual.get(current)
-        status = annual.mobilization_status if annual is not None else person.mobilization_status
-        if (status in PARTIAL_HOLD
-                or person.status in {"hold", "on_hold", "delay", "delayed", "postponed", "보류", "연기"}
-                or (current is not None and any(row.training_year == current for row in source.approved))):
-            counts["held_or_delayed"] += 1
+        labels = badges[person.military_number]
+        counts["held_or_delayed"] += int("보류" in labels or "연기" in labels)
+        counts["prosecution_people"] += int("고발대상자" in labels)
         if current is None or current < 0:
             continue
 
@@ -40,13 +38,13 @@ def dashboard_counts(db: Session) -> dict[str, int]:
             if row.education_year == current and row.attendance_status in UNEXCUSED_ABSENCE
         ]
         absent = any(row.id not in source.excused_record_ids for row in current_absence_records)
-        counts["prosecution_people"] += int(bool(current_progress["prosecution_risk"]))
         counts["absent_people"] += int(absent)
 
         required = int(current_progress["required_hours"])
         if required > 0:
             counts["training_targets"] += 1
-            counts["training_completed"] += int(bool(current_progress["completed"]))
+            counts["training_completed"] += int(current_progress["unmet_required_hours"] == 0
+                                                and current_progress["training_status"] != "NEEDS_REVIEW")
     return counts
 
 

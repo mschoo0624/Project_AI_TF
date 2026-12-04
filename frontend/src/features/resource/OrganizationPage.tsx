@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import OperationalStatusBadges from './OperationalStatusBadges'
+import { automaticAssignmentSummary, type FormationFillResult, operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
 
 type Squad = {
   id: number
@@ -17,8 +19,11 @@ type SquadMember = {
   category: string
   position: string | null
   specialty: string | null
+  specialty_name: string | null
+  specialty_category: string | null
   service_year: number | null
   status: string
+  operational_statuses: string[]
 }
 
 type OrganizationNode = {
@@ -32,19 +37,17 @@ type OrganizationNode = {
   planned_actual: number | null
   shortfall: number | null
 }
-type ScopedResult = {
-  total_assigned: number
-  total_shortfall: number
-  scope_id: number
-}
+type ScopedResult = FormationFillResult & { scope_id: number }
 type ExpansionResult = { created_platoons: { id: number; name: string }[]; created_squads: { id: number; squad_id: number; name: string }[]; total_platoons: number; total_squads: number }
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
-type RosterSortKey = 'name' | 'military_number' | 'branch' | 'rank' | 'position' | 'squadName'
+type RosterSortKey = 'name' | 'military_number' | 'branch' | 'rank' | 'position' | 'specialty' | 'status' | 'squadName'
 const rosterColumns: { key: RosterSortKey; label: string }[] = [
   { key: 'name', label: '이름' }, { key: 'military_number', label: '군번' },
   { key: 'branch', label: '군별' }, { key: 'rank', label: '계급' },
-  { key: 'position', label: '직책(병과)' }, { key: 'squadName', label: '소속 분대(편성 부대)' },
+  { key: 'position', label: '직책' }, { key: 'specialty', label: '주특기' },
+  { key: 'status', label: '상태' },
+  { key: 'squadName', label: '소속 분대(편성 부대)' },
 ]
 const rosterCollator = new Intl.Collator('ko', { numeric: true })
 const unitNames: Record<OrganizationNode['kind'], string> = {
@@ -105,7 +108,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, rosterError }: {
   const [working, setWorking] = useState(false)
   const [result, setResult] = useState<ScopedResult | null>(null)
   const [expansionResult, setExpansionResult] = useState<ExpansionResult | null>(null)
-  const [draft, setDraft] = useState({ query: '', status: '', category: '', position: '' })
+  const [draft, setDraft] = useState({ query: '', status: '', category: '', position: '', specialtyCategory: '' })
   const [applied, setApplied] = useState(draft)
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState<{ key: RosterSortKey; direction: 'ascending' | 'descending' }>({ key: 'military_number', direction: 'ascending' })
@@ -179,13 +182,15 @@ function OrganizationView({ squads, refreshKey, onRefresh, rosterError }: {
     return (!q || person.name.toLowerCase().includes(q) || person.military_number.toLowerCase().includes(q))
       && (!applied.category || person.category === applied.category)
       && (!applied.position || person.position === applied.position)
-      && (!applied.status || person.status === applied.status)
+      && (!applied.specialtyCategory || person.specialty_category === applied.specialtyCategory)
+      && (!applied.status || operationalStatusKeys(person.operational_statuses).includes(applied.status))
   })
   const pageSize = 15
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const actualPage = Math.min(page, pageCount)
   const sorted = [...filtered].sort((a, b) => {
-    const left = a[sort.key], right = b[sort.key]
+    const left = sort.key === 'status' ? operationalStatusLabels(a.operational_statuses).join(', ') : a[sort.key]
+    const right = sort.key === 'status' ? operationalStatusLabels(b.operational_statuses).join(', ') : b[sort.key]
     if (left == null && right != null) return 1
     if (left != null && right == null) return -1
     const comparison = rosterCollator.compare(left ?? '', right ?? '')
@@ -261,7 +266,9 @@ function OrganizationView({ squads, refreshKey, onRefresh, rosterError }: {
     try {
       const response = await fetch(`${API_BASE}/organization/${selected.id}/auto-fill`, { method: 'POST' })
       if (!response.ok) throw new Error(await responseError(response, '자동편성 실패'))
-      setResult(await response.json() as ScopedResult)
+      const result = await response.json() as ScopedResult
+      automaticAssignmentSummary(result)
+      setResult(result)
       onRefresh()
     } catch (cause) { setError(cause instanceof Error ? cause.message : '자동편성 실패') }
     finally { setWorking(false) }
@@ -346,7 +353,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, rosterError }: {
             </button>
           </div>
           {(result || expansionResult || !canAutoFill) && <div className="rm-org-ai-feedback" role="status">
-            {result && <span>{result.total_assigned}명 편성 · 잔여 부족 {result.total_shortfall}명</span>}
+            {result && <span title="미편성 대상·제외는 전체 명부 기준이며, 남은 빈자리는 선택한 단위의 분대 정원 기준입니다.">{automaticAssignmentSummary(result)}</span>}
             {expansionResult && <span>소대 {expansionResult.total_platoons}개 · 분대 {expansionResult.total_squads}개 구성</span>}
             {!canAutoFill && <span>이 단위에 분대가 없습니다.</span>}
           </div>}
@@ -356,26 +363,31 @@ function OrganizationView({ squads, refreshKey, onRefresh, rosterError }: {
           <section><span>편성인원</span><b>{selected.person_count}명</b></section>
           <section><span>편성부족인원</span><b>{selected.shortfall === null ? '미설정' : `${selected.shortfall}명`}</b></section>
         </div>
+        <p className="rm-profile-readonly">동원지정·미지정 모두 같은 군별·인원 구분·직책끼리 편성합니다. 활성·1년차 이상·직책 등록이 필요하며, 학생예비군과 현재 보류·연기·일부보류 대상자는 제외합니다. 신청 대기만으로는 제외하지 않습니다.</p>
         <form className="rm-org-filters" onSubmit={event => { event.preventDefault(); setApplied(draft); setPage(1); setCheckedMembers(new Set()) }}>
           <label><span aria-hidden="true">⌕</span><input aria-label="편성 인원 검색" placeholder="이름, 군번을 입력하세요."
             value={draft.query} onChange={event => setDraft(p => ({ ...p, query: event.target.value }))} /></label>
           <select aria-label="편성 상태" value={draft.status} onChange={event => setDraft(p => ({ ...p, status: event.target.value }))}>
-            <option value="">전체 상태</option><option value="active">복무 중</option><option value="on_leave">휴가 중</option>
+            <option value="">전체 상태</option>
+            {operationalStatusOptions.map(key => <option key={key} value={key}>{operationalStatusLabel(key)}</option>)}
           </select>
           <select aria-label="인원 구분" value={draft.category} onChange={event => setDraft(p => ({ ...p, category: event.target.value }))}>
             <option value="">전체 구분</option>{['병사', '부사관', '장교', '기타'].map(value => <option key={value}>{value}</option>)}
           </select>
-          <select aria-label="병과/직책" value={draft.position} onChange={event => setDraft(p => ({ ...p, position: event.target.value }))}>
-            <option value="">전체 병과</option>{positions.map(value => <option key={value}>{value}</option>)}
+          <select aria-label="직책" value={draft.position} onChange={event => setDraft(p => ({ ...p, position: event.target.value }))}>
+            <option value="">전체 직책</option>{positions.map(value => <option key={value}>{value}</option>)}
+          </select>
+          <select aria-label="주특기 병과" value={draft.specialtyCategory} onChange={event => setDraft(p => ({ ...p, specialtyCategory: event.target.value }))}>
+            <option value="">전체 병과</option>{['전투병과', '기술병과', '행정병과', '특수병과'].map(value => <option key={value}>{value}</option>)}
           </select>
           <button type="submit" className="rm-org-primary">검색</button>
-          <button type="button" onClick={() => { setDraft({ query: '', status: '', category: '', position: '' }); setApplied({ query: '', status: '', category: '', position: '' }); setPage(1); setCheckedMembers(new Set()) }}>↶ 초기화</button>
+          <button type="button" onClick={() => { setDraft({ query: '', status: '', category: '', position: '', specialtyCategory: '' }); setApplied({ query: '', status: '', category: '', position: '', specialtyCategory: '' }); setPage(1); setCheckedMembers(new Set()) }}>↶ 초기화</button>
           <button type="button" className="rm-org-release" disabled={working || selectedMembers.length === 0}
             onClick={() => { setReleaseError(''); setReleaseTarget({ id: selected.id, name: breadcrumb.map(node => node.name).join('>'), personIds: selectedMembers.map(person => person.military_number) }) }}>편성 해제{selectedMembers.length > 0 ? ` (${selectedMembers.length})` : ''}</button>
         </form>
         <section className="rm-org-roster" aria-label="편성 인원 목록">
           <div className="rm-org-table-scroll"><table>
-            <colgroup>{[4, 5, 15, 18, 9, 10, 17, 22].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
+            <colgroup>{[3, 4, 11, 12, 6, 6, 11, 16, 13, 18].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
             <thead><tr><th className="rm-org-check-column"><input type="checkbox" aria-label="선택한 부대 전체 인원 선택" title="페이지·검색 조건과 관계없이 부대 전체 인원 선택" checked={allMembersChecked} disabled={working || roster.length === 0}
               ref={element => { if (element) element.indeterminate = !allMembersChecked && selectedMembers.length > 0 }}
               onChange={event => setCheckedMembers(event.target.checked ? new Set(roster.map(person => person.military_number)) : new Set())} /></th><th>번호</th>
@@ -391,7 +403,11 @@ function OrganizationView({ squads, refreshKey, onRefresh, rosterError }: {
               <td className="rm-org-check-column"><input type="checkbox" aria-label={`${person.name} 선택`} checked={checkedMembers.has(person.military_number)} disabled={working}
                 onChange={event => { const checked = event.target.checked; setCheckedMembers(previous => { const next = new Set(previous); if (checked) next.add(person.military_number); else next.delete(person.military_number); return next }) }} /></td>
               <td>{(actualPage - 1) * pageSize + index + 1}</td><td><b>{person.name}</b></td><td>{person.military_number}</td>
-              <td>{person.branch}</td><td>{person.rank ?? '—'}</td><td title={person.position ?? undefined}>{person.position ?? '—'}</td><td title={person.squadName}>{person.squadName}</td>
+              <td>{person.branch}</td><td>{person.rank ?? '—'}</td><td title={person.position ?? undefined}>{person.position ?? '—'}</td>
+              <td className="rm-specialty-cell"><span>{person.specialty ?? '—'}{person.specialty_name && ` · ${person.specialty_name}`}</span>
+                {person.specialty_category && <small>{person.specialty_category}</small>}</td>
+              <td><OperationalStatusBadges statuses={person.operational_statuses} /></td>
+              <td title={person.squadName}>{person.squadName}</td>
             </tr>)}</tbody>
           </table>{filtered.length === 0 && <p className="rm-org-message">해당 단위에 편성된 인원이 없습니다.</p>}</div>
           <footer><span>총 {filtered.length}명 중 {filtered.length ? (actualPage - 1) * pageSize + 1 : 0}–{Math.min(actualPage * pageSize, filtered.length)}명 표시</span>

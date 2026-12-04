@@ -1,6 +1,7 @@
 from datetime import date
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session
@@ -13,7 +14,9 @@ from user.app.models.assignment import Assignment
 from user.app.models.education import Education
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.postpoment import Postponement
-from user.app.schemas.person import PersonProfileUpdate
+from user.app.models.user import User
+from user.app.schemas.person import PersonCreate, PersonProfileUpdate, PersonUpdate
+from user.app.api.reservists import create_reservist, update_reservist
 from user.app.services.person_profile import ProfileError, save_profile
 
 
@@ -75,7 +78,8 @@ def test_number_change_preserves_all_related_records(db):
     result = save_profile(db, db.get(Person, "26-100"), draft(military_number="26-101", mobilization_status="학생예비군"))
     assert result.name == "수정 이름"
     assert result.specialty == "3111101"
-    assert (result.squad_id, result.rank, result.service_year) == (1, "병장", 2)
+    assert (result.squad_id, result.rank, result.service_year) == (None, "병장", 2)
+    assert db.scalar(select(Assignment)).status == "released"
     assert db.get(Person, "26-100") is None
     for model in (AnnualStatus, Assignment, Education, Postponement):
         assert all(row.person_id == "26-101" for row in db.scalars(select(model)))
@@ -89,3 +93,36 @@ def test_shared_specialty_allows_both_registered_positions(db):
     assert result.position == "운전병"
     result = save_profile(db, result, draft(specialty="231101", position="보급병"))
     assert result.position == "보급병"
+
+
+def test_supplied_army_specialty_is_editable_and_branch_scoped(db):
+    result = save_profile(db, db.get(Person, "26-100"), draft(position="소총수", specialty="1111"))
+    assert (result.position, result.specialty) == ("소총수", "1111")
+    with pytest.raises(ProfileError) as error:
+        save_profile(db, result, draft(position="소총수", specialty="1111", branch="해군"))
+    assert "specialty" in error.value.fields
+
+
+def test_legacy_patch_cannot_bypass_same_position_guard(db):
+    db.add(Squad(id=2, name="signal squad"))
+    db.add(Person(military_number="signal", name="signal", branch="육군", rank="병장",
+                  service_year=2, position="통신병", specialty="171101", status="active",
+                  mobilization_status="동원지정", squad_id=2))
+    db.commit()
+    actor = User(username="test", password_hash="unused", role="scheduler")
+    with pytest.raises(HTTPException) as error:
+        update_reservist("26-100", PersonUpdate(squad_id=2), db, actor)
+    assert error.value.status_code == 409
+    assert db.get(Person, "26-100").squad_id == 1
+
+
+def test_creation_accepts_undesignated_person_in_compatible_designated_squad(db):
+    actor = User(username="test", password_hash="unused", role="scheduler")
+    payload = PersonCreate(military_number="26-300", name="test", branch="육군", rank="병장",
+                           service_year=2, position="행정병", specialty="3111101",
+                           mobilization_status="동원미지정", squad_id=1)
+    created = create_reservist(payload, db, actor)
+    assert created.squad_id == 1
+    assert created.operational_statuses == ["동원미지정", "편성 완료"]
+    assert db.get(Person, "26-100").squad_id == 1
+    assert db.get(Person, "26-300").mobilization_status == "동원미지정"
