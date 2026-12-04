@@ -36,6 +36,7 @@ import { useWorkLogDay } from './features/worklog/useWorkLogDay'
 import { countReviewDocuments, fetchBootstrap } from './features/review/api'
 import ChatLauncher from './features/chatbot/ChatLauncher'
 import LegalChatbot from './features/chatbot/LegalChatbot'
+import OnnuriPage from './features/chatbot/OnnuriPage'
 import type { CopilotAction } from './features/chatbot/CopilotChat'
 import type { CopilotView } from './features/resource/ResourceManagement'
 import noticeBannerImg from './assets/배너.png'
@@ -65,10 +66,10 @@ const featurePages = [
 ] as const
 
 type FeaturePageId = typeof featurePages[number]['id']
-type PageId = 'home' | FeaturePageId | 'mypage'
+type PageId = 'home' | FeaturePageId | 'mypage' | 'onnuri'
 type HomeDestination = PageId | 'resource:hold' | 'resource:prosecution' | 'resource:travel'
 
-type IconName = 'person' | 'bell' | 'calendar' | 'check' | 'warning' | 'plus' | 'minus' | 'list' | 'settings' | 'edit' | 'arrow' | 'left' | 'right' | 'inbox'| 'more' | 'task' | 'travel' | 'clipboard' | 'users' | 'star' | 'dashboard' | 'shield' | 'training' | 'notebook'
+type IconName = 'person' | 'bell' | 'calendar' | 'check' | 'warning' | 'plus' | 'minus' | 'list' | 'settings' | 'edit' | 'arrow' | 'left' | 'right' | 'inbox'| 'more' | 'task' | 'travel' | 'clipboard' | 'users' | 'star' | 'dashboard' | 'shield' | 'training' | 'notebook' | 'chat'
 const pageIcons: Record<FeaturePageId, IconName> = { reserve: 'shield', resource: 'users', training: 'training', worklog: 'notebook' }
 
 
@@ -99,7 +100,8 @@ function Icon({ name, size = 19 }: { name: IconName; size?: number }) {
       case 'dashboard': return <><path d="M3 11.5 12 4l9 7.5" /><path d="M5.5 10v9.5a1 1 0 0 0 1 1H10v-6h4v6h3.5a1 1 0 0 0 1-1V10" /></>
       case 'shield': return <><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6l8-3Z" /><path d="m9 12 2 2 4-4" /></>
       case 'training': return <><path d="M2 9l10-5 10 5-10 5L2 9Z" /><path d="M6 11.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5" /><path d="M22 9v6" /></>
-      case 'notebook': return <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 3v18M12 8h4M12 12h4" /></>    
+      case 'notebook': return <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 3v18M12 8h4M12 12h4" /></>
+      case 'chat': return <><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.5A8 8 0 1 1 21 12Z" /><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01" strokeWidth={3} /></>    
     
     }
 
@@ -371,12 +373,18 @@ function App() {
             </div>}
           </div>
         })}
+        <div className="side-menu-group">
+          <div className={`side-menu-row ${activePage === 'onnuri' ? 'active' : ''}`}>
+            <button type="button" className="side-button" aria-current={activePage === 'onnuri' ? 'page' : undefined}
+              onClick={() => { setChatOpen(false); navigate('onnuri') }}><Icon name="chat" size={20} />온누리 AI</button>
+          </div>
+        </div>
         <MessengerLauncher open={messengerOpen} unread={unreadTotal}
           onToggle={() => messengerOpen ? setMessengerOpen(false) : openMessenger(messengerRoom)} />
-        <ChatLauncher open={chatOpen} onToggle={() => { setMessengerOpen(false); setChatOpen(value => !value) }} />
+        {activePage !== 'onnuri' && <ChatLauncher open={chatOpen} onToggle={() => { setMessengerOpen(false); setChatOpen(value => !value) }} />}
       </aside>
       <main className="workspace">
-        <div className="workspace-content">
+        <div className={`workspace-content${activePage === 'onnuri' ? ' is-onnuri' : ''}`}>
           {activePage === 'home'
             ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} />
             : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={setResourceLanding}
@@ -386,10 +394,11 @@ function App() {
   : activePage === 'reserve' ? <UnitManagement key={readAuth()?.user.username ?? ''} selectedTab={unitLanding} onTabChange={setUnitLanding} forecast={<HomeForecastSection />} onOpenTraining={openTrainingEvent} />
   : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
             : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void logoutSession()} onGoWorklog={() => navigate('worklog')} />
+            : activePage === 'onnuri' ? <OnnuriPage onCopilotAction={runCopilotAction} onDataChanged={() => setDataRevision(value => value + 1)} revision={dataRevision} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
         </div>
       </main>
-      <LegalChatbot open={chatOpen} onClose={() => setChatOpen(false)}
+      <LegalChatbot open={chatOpen} onClose={() => setChatOpen(false)} onOpenFull={() => { setChatOpen(false); navigate('onnuri') }}
         onCopilotAction={runCopilotAction} onDataChanged={() => setDataRevision(value => value + 1)} />
       <Messenger open={messengerOpen} conversations={conversations} roomId={messengerRoom}
         onRoomChange={changeMessengerRoom} onSend={sendMessengerMessage} onClose={() => setMessengerOpen(false)} />

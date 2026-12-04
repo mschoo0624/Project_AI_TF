@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import Mascot from './Mascot'
 import TodoBar from './TodoBar'
-import { refreshTodo } from './todoStore'
+import { refreshTodo, useTodo } from './todoStore'
+import ResultTable from './ResultTable'
+import { fetchRagStatus, routeQuestion, streamLegalAnswer } from './legalApi'
+import type { ChatRoute, Hit } from './legalApi'
+import { AnswerText, HitList } from './LegalAnswer'
 import { useStickToBottom } from './useStickToBottom'
 import { assignmentReviewWarning, confirmProsecutionReview, transferReviewWarning } from '../resource/personStatus'
 
@@ -91,13 +95,19 @@ type ConversationDetail = {
   }[]
 }
 
+// 전체 화면(온누리 AI)에서는 한 대화에 업무봇 답변과 법령봇 답변이 섞입니다. 법령 답변(legal)은 서버에 저장되지 않아 이 화면에만 남습니다.
+type AnswerList = { label: string; ids: string[] }
 type Message =
   | { id: number; role: 'user'; text: string }
   | {
     id: number; role: 'assistant'; text: string; pending: boolean; error?: string
     proposal?: Proposal; proposalState?: ProposalState; traceId?: string
     conditions?: string[]; unparsed?: string[]; download?: Download; suggestions?: Suggestion[]
+    route?: ChatRoute; auto?: boolean; question?: string; list?: AnswerList | null
+    legal?: { hits: Hit[]; phase: 'searching' | 'writing' | 'done' }
   }
+type Assistant = Extract<Message, { role: 'assistant' }>
+const isAssistant = (message: Message): message is Assistant => message.role === 'assistant'
 
 // 로그인이 생기기 전까지 대화는 브라우저별 무작위 ID로 구분합니다. 저장소를 못 쓰면 이 창에서만 유지됩니다.
 const CLIENT_KEY = 'copilot-client-id'
@@ -389,10 +399,29 @@ function HistoryPanel({ items, error, currentId, onOpen, onDelete, onClose }: {
   </div>
 }
 
-export default function CopilotChat({ onAction, onDataChanged }: {
+// '보류·연기 결재 대기 10건' → 큰 숫자 '10건'과 설명. 숫자가 없으면 설명만 보여 줍니다.
+function splitCount(text: string) {
+  const found = text.match(/\d[\d,]*\s*[건명]/)
+  return found ? { big: found[0].replace(/\s+/g, ''), label: text.replace(found[0], '').replace(/\s+/g, ' ').trim() } : { big: '', label: text }
+}
+
+const todoCount = (tasks: unknown[]) => tasks.length > 0 ? `오늘 확인할 일이 ${tasks.length}건 있어요. 눌러서 바로 확인하세요.` : '오늘 확인할 일은 없어요. 궁금한 걸 물어보세요.'
+
+const LAW_EXAMPLES = ['예비군 훈련은 1년에 최대 며칠까지 받을 수 있나요?', '훈련 소집에 응하지 않으면 처벌이 있나요?', '예비군법 시행령 제14조 내용 알려줘']
+
+export default function CopilotChat({ onAction, onDataChanged, variant = 'panel', revision = 0 }: {
   onAction: (action: CopilotAction) => void
   onDataChanged: () => void
+  // panel: 우측 패널(업무봇만). page: 전체 화면(대화 목록·대화·결과 3단, 업무/법령 자동 구분)
+  variant?: 'panel' | 'page'
+  revision?: number
 }) {
+  const page = variant === 'page'
+  const [routeMode, setRouteMode] = useState<'auto' | ChatRoute>('auto')
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const todo = useTodo()
+  const legalAbort = useRef<AbortController | null>(null)
+  useEffect(() => () => legalAbort.current?.abort(), [])
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -452,6 +481,7 @@ export default function CopilotChat({ onAction, onDataChanged }: {
         { id: userId, role: 'user', text: item.question },
         {
           id: userId + 1, role: 'assistant', text: result.message, pending: false, traceId: result.trace_id,
+          route: 'work', question: item.question, list: listOf(result),
           proposal: result.proposal ?? undefined, proposalState, conditions: result.conditions, unparsed: result.unparsed,
           download: result.download ?? undefined, suggestions: result.suggestions ?? [],
         },
@@ -485,14 +515,24 @@ export default function CopilotChat({ onAction, onDataChanged }: {
     setHistoryOpen(true)
     setHistoryItems(null)
     setHistoryError(null)
+    await loadHistory()
+  }
+
+  const loadHistory = async () => {
     try {
       const response = await fetch(`${API_BASE}/copilot/conversations?client_id=${clientId()}`)
       if (!response.ok) throw new Error(await errorDetail(response))
       setHistoryItems(await response.json() as ConversationSummary[])
+      setHistoryError(null)
     } catch (error) {
       setHistoryError(`목록을 불러오지 못했어요: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+
+  // 전체 화면은 대화 목록이 늘 보이므로, 대화가 바뀌거나 답이 끝날 때마다 다시 가져옵니다.
+  useEffect(() => {
+    if (page && !busy) void loadHistory()
+  }, [page, busy, conversationId])
 
   const remove = async (id: string) => {
     setHistoryError(null)
@@ -543,14 +583,52 @@ export default function CopilotChat({ onAction, onDataChanged }: {
     setMessages(current => current.map(message => message.id === id && message.role === 'assistant' && message.proposalState
       ? { ...message, proposalState: { ...message.proposalState, ...update } } : message))
 
-  const ask = async (question: string) => {
-    if (!question || busy) return
+  const patchAssistant = (id: number, update: (message: Assistant) => Partial<Assistant>) =>
+    setMessages(current => current.map(message => message.id === id && isAssistant(message) ? { ...message, ...update(message) } : message))
+
+  // 법령 질문: 법령 챗봇(RAG)이 조문을 찾아 답합니다. 업무 대화(서버 저장)와 달리 이 화면에만 남습니다.
+  const askLegal = async (question: string, auto: boolean) => {
     const answerId = nextMessageId.current + 1
     nextMessageId.current += 2
     followLog()
     setMessages(current => [...current,
       { id: answerId - 1, role: 'user', text: question },
-      { id: answerId, role: 'assistant', text: '', pending: true }])
+      { id: answerId, role: 'assistant', text: '', pending: false, route: 'legal', auto, question, legal: { hits: [], phase: 'searching' } }])
+    setSelectedId(answerId)
+    setDraft('')
+    setBusy(true)
+    const controller = new AbortController()
+    legalAbort.current = controller
+    const phase = (value: 'searching' | 'writing' | 'done') => (message: Assistant) => ({ legal: { hits: message.legal?.hits ?? [], phase: value } })
+    try {
+      const status = await fetchRagStatus(controller.signal)
+      if (!status.ready) throw new Error(status.error ? `법령 챗봇을 불러오지 못했어요: ${status.error}` : '법령 챗봇이 아직 준비 중이에요. 잠시 뒤 다시 물어봐 주세요.')
+      await streamLegalAnswer(question, controller.signal, {
+        hits: hits => patchAssistant(answerId, () => ({ legal: { hits, phase: 'writing' } })),
+        token: text => patchAssistant(answerId, message => ({ text: message.text + text })),
+        error: text => patchAssistant(answerId, () => ({ error: text })),
+      })
+    } catch (error) {
+      if (!controller.signal.aborted) patchAssistant(answerId, () => ({ error: `오류: ${error instanceof Error ? error.message : String(error)}` }))
+    } finally {
+      patchAssistant(answerId, phase('done'))
+      if (legalAbort.current === controller) legalAbort.current = null
+      setBusy(false)
+    }
+  }
+
+  const ask = async (question: string, force?: ChatRoute) => {
+    if (!question || busy) return
+    const auto = page && !force && routeMode === 'auto'
+    const route: ChatRoute = force ?? (!page ? 'work' : routeMode === 'auto' ? routeQuestion(question) : routeMode)
+    if (route === 'legal') return askLegal(question, auto)
+    const answerId = nextMessageId.current + 1
+    nextMessageId.current += 2
+    followLog()
+    setMessages(current => [...current,
+      { id: answerId - 1, role: 'user', text: question },
+      { id: answerId, role: 'assistant', text: '', pending: true, route: 'work', auto, question }])
+    setSelectedId(answerId)
     setDraft('')
     setBusy(true)
     try {
@@ -574,10 +652,12 @@ export default function CopilotChat({ onAction, onDataChanged }: {
         unparsed: result.unparsed,
         download: result.download ?? undefined,
         suggestions: result.suggestions ?? [],
+        list: listOf(result),
         proposalState: result.proposal ? { status: 'open', selected: result.proposal.options[0]?.squad_id ?? 0 } : undefined,
       })
       lastList.current = listOf(result) ?? lastList.current
-      result.ui_actions.forEach(onAction)
+      // 전체 화면에서는 화면을 옮기지 않고, 오른쪽 결과 칸의 [인원 목록에서 보기]로 직접 엽니다.
+      if (!page) result.ui_actions.forEach(onAction)
       void refreshTodo()  // 방금 처리한 일이 목록과 아이콘 숫자에 반영되게
     } catch (error) {
       updateAssistant(answerId, { pending: false, error: `오류: ${error instanceof Error ? error.message : String(error)}` })
@@ -683,6 +763,184 @@ export default function CopilotChat({ onAction, onDataChanged }: {
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(draft.trim()) }
   }
 
+  const proposalCard = (message: Assistant) => message.proposal && message.proposalState && <ProposalCard
+    proposal={message.proposal}
+    state={message.proposalState}
+    onSelect={squadId => updateProposal(message.id, { selected: squadId })}
+    onApprove={() => approve(message.id, message.proposal!, message.proposalState!, message.traceId)}
+    onCancel={() => updateProposal(message.id, { status: 'cancelled' })}
+    onUndoStart={() => startUndo(message.id, message.traceId)}
+    onUndoConfirm={() => confirmUndo(message.id, message.proposalState!.undo!, message.traceId)}
+    onUndoClose={() => updateProposal(message.id, { undo: undefined })}
+  />
+
+  const favoritesBlock = (favorites.length > 0 || favoriteNote) && <div className="copilot-favorites" aria-label="즐겨찾기 질문">
+    {favorites.map(item => <span key={item} className="copilot-favorite">
+      <button type="button" disabled={busy} onClick={() => ask(item)} title={`"${item}" 보내기`}>★ {item}</button>
+      <button type="button" onClick={() => toggleFavorite(item)} aria-label={`즐겨찾기에서 ${item} 지우기`} title="즐겨찾기에서 빼기">✕</button>
+    </span>)}
+    {favoriteNote && <small>{favoriteNote}</small>}
+  </div>
+
+  // 목록 화면(편성인원목록)으로 보냅니다. 전체 화면에서는 이 버튼을 눌렀을 때만 화면이 옮겨집니다.
+  const openList = (list: AnswerList) => {
+    onAction({ type: 'navigate', tab: 'roster', subtab: 'people', label: null, ids: [] })
+    onAction({ type: 'filter', tab: 'roster', subtab: 'people', label: list.label, ids: list.ids })
+  }
+
+  const renderMessage = (message: Message) => message.role === 'user'
+    ? <div key={message.id} className="legal-chat-bubble is-user">
+      {message.text}
+      <button type="button" className={`copilot-star ${favorites.includes(message.text) ? 'is-on' : ''}`}
+        onClick={() => toggleFavorite(message.text)} aria-pressed={favorites.includes(message.text)}
+        title={favorites.includes(message.text) ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가'}
+        aria-label={favorites.includes(message.text) ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가'}>
+        {favorites.includes(message.text) ? '★' : '☆'}
+      </button>
+    </div>
+    : <div key={message.id} className={`legal-chat-row${page && selectedId === message.id ? ' is-selected' : ''}`}>
+      <span className="legal-chat-avatar"><Mascot size={30} mood={message.pending || (message.legal && message.legal.phase !== 'done') ? 'thinking' : 'idle'} /></span>
+      <div className="legal-chat-bubble is-assistant">
+        {page && message.route && <div className="onnuri-route">
+          <span className={`is-${message.route}`}>{message.route === 'legal' ? '법령봇' : '업무봇'}</span>
+          {message.auto && message.question && <button type="button" disabled={busy}
+            onClick={() => ask(message.question!, message.route === 'legal' ? 'work' : 'legal')}>
+            {message.route === 'legal' ? '업무봇으로 다시 묻기' : '법령봇으로 다시 묻기'}
+          </button>}
+        </div>}
+        {(message.conditions?.length || message.unparsed?.length) ? <div className="copilot-conditions" aria-label="적용한 조건">
+          <span>조건</span>
+          {message.conditions?.map(condition => <b key={condition}>{condition}</b>)}
+          {message.unparsed?.map(word => <b key={word} className="is-unparsed" title="이해하지 못한 말">{word}?</b>)}
+        </div> : null}
+        {message.legal ? <AnswerText text={message.text} /> : message.text.split('\n').map((line, index) => <p key={index}>{line}</p>)}
+        {message.download && <button type="button" className="copilot-download"
+          onClick={() => downloadFile(message.id, message.download!)}>
+          ⬇ 내려받기 · {message.download.filename} ({message.download.rows}건)
+        </button>}
+        {message.suggestions && message.suggestions.length > 0 && <div className="copilot-suggestions" aria-label="이어서 할 수 있는 일">
+          {message.suggestions.map(item => <button key={item.prompt} type="button" disabled={busy} onClick={() => ask(item.prompt)}
+            title={`"${item.prompt}"`}>{item.label}</button>)}
+        </div>}
+        {message.error && <p className="is-error">{message.error}</p>}
+        {message.pending && <PendingStatus />}
+        {message.legal && message.legal.phase !== 'done' && !message.text && <p className="legal-chat-pending">
+          <span className="legal-chat-dots" aria-hidden="true"><i /><i /><i /></span>
+          {message.legal.phase === 'searching' ? '조문 찾는 중' : '답변 쓰는 중'}
+        </p>}
+        {page ? <>
+          {message.legal && message.legal.hits.length > 0 && <button type="button" className="onnuri-peek" onClick={() => setSelectedId(message.id)}>근거 조문 {message.legal.hits.length}건 · 오른쪽에서 보기</button>}
+          {message.list && message.list.ids.length > 0 && <button type="button" className="onnuri-peek" onClick={() => setSelectedId(message.id)}>명단 {message.list.ids.length}명 · 표로 보기</button>}
+          {message.proposal && message.proposalState && <button type="button" className="onnuri-peek" onClick={() => setSelectedId(message.id)}>
+            {message.proposalState.status === 'open' || message.proposalState.status === 'saving' ? '승인 대기 제안 · 오른쪽에서 확인' : '제안 처리 결과 · 오른쪽에서 보기'}
+          </button>}
+        </> : proposalCard(message)}
+      </div>
+    </div>
+
+  if (page) {
+    const assistants = messages.filter(isAssistant)
+    const selected = assistants.find(item => item.id === selectedId) ?? assistants.at(-1) ?? null
+    const waiting = assistants.filter(item => item.proposal && item.proposalState && (item.proposalState.status === 'open' || item.proposalState.status === 'saving'))
+    const finished = assistants.filter(item => item.proposal && item.proposalState?.status === 'approved').reverse()
+    const selectedOnly = selected && selected.proposal && selected.proposalState
+      && !waiting.includes(selected) && !finished.includes(selected) ? selected : null
+    const tasks = todo.items.filter(item => item.task !== false)
+    const notes = todo.items.filter(item => item.task === false)
+    const hasRight = waiting.length > 0 || finished.length > 0 || selectedOnly
+      || (selected?.legal && selected.legal.hits.length > 0) || (selected?.list && selected.list.ids.length > 0)
+    return <div className="onnuri-page">
+      <aside className="onnuri-left" aria-label="대화 목록">
+        <button type="button" className="onnuri-new" onClick={startNew} disabled={busy || (messages.length === 0 && !conversationId)}>+ 새 대화</button>
+        <HistoryPanel items={historyItems} error={historyError} currentId={conversationId}
+          onOpen={open} onDelete={remove} onClose={() => undefined} />
+        {favoritesBlock}
+      </aside>
+
+      <section className="onnuri-center" aria-label="대화">
+        <header className="onnuri-center-head">
+          <Mascot size={38} mood={busy ? 'thinking' : 'idle'} />
+          <strong title={title ?? undefined}>{title ?? '새 대화'}</strong>
+          <nav className="onnuri-modes" aria-label="답변 방식">
+            {([['auto', '자동'], ['work', '업무'], ['legal', '법령']] as const).map(([value, label]) =>
+              <button key={value} type="button" aria-pressed={routeMode === value} onClick={() => setRouteMode(value)}
+                title={value === 'auto' ? '질문을 보고 업무봇·법령봇을 골라요' : value === 'work' ? '모든 질문을 업무봇에게' : '모든 질문을 법령봇에게'}>{label}</button>)}
+          </nav>
+        </header>
+        <div className="legal-chat-log onnuri-log" ref={logRef} onScroll={onLogScroll} aria-live="polite">
+          {messages.length === 0 ? <div className="onnuri-home">
+            <Mascot size={96} mood="wave" />
+            <h2>안녕하세요, 온누리예요</h2>
+            <p>{todo.loaded && !todo.error
+              ? todoCount(tasks) : '인원 조회, 결재 처리, 현황 점검, 예비군 법령 질문까지 도와드려요.'}</p>
+            {tasks.length > 0 && <div className="onnuri-cards" aria-label="오늘 확인할 일">
+              {tasks.map(item => { const { big, label } = splitCount(item.text); return <button key={item.prompt} type="button" disabled={busy}
+                onClick={() => ask(item.prompt)} title={`"${item.prompt}"`}>
+                <strong>{big || '확인'}</strong><span>{label}</span>
+              </button> })}
+            </div>}
+            {notes.length > 0 && <p className="onnuri-notes">{notes.map(item => item.text).join(' · ')}</p>}
+            {([['지난번에 하다 만 일', briefing.unfinished], ['자주 쓰는 요청', briefing.frequent]] as const).map(([heading, list]) => list.length > 0 &&
+              <div key={heading} className="onnuri-chip-group" aria-label={heading}>
+                <b>{heading}</b>
+                <div>{list.map(item => <button key={item.prompt} type="button" disabled={busy} onClick={() => ask(item.prompt)}>{item.text}</button>)}</div>
+              </div>)}
+            <div className="onnuri-chip-group" aria-label="예시 질문">
+              <b>이런 걸 물어보세요</b>
+              <div>
+                {EXAMPLES.map(example => <button key={example} type="button" disabled={busy} onClick={() => ask(example, 'work')}>{example}</button>)}
+                {LAW_EXAMPLES.map(example => <button key={example} type="button" className="is-law" disabled={busy} onClick={() => ask(example, 'legal')}>⚖ {example}</button>)}
+              </div>
+            </div>
+          </div> : messages.map(renderMessage)}
+        </div>
+        <form className="legal-chat-form onnuri-form" onSubmit={submit}>
+          <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} rows={2} maxLength={500}
+            placeholder="업무나 예비군 법령에 대해 물어보세요 (Shift+Enter 줄바꿈)" aria-label="온누리 질문" />
+          <button type="submit" disabled={busy || !draft.trim()} aria-label="질문 보내기">{busy ? '…' : '➤'}</button>
+        </form>
+      </section>
+
+      <aside className="onnuri-right" aria-label="결과와 근거">
+        <h3>결과 · 근거</h3>
+        {waiting.length > 0 && <section className="onnuri-block">
+          <h4>승인 대기 제안 <b>{waiting.length}</b></h4>
+          {waiting.map(item => <div key={item.id} className="onnuri-proposal">
+            <p className="onnuri-ctx">“{item.question}”</p>
+            {proposalCard(item)}
+          </div>)}
+        </section>}
+        {selected?.legal && selected.legal.hits.length > 0 && <section className="onnuri-block">
+          <h4>근거 조문</h4>
+          <p className="onnuri-ctx">“{selected.question}”</p>
+          <HitList hits={selected.legal.hits} open />
+        </section>}
+        {selected?.list && selected.list.ids.length > 0 && <section className="onnuri-block">
+          <h4>답변 명단</h4>
+          <p className="onnuri-ctx">“{selected.question}”</p>
+          <ResultTable label={selected.list.label} ids={selected.list.ids} revision={revision}
+            onOpenList={() => openList(selected.list!)}
+            onOpenPerson={(id, name) => openList({ label: name, ids: [id] })} />
+        </section>}
+        {selectedOnly && <section className="onnuri-block">
+          <h4>선택한 제안</h4>
+          <p className="onnuri-ctx">“{selectedOnly.question}”</p>
+          {proposalCard(selectedOnly)}
+        </section>}
+        {finished.length > 0 && <section className="onnuri-block">
+          <h4>처리한 변경 <b>{finished.length}</b></h4>
+          {finished.map(item => <div key={item.id} className="onnuri-proposal">
+            <p className="onnuri-ctx">“{item.question}”</p>
+            {proposalCard(item)}
+          </div>)}
+          <p className="onnuri-muted">승인한 변경은 변경 기록에 남아요.</p>
+        </section>}
+        {!hasRight && <p className="onnuri-muted onnuri-empty">답변에 명단·근거 조문·승인할 제안이 있으면 여기에 크게 보여 드려요.</p>}
+        <p className="onnuri-muted onnuri-footnote">법령봇 답변은 이 화면에만 남고 대화 목록에는 저장되지 않아요. 법령 정보 제공 목적이며 법률 자문이 아닙니다.</p>
+      </aside>
+    </div>
+  }
+
   return <>
     <div className="copilot-bar">
       <button type="button" onClick={() => historyOpen ? setHistoryOpen(false) : showHistory()} aria-expanded={historyOpen}
@@ -713,57 +971,11 @@ export default function CopilotChat({ onAction, onDataChanged }: {
           {EXAMPLES.map(example => <button key={example} type="button" disabled={busy} onClick={() => ask(example)}>{example}</button>)}
         </div>
       </div>}
-      {messages.map(message => message.role === 'user'
-        ? <div key={message.id} className="legal-chat-bubble is-user">
-          {message.text}
-          <button type="button" className={`copilot-star ${favorites.includes(message.text) ? 'is-on' : ''}`}
-            onClick={() => toggleFavorite(message.text)} aria-pressed={favorites.includes(message.text)}
-            title={favorites.includes(message.text) ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가'}
-            aria-label={favorites.includes(message.text) ? '즐겨찾기에서 빼기' : '즐겨찾기에 추가'}>
-            {favorites.includes(message.text) ? '★' : '☆'}
-          </button>
-        </div>
-        : <div key={message.id} className="legal-chat-row">
-          <span className="legal-chat-avatar"><Mascot size={30} mood={message.pending ? 'thinking' : 'idle'} /></span>
-          <div className="legal-chat-bubble is-assistant">
-            {(message.conditions?.length || message.unparsed?.length) ? <div className="copilot-conditions" aria-label="적용한 조건">
-              <span>조건</span>
-              {message.conditions?.map(condition => <b key={condition}>{condition}</b>)}
-              {message.unparsed?.map(word => <b key={word} className="is-unparsed" title="이해하지 못한 말">{word}?</b>)}
-            </div> : null}
-            {message.text.split('\n').map((line, index) => <p key={index}>{line}</p>)}
-            {message.download && <button type="button" className="copilot-download"
-              onClick={() => downloadFile(message.id, message.download!)}>
-              ⬇ 내려받기 · {message.download.filename} ({message.download.rows}건)
-            </button>}
-            {message.suggestions && message.suggestions.length > 0 && <div className="copilot-suggestions" aria-label="이어서 할 수 있는 일">
-              {message.suggestions.map(item => <button key={item.prompt} type="button" disabled={busy} onClick={() => ask(item.prompt)}
-                title={`"${item.prompt}"`}>{item.label}</button>)}
-            </div>}
-            {message.error && <p className="is-error">{message.error}</p>}
-            {message.pending && <PendingStatus />}
-            {message.proposal && message.proposalState && <ProposalCard
-              proposal={message.proposal}
-              state={message.proposalState}
-              onSelect={squadId => updateProposal(message.id, { selected: squadId })}
-              onApprove={() => approve(message.id, message.proposal!, message.proposalState!, message.traceId)}
-              onCancel={() => updateProposal(message.id, { status: 'cancelled' })}
-              onUndoStart={() => startUndo(message.id, message.traceId)}
-              onUndoConfirm={() => confirmUndo(message.id, message.proposalState!.undo!, message.traceId)}
-              onUndoClose={() => updateProposal(message.id, { undo: undefined })}
-            />}
-          </div>
-        </div>)}
+      {messages.map(renderMessage)}
     </div>
     </div>
 
-    {(favorites.length > 0 || favoriteNote) && <div className="copilot-favorites" aria-label="즐겨찾기 질문">
-      {favorites.map(item => <span key={item} className="copilot-favorite">
-        <button type="button" disabled={busy} onClick={() => ask(item)} title={`"${item}" 보내기`}>★ {item}</button>
-        <button type="button" onClick={() => toggleFavorite(item)} aria-label={`즐겨찾기에서 ${item} 지우기`} title="즐겨찾기에서 빼기">✕</button>
-      </span>)}
-      {favoriteNote && <small>{favoriteNote}</small>}
-    </div>}
+    {favoritesBlock}
     <form className="legal-chat-form" onSubmit={submit}>
       <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} rows={2} maxLength={500}
         placeholder="예: 2소대 해군 병사 보여줘 (Shift+Enter 줄바꿈)" aria-label="Copilot 요청" />

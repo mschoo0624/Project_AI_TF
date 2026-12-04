@@ -1,13 +1,13 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, KeyboardEvent } from 'react'
 import Mascot from './Mascot'
 import CopilotChat from './CopilotChat'
 import type { CopilotAction } from './CopilotChat'
 import './LegalChatbot.css'
 import { useStickToBottom } from './useStickToBottom'
-
-// 예비군 법령 RAG 서버 (backend/RAG, 기본 포트 8004). vite.config.ts의 /rag-api 프록시를 거칩니다.
-const RAG_API_BASE = import.meta.env.VITE_RAG_API_BASE_URL ?? '/rag-api'
+import { fetchRagStatus, streamLegalAnswer } from './legalApi'
+import type { Hit, RagStatus } from './legalApi'
+import { AnswerText, HitList } from './LegalAnswer'
 
 const EXAMPLES = [
   '예비군 훈련은 1년에 최대 며칠까지 받을 수 있나요?',
@@ -16,76 +16,16 @@ const EXAMPLES = [
   '예비군법 시행령 제14조 내용 알려줘',
 ]
 
-type Hit = {
-  id: string
-  title: string
-  law_type: string
-  promulgation_no: string
-  effective_date: string
-  status: string
-  chapter: string | null
-  text: string
-  via: string
-}
-
-type RagStatus = { ready: boolean; error: string | null; llm?: string | null; articles?: number; reference_date?: string }
-
 type Message =
   | { id: number; role: 'user'; text: string }
   | { id: number; role: 'assistant'; text: string; hits: Hit[]; phase: 'searching' | 'writing' | 'done'; error?: string }
 
-type StreamEvent =
-  | { type: 'hits'; hits: Hit[] }
-  | { type: 'token'; text: string }
-  | { type: 'error'; text: string }
-
 let nextMessageId = 1
 
-// LLM 답변용 최소 마크다운: **굵게**, "- " 목록, 문단, ※ 안내문
-function renderInline(text: string): ReactNode[] {
-  return text.split(/(\*\*.+?\*\*)/g).map((part, i) =>
-    part.startsWith('**') && part.endsWith('**') && part.length > 4
-      ? <strong key={i}>{part.slice(2, -2)}</strong>
-      : <Fragment key={i}>{part}</Fragment>)
-}
-
-function renderAnswer(text: string): ReactNode[] {
-  const blocks: ReactNode[] = []
-  let list: string[] = []
-  const flush = () => {
-    if (list.length) blocks.push(<ul key={blocks.length}>{list.map((item, i) => <li key={i}>{renderInline(item)}</li>)}</ul>)
-    list = []
-  }
-  for (const raw of text.split('\n')) {
-    const line = raw.trim()
-    if (/^[-*•]\s+/.test(line)) { list.push(line.replace(/^[-*•]\s+/, '')); continue }
-    flush()
-    if (!line) continue
-    if (line.startsWith('※')) blocks.push(<p key={blocks.length} className="legal-chat-disclaimer">{renderInline(line)}</p>)
-    else blocks.push(<p key={blocks.length}>{renderInline(line.replace(/^#+\s*/, ''))}</p>)
-  }
-  flush()
-  return blocks
-}
-
-function HitList({ hits }: { hits: Hit[] }) {
-  return <details className="legal-chat-hits">
-    <summary>근거 조문 {hits.length}건</summary>
-    {hits.map(hit => <details key={hit.id} className="legal-chat-hit">
-      <summary>
-        <span>{hit.title}</span>
-        {hit.status === '시행 예정' && <em className="is-upcoming">시행 예정 {hit.effective_date}</em>}
-        {hit.via !== '검색' && <em>{hit.via}</em>}
-      </summary>
-      <div className="legal-chat-hit-meta">{hit.law_type} {hit.promulgation_no} · 시행 {hit.effective_date}{hit.chapter ? ` · ${hit.chapter}` : ''}</div>
-      <div className="legal-chat-hit-body">{hit.text}</div>
-    </details>)}
-  </details>
-}
-
-export default function LegalChatbot({ open, onClose, onCopilotAction, onDataChanged }: {
+export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotAction, onDataChanged }: {
   open: boolean
   onClose: () => void
+  onOpenFull?: () => void
   onCopilotAction: (action: CopilotAction) => void
   onDataChanged: () => void
 }) {
@@ -105,9 +45,7 @@ export default function LegalChatbot({ open, onClose, onCopilotAction, onDataCha
     let timer: number | undefined
     const check = async () => {
       try {
-        const response = await fetch(`${RAG_API_BASE}/api/status`, { cache: 'no-store' })
-        if (!response.ok) throw new Error(response.statusText)
-        const next = await response.json() as RagStatus
+        const next = await fetchRagStatus()
         if (cancelled) return
         setStatus(next)
         setStatusError(false)
@@ -142,34 +80,11 @@ export default function LegalChatbot({ open, onClose, onCopilotAction, onDataCha
     const controller = new AbortController()
     abortRef.current = controller
     try {
-      const response = await fetch(`${RAG_API_BASE}/api/ask/stream`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question }),
-        signal: controller.signal,
+      await streamLegalAnswer(question, controller.signal, {
+        hits: hits => updateAssistant(answerId, () => ({ hits, phase: 'writing' })),
+        token: text => updateAssistant(answerId, message => ({ text: message.text + text })),
+        error: text => updateAssistant(answerId, () => ({ error: text })),
       })
-      if (!response.ok || !response.body) {
-        const detail = await response.json().then(body => body.detail as string).catch(() => response.statusText)
-        throw new Error(detail || `HTTP ${response.status}`)
-      }
-      const reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      for (;;) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let newline: number
-        while ((newline = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, newline).trim()
-          buffer = buffer.slice(newline + 1)
-          if (!line) continue
-          const event = JSON.parse(line) as StreamEvent
-          if (event.type === 'hits') updateAssistant(answerId, () => ({ hits: event.hits, phase: 'writing' }))
-          else if (event.type === 'token') updateAssistant(answerId, message => ({ text: message.text + event.text }))
-          else updateAssistant(answerId, () => ({ error: event.text }))
-        }
-      }
     } catch (error) {
       if (!controller.signal.aborted) updateAssistant(answerId, () => ({ error: `오류: ${error instanceof Error ? error.message : String(error)}` }))
     } finally {
@@ -203,6 +118,7 @@ export default function LegalChatbot({ open, onClose, onCopilotAction, onDataCha
       </div>
       <div className="legal-chat-header-actions">
         {mode === 'legal' && messages.length > 0 && <button type="button" onClick={() => { abortRef.current?.abort(); setMessages([]) }}>새 대화</button>}
+        {onOpenFull && <button type="button" onClick={onOpenFull} aria-label="온누리 AI 전체 화면으로 열기" title="전체 화면으로 열기">⤢ 전체 화면</button>}
         <button type="button" onClick={onClose} aria-label="챗봇 닫기" title="닫기">✕</button>
       </div>
     </header>
@@ -222,7 +138,7 @@ export default function LegalChatbot({ open, onClose, onCopilotAction, onDataCha
         : <div key={message.id} className="legal-chat-row">
           <span className="legal-chat-avatar"><Mascot size={30} mood={message.phase === 'done' ? 'idle' : 'thinking'} /></span>
           <div className="legal-chat-bubble is-assistant">
-            {message.text && renderAnswer(message.text)}
+            {message.text && <AnswerText text={message.text} />}
             {message.error && <p className="is-error">{message.error}</p>}
             {message.phase !== 'done' && !message.text && <p className="legal-chat-pending">
               <span className="legal-chat-dots" aria-hidden="true"><i /><i /><i /></span>

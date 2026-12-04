@@ -1,0 +1,87 @@
+/* AI 온누리 전체 화면: 대화 목록 | 대화 | 결과·근거 */
+.workspace-content.is-onnuri { width:100%; }
+.onnuri-shell { height:calc(100vh - var(--topbar-height)); min-height:560px; background:var(--chat-mint-soft); color:#151a21; font-size:14px; }
+.onnuri-page { display:grid; grid-template-columns:272px minmax(0,1fr) minmax(380px,32%); height:100%; }
+
+.onnuri-left, .onnuri-right { min-height:0; overflow-y:auto; background:#fff; }
+.onnuri-left { display:flex; flex-direction:column; gap:10px; padding:14px 12px; border-right:1px solid var(--chat-line); }
+.onnuri-right { padding:16px 18px 24px; border-left:1px solid var(--chat-line); }
+.onnuri-center { display:flex; flex-direction:column; min-width:0; min-height:0; }
+
+/* 왼쪽: 새 대화 + 지난 대화(늘 보임) + 즐겨찾기 */
+.onnuri-new { height:38px; border:0; border-radius:10px; background:var(--chat-green); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+.onnuri-new:hover:not(:disabled) { background:var(--chat-green-dark); }
+.onnuri-new:disabled { background:#b7d9c5; cursor:default; }
+.onnuri-left .copilot-history { position:static; inset:auto; flex:none; overflow:visible; padding:0; animation:none; background:transparent; }
+.onnuri-left .copilot-history-head { display:none; }
+.onnuri-left .copilot-favorites { padding:8px 0 0; border-top:1px solid var(--chat-line); }
+.onnuri-left .copilot-favorite { max-width:100%; }
+
+/* 가운데 */
+.onnuri-center-head { display:flex; align-items:center; gap:12px; padding:10px 20px; background:#fff; border-bottom:1px solid var(--chat-line); }
+.onnuri-center-head strong { flex:1; min-width:0; overflow:hidden; color:var(--chat-green-dark); font-size:15px; text-overflow:ellipsis; white-space:nowrap; }
+.onnuri-modes { display:flex; gap:2px; padding:3px; border-radius:999px; background:var(--chat-mint); }
+.onnuri-modes button { height:28px; padding:0 14px; border:0; border-radius:999px; background:transparent; color:#4f6b5c; font:inherit; font-size:13px; cursor:pointer; }
+.onnuri-modes button[aria-pressed="true"] { background:var(--chat-green); color:#fff; font-weight:600; }
+.onnuri-log { padding:22px clamp(16px,4vw,48px); gap:14px; }
+.onnuri-log .legal-chat-bubble { max-width:min(78%,760px); font-size:14px; }
+.onnuri-log .legal-chat-row.is-selected .legal-chat-bubble.is-assistant { border-color:var(--chat-green); box-shadow:0 0 0 2px rgba(23,107,77,.14); }
+.onnuri-form { padding:12px clamp(16px,4vw,48px) 16px; }
+.onnuri-route { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.onnuri-route span { padding:1px 9px; border-radius:999px; font-size:11px; font-weight:700; }
+.onnuri-route .is-work { background:#e4ecf8; color:#2f4b7c; }
+.onnuri-route .is-legal { background:var(--chat-mint); color:var(--chat-green-dark); }
+.onnuri-route button { border:0; background:none; color:#6b8577; font:inherit; font-size:11px; text-decoration:underline; cursor:pointer; }
+.onnuri-route button:disabled { cursor:default; opacity:.5; }
+.onnuri-peek { display:inline-block; margin-top:6px; padding:5px 11px; border:1px solid var(--chat-line); border-radius:999px; background:var(--chat-mint-soft); color:var(--chat-green-dark); font:inherit; font-size:12px; cursor:pointer; }
+.onnuri-peek:hover { border-color:var(--chat-green); }
+
+/* 첫 화면: 오늘의 브리핑 */
+.onnuri-home { display:flex; flex-direction:column; align-items:center; gap:14px; padding:18px 0 8px; text-align:center; }
+.onnuri-home h2 { margin:0; color:var(--chat-green-dark); font-size:22px; }
+.onnuri-home > p { margin:0; color:#4f6b5c; }
+.onnuri-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; width:100%; max-width:860px; margin-top:6px; }
+.onnuri-cards button { display:flex; flex-direction:column; gap:4px; padding:16px 16px 14px; border:1px solid var(--chat-line); border-radius:14px; background:#fff; color:#1e3a2e; font:inherit; text-align:left; cursor:pointer; transition:border-color .15s, transform .15s, box-shadow .15s; }
+.onnuri-cards button:hover:not(:disabled) { border-color:var(--chat-green); transform:translateY(-2px); box-shadow:0 6px 14px rgba(23,107,77,.12); }
+.onnuri-cards strong { color:var(--chat-green); font-size:30px; line-height:1.1; }
+.onnuri-cards span { font-size:13px; line-height:1.45; }
+.onnuri-notes { margin:0; color:#6b8577; font-size:12px; }
+.onnuri-chip-group { display:flex; flex-direction:column; gap:8px; width:100%; max-width:860px; text-align:left; }
+.onnuri-chip-group > b { color:#4f6b5c; font-size:12px; }
+.onnuri-chip-group > div { display:flex; flex-wrap:wrap; gap:8px; }
+.onnuri-chip-group button { padding:8px 14px; border:1px solid var(--chat-line); border-radius:999px; background:#fff; color:#1e3a2e; font:inherit; font-size:13px; cursor:pointer; }
+.onnuri-chip-group button:hover:not(:disabled) { border-color:var(--chat-green); }
+.onnuri-chip-group button.is-law { background:var(--chat-mint-soft); }
+.onnuri-chip-group button:disabled { color:#9aaea3; cursor:default; }
+
+/* 오른쪽: 결과·근거·승인 */
+.onnuri-right h3 { margin:0 0 12px; color:var(--chat-green-dark); font-size:16px; }
+.onnuri-block { display:flex; flex-direction:column; gap:8px; margin-bottom:20px; }
+.onnuri-block h4 { margin:0; font-size:13px; color:#1e3a2e; }
+.onnuri-block h4 b { margin-left:4px; padding:1px 8px; border-radius:999px; background:#e25555; color:#fff; font-size:11px; }
+.onnuri-ctx { margin:0; color:#6b8577; font-size:12px; overflow-wrap:anywhere; }
+.onnuri-proposal { padding-bottom:6px; border-bottom:1px dashed var(--chat-line); }
+.onnuri-proposal:last-of-type { border-bottom:0; }
+.onnuri-muted { margin:0; color:#6b8577; font-size:12px; line-height:1.55; }
+.onnuri-empty { padding:24px 6px; text-align:center; }
+.onnuri-footnote { margin-top:16px; }
+.onnuri-right .legal-chat-hits { margin:0; }
+
+.onnuri-table { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.onnuri-table-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.onnuri-table-head strong { overflow-wrap:anywhere; font-size:13px; }
+.onnuri-table-head span { flex:none; color:#4f6b5c; font-size:12px; }
+.onnuri-table-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.onnuri-table-actions button { height:30px; padding:0 12px; border:1px solid #b7d9c5; border-radius:999px; background:#fff; color:var(--chat-green-dark); font:inherit; font-size:12px; cursor:pointer; }
+.onnuri-table-actions button:hover:not(:disabled) { border-color:var(--chat-green); background:var(--chat-mint-soft); }
+.onnuri-table-actions button:disabled { color:#9aaea3; cursor:default; }
+.onnuri-table-scroll { max-height:52vh; overflow:auto; border:1px solid var(--chat-line); border-radius:10px; }
+.onnuri-table table { width:100%; border-collapse:collapse; font-size:12px; white-space:nowrap; }
+.onnuri-table th { position:sticky; top:0; z-index:1; padding:0; background:var(--chat-mint); text-align:left; }
+.onnuri-table th button { width:100%; padding:7px 10px; border:0; background:none; color:var(--chat-green-dark); font:inherit; font-weight:700; text-align:left; cursor:pointer; }
+.onnuri-table td { padding:6px 10px; border-top:1px solid #edf4f0; }
+.onnuri-table tbody tr:hover { background:var(--chat-mint-soft); }
+.onnuri-person { padding:0; border:0; background:none; color:var(--chat-green-dark); font:inherit; font-weight:600; text-decoration:underline; cursor:pointer; }
+
+@media (max-width:1500px) { .onnuri-page { grid-template-columns:232px minmax(0,1fr) minmax(340px,34%); } }
+@media (prefers-reduced-motion:reduce) { .onnuri-cards button { transition:none; } }
