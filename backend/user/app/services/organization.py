@@ -283,7 +283,8 @@ def plan_vacancies(db: Session, selected_id: int,
     """Plan how to fill vacancies in existing squads without saving anything.
 
     people limits who may be placed (default: everyone). Candidates are ordered by
-    position and specialty priority; each squad has one branch, personnel category and position.
+    position and specialty priority; each squad has one compatible branch group,
+    personnel category and position.
     """
     nodes = _nodes(db)
     selected = _get(nodes, selected_id)

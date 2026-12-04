@@ -116,6 +116,54 @@ for specialty in ARMY_REFERENCE:
 
 SPECIALTY_CATALOG = {item.code: item for item in (*SUPPORT_REFERENCE, *ARMY_REFERENCE)}
 
+TEST_POSITION_SPECIALTIES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    position: ((), ()) for position in ("보병", "기갑", "야포", "방공", "정보", "소총수")
+}
+TEST_SUPPORT_POSITIONS = {
+    "행정병": "보병",
+    "병기취급병": "기갑",
+    "통신병": "정보",
+    "의무병": "보병",
+    "운전병": "기갑",
+    "보급병": "야포",
+}
+
+
+def _test_position(specialty: Specialty) -> str:
+    if specialty.branch == "육군":
+        if specialty.code.startswith("11"):
+            return "소총수" if specialty.name.endswith("총") else "보병"
+        return {
+            "12": "기갑",
+            "13": "야포",
+            "14": "방공",
+            "15": "정보",
+        }[specialty.code[:2]]
+    return TEST_SUPPORT_POSITIONS[specialty.position]
+
+
+def _with_test_position(specialty: Specialty, position: str) -> Specialty:
+    return Specialty(specialty.code, specialty.name, position, specialty.category, specialty.branch)
+
+
+def _test_specialty_codes(position: str) -> tuple[str, ...]:
+    return tuple(
+        specialty.code
+        for specialty in (*SUPPORT_REFERENCE, *ARMY_REFERENCE)
+        if _test_position(specialty) == position
+    )
+
+
+for _position in TEST_POSITION_SPECIALTIES:
+    _primary = _test_specialty_codes(_position)
+    if _position == "보병":
+        _alternate = _test_specialty_codes("소총수")
+    elif _position == "소총수":
+        _alternate = _test_specialty_codes("보병")
+    else:
+        _alternate = ()
+    TEST_POSITION_SPECIALTIES[_position] = (_primary, _alternate)
+
 
 def specialty_metadata(code: str | None) -> dict[str, str | None]:
     item = SPECIALTY_CATALOG.get(code or "")
@@ -128,9 +176,24 @@ def catalog_options() -> list[dict[str, str | None]]:
 
 
 def demo_specialty(number: int, branch: str) -> Specialty:
-    """Spread the 120-person fixture across the whole supplied table and support codes."""
+    """Return a real code with a simplified, test-only formation position."""
     scenario, variant = divmod(number - 1, 5)
     if branch == "육군":
-        army_index = scenario * 2 + int(variant == 4)
-        return ARMY_REFERENCE[army_index * len(ARMY_REFERENCE) // 48]
-    return SUPPORT_REFERENCE[(scenario * 3 + variant - 1) % len(SUPPORT_REFERENCE)]
+        if variant == 0 or (variant == 4 and scenario in {12, 13, 16, 20, 22, 23}):
+            position = "소총수"
+        elif variant == 4 and scenario < 12 or (variant == 4 and scenario == 14):
+            position = "보병"
+        else:
+            position = ("기갑", "야포", "방공", "정보")[(scenario - 15) % 4]
+        pool = [item for item in ARMY_REFERENCE if _test_position(item) == position]
+        specialty = pool[scenario % len(pool)]
+        return _with_test_position(specialty, position)
+
+    if variant == 1 and scenario < 14:
+        position = "보병"
+        pool = [item for item in SUPPORT_REFERENCE if _test_position(item) == position]
+        specialty = pool[scenario % len(pool)]
+        return _with_test_position(specialty, position)
+
+    specialty = SUPPORT_REFERENCE[(scenario * 3 + variant - 1) % len(SUPPORT_REFERENCE)]
+    return _with_test_position(specialty, _test_position(specialty))

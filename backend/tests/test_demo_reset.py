@@ -1,5 +1,6 @@
 """Reset safety and real page linkage using only isolated, fictional data."""
 
+from collections import Counter
 from datetime import timedelta
 import sqlite3
 
@@ -21,9 +22,12 @@ from user.app.models.squad import Squad
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.user import User
 from user.app.services.auth import issue_session, resolve_session
-from user.app.services.person_status import operational_statuses
-from user.app.services.assignment import classify_specialty, confirm_assignment_selections
-from user.app.services.specialties import SPECIALTY_CATALOG
+from user.app.services.person_status import assignment_blockers, operational_statuses
+from user.app.services.assignment import (
+    auto_assign_people, classify_person_specialty, classify_specialty, confirm_assignment_selections,
+    formation_group, is_test_fixture_person,
+)
+from user.app.services.specialties import SPECIALTY_CATALOG, TEST_POSITION_SPECIALTIES
 from user.app.services.person_profile import save_profile
 from user.app.services.training_recalculation import _today_korea
 from user.app.worklog.repository import SCHEMA
@@ -114,6 +118,10 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         people = list(db.scalars(select(Person)))
         for person in people:
             person.position, person.specialty = "소총수", "행정"
+            number = int(person.military_number.removeprefix("TEST-"))
+            scenario, variant = divmod(number - 1, 5)
+            if variant == 4 and (scenario <= 14 or scenario in {16, 20, 22, 23}):
+                person.rank = "대위"
         db.commit()
         preserved = {
             table.name: db.execute(table.select()).all() for table in Base.metadata.sorted_tables
@@ -122,9 +130,10 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         person_before = {
             person.military_number: {column.name: getattr(person, column.name)
                                      for column in Person.__table__.columns
-                                     if column.name not in {"position", "specialty"}}
+                                     if column.name not in {"position", "specialty", "rank"}}
             for person in people
         }
+        rank_before = {person.military_number: person.rank for person in people}
         audit_before = db.execute(Base.metadata.tables["audit_log"].select()).all()
         intake_before = {
             intake.id: ({column.name: getattr(intake, column.name)
@@ -135,8 +144,9 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         }
         report = seed.update_test_specialties(db)
         db.commit()
-        assert report["positions"] >= 25
-        assert report["specialties"] >= 60
+        assert report["positions"] == 6
+        assert report["specialties"] >= 40
+        assert report["test_data_prefix"] == "TEST-"
         assert set(report["categories"]) == {"전투병과", "기술병과", "행정병과", "특수병과"}
         assert resolve_session(db, token).username == "demo-chief"
         assert unrelated.person_details == {"branch": "unknown", "position": "custom", "specialty": "custom"}
@@ -152,9 +162,14 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
                 assert db.execute(table.select()).all() == preserved[table.name], table.name
         for person in people:
             assert {column.name: getattr(person, column.name) for column in Person.__table__.columns
-                    if column.name not in {"position", "specialty"}} == person_before[person.military_number]
+                    if column.name not in {"position", "specialty", "rank"}} == person_before[person.military_number]
             assert person.specialty in SPECIALTY_CATALOG
-            assert classify_specialty(person.position, person.specialty) in {"적소", "유사"}
+            assert classify_person_specialty(person, person.position) in {"적소", "유사"}
+            number = int(person.military_number.removeprefix("TEST-"))
+            scenario, variant = divmod(number - 1, 5)
+            expected_rank = "병장" if variant == 4 and (scenario <= 14 or scenario in {16, 20, 22, 23}) \
+                else rank_before[person.military_number]
+            assert person.rank == expected_rank
             item = SPECIALTY_CATALOG[person.specialty]
             assert item.branch is None or item.branch == person.branch
         person = db.get(Person, "TEST-0001")
@@ -165,6 +180,68 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         })
         assert saved.military_number == "TEST-0001"
         assert saved.specialty == "1111"
+
+
+def test_simplified_test_positions_auto_assign_with_branch_and_eligibility_rules(database):
+    engine, _, _ = database
+    perform_reset(engine)
+    with Session(engine) as db:
+        people = list(db.scalars(select(Person).order_by(Person.military_number)))
+        assert len(people) == 120
+        assert all(is_test_fixture_person(person) for person in people)
+        assert {person.position for person in people} == set(TEST_POSITION_SPECIALTIES)
+        assert set(TEST_POSITION_SPECIALTIES["소총수"][0]) == {
+            "1111", "1112", "1113", "1121", "1122", "1123", "1127",
+        }
+        assert SPECIALTY_CATALOG["1112"].position == "기관총사수"
+        assert sum(person.branch == "육군" and person.rank == "병장" and person.position == "소총수"
+                   for person in people) >= 22
+        assert sum(person.branch == "육군" and person.rank == "병장" and person.position == "보병"
+                   for person in people) >= 11
+        assert sum(person.branch == "해군" and person.rank == "병장" and person.position == "보병"
+                   for person in people) >= 11
+
+        blockers = assignment_blockers(db, people)
+        assert any(person.service_year == 0 for person in people)
+        assert any(person.status == "inactive" for person in people)
+        assert any(person.mobilization_status == "학생예비군" for person in people)
+        assert any("보류" in reason for reason in blockers.values())
+
+        result = auto_assign_people(db)
+        assigned = result["assigned"]
+        assigned_ids = {item["military_number"] for item in assigned}
+        assert not assigned_ids.intersection(blockers)
+        army_rifle_assigned = [
+            item for item in assigned
+            if item["branch"] == "육군" and item["category"] == "병사" and item["position"] == "소총수"
+        ]
+        assert len(army_rifle_assigned) >= 22, [
+            (person.military_number, blockers.get(person.military_number))
+            for person in people
+            if person.branch == "육군" and person.rank == "병장" and person.position == "소총수"
+            and person.military_number not in assigned_ids
+        ]
+        assert sum(item["branch"] == "육군" and item["category"] == "병사" and item["position"] == "보병"
+                   for item in assigned) >= 11
+        assert sum(item["branch"] == "해군" and item["category"] == "병사" and item["position"] == "보병"
+                   for item in assigned) >= 11
+        assert all(item["tier"] == "적소" for item in assigned)
+        group_counts = Counter((item["branch"], item["category"], item["position"]) for item in assigned)
+        full_groups = {
+            ("육군", "병사", "소총수"),
+            ("육군", "병사", "보병"),
+            ("해군", "병사", "보병"),
+        }
+        assert all(count < 11 for group, count in group_counts.items() if group not in full_groups)
+
+        groups_by_squad = {}
+        counts_by_squad = {}
+        for item in assigned:
+            person = db.get(Person, item["military_number"])
+            groups_by_squad.setdefault(item["squad_id"], set()).add(formation_group(person))
+            counts_by_squad[item["squad_id"]] = counts_by_squad.get(item["squad_id"], 0) + 1
+        assert all(len(groups) == 1 for groups in groups_by_squad.values())
+        assert all(count <= 11 for count in counts_by_squad.values())
 
 
 def test_specialty_update_requires_existing_fixture_and_does_not_reset(database):
