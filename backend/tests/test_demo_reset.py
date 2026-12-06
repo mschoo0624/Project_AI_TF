@@ -471,7 +471,8 @@ def test_conflicting_designations_warn_but_only_real_exclusions_block(database, 
             confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
             assert "편성 완료" in operational_statuses(db, [person])["OLD"]
             assert "편성 확인 필요" not in operational_statuses(db, [person])["OLD"]
-        assert person.mobilization_status == stored
+            assert "동원 상태 확인 필요" not in operational_statuses(db, [person])["OLD"]
+        assert person.mobilization_status == (stored if blocker else "동원지정")
 
 
 @pytest.mark.parametrize(("stored", "annual"), [

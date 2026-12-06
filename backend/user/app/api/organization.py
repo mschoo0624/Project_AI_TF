@@ -1,13 +1,16 @@
 """Hierarchy editing and scoped automatic vacancy filling API."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from user.app.database import get_db
 from user.app.models.user import User
-from user.app.services.auth import require_scheduler, require_viewer
+from user.app.services.auth import require_authenticated_scheduler, require_scheduler, require_viewer
 from user.app.services.organization import (
-    assign_vacancies, create_unit, delete_unit, expand_formation, hierarchy, move_unit, release_members, rename_unit,
+    FormationPreviewChanged, assign_vacancies, confirm_formation_preview, create_unit, delete_unit,
+    expand_formation, formation_overview, hierarchy, move_unit, release_members, rename_unit,
+    undo_formation_auto_fill,
 )
 
 router = APIRouter(prefix="/organization", tags=["organization"])
@@ -27,6 +30,14 @@ class UnitRename(BaseModel):
     name: str = Field(min_length=1, max_length=100)
 
 
+class FormationPreviewConfirmation(BaseModel):
+    preview_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class FormationUndoRequest(BaseModel):
+    trace_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
 @router.patch("/{node_id}/name", dependencies=[Depends(require_scheduler)])
 def change_name(
     node_id: int, payload: UnitRename, db: Session = Depends(get_db),
@@ -44,15 +55,69 @@ class MemberRelease(BaseModel):
     person_ids: list[str] | None = Field(default=None, min_length=1)
 
 
-@router.post("/{node_id}/release-members", dependencies=[Depends(require_scheduler)])
+@router.post("/{node_id}/release-members", dependencies=[Depends(require_authenticated_scheduler)])
 def release_unit_members(
     node_id: int, payload: MemberRelease, db: Session = Depends(get_db),
-    actor: User = Depends(require_scheduler),
+    actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, int]:
     try:
         return release_members(db, node_id, payload.person_id, payload.person_ids, actor.id, actor.username)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
+
+
+@router.get("/{node_id}/formation-overview", dependencies=[Depends(require_viewer)])
+def get_formation_overview(node_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+    try:
+        return formation_overview(db, node_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/{node_id}/auto-fill/preview", dependencies=[Depends(require_viewer)])
+def preview_auto_fill(node_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+    try:
+        return formation_overview(db, node_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/{node_id}/auto-fill/confirm", dependencies=[Depends(require_authenticated_scheduler)])
+def confirm_auto_fill(
+    node_id: int,
+    payload: FormationPreviewConfirmation,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        return confirm_formation_preview(
+            db, node_id, payload.preview_id, actor.id, actor.username,
+        )
+    except FormationPreviewChanged as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/{node_id}/auto-fill/undo", dependencies=[Depends(require_authenticated_scheduler)])
+def undo_auto_fill(
+    node_id: int,
+    payload: FormationUndoRequest,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        return undo_formation_auto_fill(
+            db, node_id, payload.trace_id, actor.id, actor.username,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
 @router.get("", dependencies=[Depends(require_viewer)])
@@ -96,15 +161,17 @@ def remove_unit(
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@router.post("/{node_id}/auto-fill", dependencies=[Depends(require_scheduler)])
+@router.post("/{node_id}/auto-fill", dependencies=[Depends(require_authenticated_scheduler)])
 def auto_fill_unit(
     node_id: int, db: Session = Depends(get_db),
-    actor: User = Depends(require_scheduler),
+    actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
     try:
         return assign_vacancies(db, node_id, actor.id, actor.username)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
 @router.post("/{node_id}/expand", dependencies=[Depends(require_scheduler)])

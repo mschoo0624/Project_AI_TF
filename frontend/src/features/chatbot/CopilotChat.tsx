@@ -9,6 +9,7 @@ import type { ChatRoute, Hit } from './legalApi'
 import { AnswerText, HitList } from './LegalAnswer'
 import { useStickToBottom } from './useStickToBottom'
 import { assignmentReviewWarning, confirmProsecutionReview, transferReviewWarning } from '../resource/personStatus'
+import { authenticatedFetch } from '../training/auth'
 
 // 업무 Copilot (main app /copilot/chat). Copilot은 조회·제안만 하고,
 // 저장은 제안 카드의 [승인]을 눌렀을 때 이 화면이 기존 API를 직접 호출합니다.
@@ -701,7 +702,7 @@ export default function CopilotChat({ onAction, onDataChanged, variant = 'panel'
         updateProposal(id, { status: 'open', error: undefined })
         return
       }
-      const response = await fetch(`${API_BASE}/copilot/${isDecision(proposal) ? 'apply-decision' : 'apply'}`, {
+      const response = await authenticatedFetch(`${API_BASE}/copilot/${isDecision(proposal) ? 'apply-decision' : 'apply'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -742,7 +743,7 @@ export default function CopilotChat({ onAction, onDataChanged, variant = 'panel'
         updateProposal(id, { undo: { ...undo, status: 'preview', preview } })
         return
       }
-      const response = await fetch(`${API_BASE}/copilot/undo/${traceId}`, {
+      const response = await authenticatedFetch(`${API_BASE}/copilot/undo/${traceId}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ client_id: clientId() }),

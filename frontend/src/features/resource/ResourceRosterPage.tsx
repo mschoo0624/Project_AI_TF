@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { RosterHeading, RosterSummary, RosterPagination } from '../../components/PersonnelRosterParts'
 import type { FormEvent } from 'react'
+import { authenticatedFetch } from '../training/auth'
 import PersonProfileFields from './PersonProfileFields'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
@@ -448,7 +449,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       const flagged = await assignmentReviewWarning(API_BASE, [selected.military_number])
       if (!confirmProsecutionReview(flagged, selected.name)) return
 
-      const response = await fetch(`${API_BASE}/squads/assignments/confirm`, {
+      const response = await authenticatedFetch(`${API_BASE}/squads/assignments/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ assignments: [{ person_id: selected.military_number, squad_id: recommendations[0].squad_id }] }),

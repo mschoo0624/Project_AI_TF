@@ -4,6 +4,8 @@ from user.app.models.auth_login_failure import AuthLoginFailure
 from user.app.models.audit_log import AuditLog
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.education import Education
+from user.app.models.formation_designation import FormationDesignation
+from user.app.models.formation_history_status import FormationHistoryStatus
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.prosecution_document import ProsecutionDocument
@@ -32,6 +34,8 @@ __all__ = [
     "AuditLog",
     "AnnualStatus",
     "Education",
+    "FormationDesignation",
+    "FormationHistoryStatus",
     "Person",
     "Postponement",
     "ProsecutionDocument",

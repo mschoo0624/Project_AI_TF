@@ -8,12 +8,13 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, or_, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
+from user.app.models.formation_history_status import FormationHistoryStatus
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.training_recalculation import (
@@ -216,6 +217,9 @@ def _mobilization_status(
     annual = db.get(AnnualStatus, (person.military_number, service_year))
     if annual is not None:
         return annual.mobilization_status, annual.semester_completed
+    historical = db.get(FormationHistoryStatus, (person.military_number, service_year))
+    if historical is not None:
+        return historical.mobilization_status, None
     return person.mobilization_status, None
 
 
@@ -365,12 +369,14 @@ def recalculate_person(
     actor: str = "system",
     today: date | None = None,
     actor_user_id: int | None = None,
+    *,
+    preserve_history: bool = False,
 ) -> dict[str, object]:
     """Rebuild one person's derived training state; caller commits the transaction.
 
-    The calculation always replays from year one so edits to old records cannot
-    leave stale carryover. Stable carryover keys and deterministic allocation
-    make repeated calls produce the same derived rows.
+    Ordinarily the calculation replays from year one so edits to old records
+    cannot leave stale carryover. Formation changes may preserve existing history
+    and recalculate only the current year without rewriting carryover allocations.
     """
     person = db.get(Person, person_id)
     if person is None:
@@ -402,6 +408,17 @@ def recalculate_person(
         key = (record.education_year, _training_type_key(record.training_type))
         records_by_year_type.setdefault(key, []).append(record)
 
+    historical_allocations: dict[int, int] = {}
+    if preserve_history:
+        historical_allocations = dict(db.execute(
+            select(TrainingCarryoverResolution.education_id,
+                   func.sum(TrainingCarryoverResolution.hours))
+            .join(TrainingCarryover, TrainingCarryover.id == TrainingCarryoverResolution.carryover_id)
+            .where(TrainingCarryover.person_id == person_id,
+                   TrainingCarryover.origin_year < current_year)
+            .group_by(TrainingCarryoverResolution.education_id)
+        ).all())
+
     debt_by_key: dict[tuple[int, str, int], _Debt] = {}
     allocations: list[_Allocation] = []
     result_values: dict[tuple[int, str], dict[str, object]] = {}
@@ -409,8 +426,12 @@ def recalculate_person(
     carried_count_by_year: dict[int, int] = {}
     seeded_imports: set[tuple[int, str, int]] = set()
 
-    for service_year in range(1, current_year + 1):
+    for service_year in range(current_year if preserve_history else 1, current_year + 1):
+        if service_year < 1:
+            continue
         for imported in imported_rows:
+            if preserve_history:
+                continue
             key = (imported.origin_year, imported.training_type, imported.origin_round)
             if imported.origin_year >= service_year or key in seeded_imports:
                 continue
@@ -528,6 +549,10 @@ def recalculate_person(
             owed_list.sort(key=lambda debt: (debt.origin_year, debt.origin_round))
             estimated_allocated = 0
             for record, hours in available_by_record:
+                if preserve_history:
+                    if record.source_kind == "estimated":
+                        estimated_allocated += historical_allocations.get(record.id, 0)
+                    continue
                 remaining_hours = hours
                 for debt in owed_list:
                     if remaining_hours <= 0:
@@ -618,7 +643,7 @@ def recalculate_person(
     }
     debt_ids: dict[tuple[int, str, int], int] = {}
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    for key, debt in debt_by_key.items():
+    for key, debt in (() if preserve_history else debt_by_key.items()):
         row = existing_carryovers.get(key)
         if row is None:
             row = TrainingCarryover(
@@ -654,7 +679,7 @@ def recalculate_person(
             row.updated_at = now
         debt_ids[key] = row.id
 
-    for key, row in existing_carryovers.items():
+    for key, row in (() if preserve_history else existing_carryovers.items()):
         if key not in debt_by_key:
             if row.imported_hours > 0 and row.origin_year >= current_year:
                 continue
@@ -663,11 +688,12 @@ def recalculate_person(
             row.reason_code = "no_longer_required"
             row.updated_at = now
 
-    db.execute(delete(TrainingCarryoverResolution).where(
-        TrainingCarryoverResolution.carryover_id.in_(
-            select(TrainingCarryover.id).where(TrainingCarryover.person_id == person_id)
-        )
-    ))
+    if not preserve_history:
+        db.execute(delete(TrainingCarryoverResolution).where(
+            TrainingCarryoverResolution.carryover_id.in_(
+                select(TrainingCarryover.id).where(TrainingCarryover.person_id == person_id)
+            )
+        ))
     for allocation in allocations:
         carryover_id = debt_ids.get(allocation.debt_key)
         if carryover_id is not None:
@@ -696,8 +722,9 @@ def recalculate_person(
             for name, value in values.items():
                 setattr(row, name, value)
             row.recalculated_at = now
-    for row in existing_results.values():
-        db.delete(row)
+    for (service_year, _), row in existing_results.items():
+        if not preserve_history or service_year == current_year:
+            db.delete(row)
 
     existing_rounds = {
         row.training_type: row
@@ -713,6 +740,12 @@ def recalculate_person(
             current_year_rounds[debt.training_type] = max(
                 current_year_rounds.get(debt.training_type, 1), debt.current_round
             )
+    if preserve_history:
+        for debt in existing_carryovers.values():
+            if debt.remaining_hours > 0 and debt.current_round >= 3:
+                current_year_rounds[debt.training_type] = max(
+                    current_year_rounds.get(debt.training_type, 1), debt.current_round
+                )
     for training_type, current_round in current_year_rounds.items():
         row = existing_rounds.pop(training_type, None)
         if row is None:

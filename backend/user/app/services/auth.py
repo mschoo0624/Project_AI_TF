@@ -119,9 +119,21 @@ def require_roles(*roles: str) -> Callable[..., User]:
     return dependency
 
 
+def require_authenticated_roles(*roles: str) -> Callable[..., User]:
+    def dependency(user: User = Depends(get_current_user)) -> User:
+        if user.username == "unauthenticated":
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="인증이 필요합니다.")
+        if not user.is_active or user.role not in roles:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="이 작업을 수행할 권한이 없습니다.")
+        return user
+
+    return dependency
+
+
 require_viewer = require_roles("viewer", "scheduler", "approver")
 require_scheduler = require_roles("scheduler", "approver")
 require_approver = require_roles("approver")
+require_authenticated_scheduler = require_authenticated_roles("scheduler", "approver")
 
 
 def seed_dev_account(db: Session) -> None:

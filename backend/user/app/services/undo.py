@@ -18,6 +18,7 @@ from user.app.models.squad import Squad
 from user.app.services.assignment import _audit_assignment, formation_group
 from user.app.services.person_status import assignment_blockers
 from user.app.services.audit import record_change
+from user.app.services.formation_designation import designate_for_assignment, restore_on_release
 
 UNDOABLE = ("assign", "move", "release")
 
@@ -124,7 +125,10 @@ def _cannot_return(db: Session, squad_id: object) -> str | None:
 	return None
 
 
-def apply_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoPlan:
+def apply_undo(
+	db: Session, trace_id: str, label: Callable[[int], str], *,
+	actor_user_id: int | None = None, actor_label: str = "copilot undo",
+) -> UndoPlan:
 	"""Re-plan on current data and apply it atomically. Raises ValueError when nothing can be undone."""
 	plan = plan_undo(db, trace_id, label)
 	if not plan.changes:
@@ -141,13 +145,16 @@ def apply_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoP
 				returning.append(person)
 				db.add(Assignment(person_id=step.military_number, squad_id=step.to_squad_id,
 					assigned_date=date.today(), status="assigned"))
+				designate_for_assignment(db, person, step.to_squad_id, actor_user_id, actor_label)
+			elif step.from_squad_id is not None:
+				restore_on_release(db, person, step.from_squad_id, actor_user_id, actor_label)
 		record_change(db, "undo", f"되돌리기 {len(plan.steps)}명 ({', '.join(change.summary or change.action for change in plan.changes)})", [
 			{"military_number": step.military_number, "name": step.name,
 				"from_squad_id": step.from_squad_id, "squad_id": step.to_squad_id, "reverts": [change.id for change in plan.changes]}
 			for step in plan.steps
 		])
 		if returning:
-			_audit_assignment(db, None, "copilot undo", "assignment.undo",
+			_audit_assignment(db, actor_user_id, actor_label, "assignment.undo",
 			                  {"trace_id": trace_id}, {"trace_id": trace_id}, returning)
 		db.commit()
 	except Exception:

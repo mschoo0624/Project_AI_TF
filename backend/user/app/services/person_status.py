@@ -31,7 +31,11 @@ def _mobilization_kind(value: str | None) -> str | None:
 
 def _current_mobilization(person: Person, source: TrainingInputs) -> str | None:
     annual = source.annual.get(person.service_year)
-    return annual.mobilization_status if annual else person.mobilization_status
+    if annual is not None:
+        return annual.mobilization_status
+    if person.service_year in source.formation_history:
+        return source.formation_history[person.service_year]
+    return person.mobilization_status
 
 
 def _mobilization_classifications(person: Person, source: TrainingInputs) -> set[str | None]:
@@ -104,6 +108,16 @@ def assignment_blockers(
         if state.assignment_blocker is not None:
             blocked[person.military_number] = state.assignment_blocker
     return blocked
+
+
+def assignment_exclusion_reason(blocker: str | None) -> str | None:
+    if blocker is None:
+        return None
+    labels = set(blocker.split(" · "))
+    for reason in ("보류", "연기", "비활성", "0년차", "학생예비군"):
+        if reason in labels:
+            return reason
+    return "편성 확인 필요"
 
 
 def prosecution_review_people(

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.education import Education
+from user.app.models.formation_history_status import FormationHistoryStatus
 from user.app.models.person import Person
 from user.app.services.training import COMPLETED, target_training_hours, training_progress
 
@@ -33,8 +34,13 @@ class YearHours:
 		return max(self.required - self.completed, 0)
 
 
-def _status_for_year(person: Person, year: int, annual: dict[tuple[str, int], str]) -> str | None:
-	annual_status = annual.get((person.military_number, year))
+def _status_for_year(person: Person, year: int, annual: dict[tuple[str, int], str],
+                     history: dict[tuple[str, int], str | None]) -> str | None:
+	key = (person.military_number, year)
+	if key not in annual and key in history:
+		status = history[key]
+		return "동원미지정" if 1 <= year <= 6 and status in {None, "해당없음"} else status
+	annual_status = annual.get(key)
 	status = annual_status if annual_status is not None else person.mobilization_status
 	if 1 <= year <= 6 and annual_status is None:
 		if person.squad_id is not None:
@@ -51,6 +57,11 @@ def current_year_hours(db: Session, people: list[Person]) -> dict[str, YearHours
 		(row.person_id, row.service_year): row.mobilization_status
 		for row in db.scalars(select(AnnualStatus).where(AnnualStatus.person_id.in_(ids))).all()
 	}
+	history = {
+		(row.person_id, row.service_year): row.mobilization_status
+		for row in db.scalars(select(FormationHistoryStatus).where(
+			FormationHistoryStatus.person_id.in_(ids))).all()
+	}
 	completed: dict[tuple[str, int], int] = defaultdict(int)
 	for person_id, year, hours in db.execute(
 		select(Education.person_id, Education.education_year, Education.training_hours)
@@ -66,7 +77,7 @@ def current_year_hours(db: Session, people: list[Person]) -> dict[str, YearHours
 		carryover = 0
 		for year in range(current + 1):
 			year_carryover = carryover if 1 <= year <= 8 else 0
-			target = target_training_hours(year, _status_for_year(person, year, annual), person.branch, person.rank)
+			target = target_training_hours(year, _status_for_year(person, year, annual, history), person.branch, person.rank)
 			hours = YearHours(year, target + year_carryover, year_carryover, completed[(person.military_number, year)])
 			carryover = hours.remaining if year < 8 else 0
 		result[person.military_number] = hours

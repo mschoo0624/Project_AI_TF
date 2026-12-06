@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { authenticatedFetch } from '../training/auth'
 import { automaticAssignmentSummary, type FormationFillResult, operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
 
 type Squad = {
@@ -204,7 +205,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     if (working || !personIds.length) return
     setWorking(true); setError(''); setReleaseError(''); setResult(null)
     try {
-      const response = await fetch(`${API_BASE}/organization/${nodeId}/release-members`, {
+      const response = await authenticatedFetch(`${API_BASE}/organization/${nodeId}/release-members`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ person_ids: personIds }),
       })
@@ -424,7 +425,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     if (!selected || working || !canAutoFill) return
     setWorking(true); setError(''); setResult(null)
     try {
-      const response = await fetch(`${API_BASE}/organization/${selected.id}/auto-fill`, { method: 'POST' })
+      const response = await authenticatedFetch(`${API_BASE}/organization/${selected.id}/auto-fill`, { method: 'POST' })
       if (!response.ok) throw new Error(await responseError(response, '자동편성 실패'))
       const result = await response.json() as ScopedResult
       automaticAssignmentSummary(result)

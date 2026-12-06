@@ -26,6 +26,8 @@ from user.app.models.annual_status import AnnualStatus
 from user.app.models.assignment import Assignment
 from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
+from user.app.models.formation_designation import FormationDesignation
+from user.app.models.formation_history_status import FormationHistoryStatus
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.user import User
@@ -44,6 +46,7 @@ from user.app.schemas.person import (
 from user.app.services.person_profile import ProfileError, profile_options, save_profile
 from user.app.services.assignment import grouped_candidates, confirm_assignment_selections, reassign_person
 from user.app.services.audit import record_change
+from user.app.services.formation_designation import restore_on_release
 from user.app.services.person import create_person
 from user.app.services.person_search import PersonSearch, search_people
 from user.app.services.person_status import operational_statuses
@@ -642,12 +645,14 @@ def update_reservist(
 	for field, value in updates.items():
 		setattr(person, field, value)
 	if new_mobilization_status is not None and new_mobilization_status != person.mobilization_status:
-		apply_mobilization_status_change(db, person, new_mobilization_status)
+		apply_mobilization_status_change(db, person, new_mobilization_status,
+		                                 actor_user_id=actor.id, actor_label=actor.username)
 	from user.app.services.training_recalculation import recalculate_person
-	recalculate_person(
-		db, military_number, 1, "status_change", actor.username,
-		actor_user_id=actor.id,
-	)
+	if updates or new_mobilization_status is not None:
+		recalculate_person(
+			db, military_number, 1, "status_change", actor.username,
+			actor_user_id=actor.id,
+		)
 	try:
 		if squad_requested and squad_id != person.squad_id:
 			if squad_id is None:
@@ -655,7 +660,9 @@ def update_reservist(
 				db.execute(update(Assignment).where(
 					Assignment.person_id == military_number, Assignment.status == "assigned",
 				).values(status="released"))
+				previous_squad = person.squad_id
 				person.squad_id = None
+				restore_on_release(db, person, previous_squad, actor.id, actor.username)
 				record_change(db, "release", f"편성 해제 {person.name}", [released])
 			elif person.squad_id is None:
 				confirm_assignment_selections(db, [(military_number, squad_id)], commit=False,
@@ -695,7 +702,7 @@ def delete_reservist(
 		}, ensure_ascii=False, sort_keys=True),
 		created_at=datetime.now(timezone.utc).replace(tzinfo=None),
 	))
-	for model in (AnnualStatus, Assignment, Education):
+	for model in (AnnualStatus, Assignment, Education, FormationDesignation, FormationHistoryStatus):
 		db.query(model).filter(model.person_id == military_number).delete(
 			synchronize_session=False
 		)

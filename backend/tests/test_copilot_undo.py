@@ -95,14 +95,52 @@ def test_undo_release_puts_people_back_after_preview() -> None:
 def test_undo_assignment_releases_people() -> None:
 	db = make_session()
 	seed(db)
+	db.get(Person, "u").mobilization_status = "동원미지정"
+	db.commit()
 	trace = approved(db, "미편성 인원들 편성해줘",
 		ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
 	assert squad_of(db, "u") == 2
+	assert db.get(Person, "u").mobilization_status == "동원지정"
 
 	assert undo(trace, UndoRequest(client_id=ME), db).message == "1명을 되돌렸습니다."
 	assert squad_of(db, "u") is None
-	assert db.get(Person, "u").mobilization_status == "동원지정"
+	assert db.get(Person, "u").mobilization_status == "동원미지정"
 	assert db.scalars(select(Assignment).where(Assignment.person_id == "u")).first() is None
+
+
+def test_undo_requires_scheduler_and_records_the_actor():
+	from fastapi import FastAPI
+	from fastapi.testclient import TestClient
+	from user.app.copilot.router import router
+	from user.app.database import get_db
+	from user.app.services.auth import issue_session
+
+	db = make_session()
+	seed(db)
+	db.get(Person, "u").mobilization_status = "동원미지정"
+	db.get(User, 1).role = "scheduler"
+	viewer = User(username="viewer", password_hash="unused", role="viewer", unit_code="TEST", position="test")
+	db.add(viewer)
+	db.flush()
+	scheduler_token, _ = issue_session(db, db.get(User, 1))
+	viewer_token, _ = issue_session(db, viewer)
+	db.commit()
+	trace = approved(db, "미편성 인원들 편성해줘",
+		ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
+	app = FastAPI()
+	app.include_router(router)
+	app.dependency_overrides[get_db] = lambda: db
+	client = TestClient(app)
+	url = f"/copilot/undo/{trace}"
+	assert client.post(url, json={"client_id": ME}).status_code == 401
+	assert client.post(url, json={"client_id": ME},
+	                   headers={"Authorization": f"Bearer {viewer_token}"}).status_code == 403
+	response = client.post(url, json={"client_id": ME},
+	                       headers={"Authorization": f"Bearer {scheduler_token}"})
+	assert response.status_code == 200, response.text
+	log = db.scalars(select(AuditLog).where(AuditLog.action == "assignment.designation_restore")).one()
+	assert log.user_id == 1 and log.actor_label == "scheduler"
+	db.close()
 
 
 def test_review_warning_does_not_block_undo_and_is_audited_only_on_return():
