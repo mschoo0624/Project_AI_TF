@@ -13,11 +13,17 @@
 - **저장·열람:** `prosecution_document` 테이블에 작성 동대, 작성 내용, 선택한 훈련의 저장 당시 정보, 작성자·저장 시각·버전을 보관합니다. 신규 문서는 같은 동대에서 조회·수정하며 수정 저장 시 해당 동대의 공통 정보를 반영합니다. 부대코드가 없는 과거 문서는 기존 공통 정보 그대로 유지합니다. 열람만으로 저장 내용을 변경하거나 최신 훈련 정보로 덮어쓰지 않습니다. 최초 저장 시 근거 변경을 확인하고, 중복 요청과 동시 수정 충돌을 검사합니다.
 - **미리보기·인쇄:** [원본 별지 제6호서식 PDF](<../../assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf>)의 빈칸에 값만 기입합니다. 원본의 `부대장`, `(사무실)`, `(휴대폰)` 문구와 선은 그대로 사용합니다. 요약 칸에는 짧은 사실 요약을 자동 입력하며 편집할 수 있습니다. 칸에 들어가지 않는 내용은 오류로 알리고 자르거나 추가 페이지로 만들지 않습니다. 저장된 고발장은 PDF 다운로드와 인쇄가 가능합니다. DB에는 작성 데이터와 훈련 근거를 저장하며 PDF는 요청 시 생성합니다. 고발 접수·전송, 서명·관인 생성, 인원·훈련 데이터 수정은 수행하지 않습니다.
 
-PDF 미리보기는 ‘작성’ 버튼을 누른 시점의 입력값으로 생성합니다. 입력·훈련 선택·저장으로 내용이 바뀌어도 자동 생성하지 않으며, 기존 미리보기에는 갱신 안내를 표시합니다. 대상자나 저장 문서를 바꾸면 미리보기를 비우고, 원본 양식 보기 전환은 PDF를 다시 생성하지 않습니다. 저장·인쇄는 기존 버튼에서 별도로 처리합니다.
+고발대상자 목록의 ‘고발장 작성’으로 진입하면 기본 인원·훈련 정보가 채워진 뒤 고발장과 해당 대상자의 예비군 편성카드 PDF를 한 번 자동 생성합니다. 이후 고발장 PDF는 ‘작성’을 누른 시점의 입력값으로 갱신합니다. 같은 대상자의 작성 탭이 활성 상태인 동안 편성카드는 재사용하며, 고발장 입력 수정·재작성·원본 양식 보기 전환으로 편성카드를 다시 생성하지 않습니다. 편성카드 생성에 실패하면 해당 자료만 다시 생성할 수 있습니다.
+
+최초 생성 이후 입력·훈련 선택·저장으로 내용이 바뀌어도 고발장 PDF를 자동 생성하지 않으며, 기존 미리보기에는 갱신 안내를 표시합니다. 대상자나 저장 문서를 바꾸거나 고발대상자 내부 탭·상위 메뉴를 이동해 작성 탭을 벗어나면 임시 PDF와 미리보기 URL을 해제합니다. 작성 탭에 다시 진입하거나 저장 문서를 열면 현재 입력값이 준비된 뒤 두 PDF를 한 번 자동 생성합니다. 원본 양식 보기 전환은 생성된 PDF를 유지합니다. 저장·인쇄는 기존 버튼에서 별도로 처리합니다.
+
+미리보기 아래 ‘증거자료 - 예비군 편성카드’에서 생성된 편성카드를 내려받습니다. ‘모두 다운로드’는 현재 생성된 고발장·편성카드 PDF가 모두 준비되면 사용할 수 있으며, 두 PDF를 ZIP으로 내려받습니다. 입력을 수정한 뒤 ‘작성’을 누르지 않았다면 마지막으로 생성한 고발장이 포함됩니다. 내려받기만으로 고발장이나 편성카드를 다시 생성하거나 DB에 저장하지 않습니다.
 
 PDF 미리보기 API는 `POST /prosecution-documents/preview` (`fields` 전달), 저장본 PDF는 `GET /prosecution-documents/{id}/pdf`입니다. 고발장 API는 실제 로그인 세션과 계정의 부대코드를 사용합니다. PyMuPDF는 기존 백엔드 의존성을 사용합니다. 서버를 재시작하면 순번·동대 설정 테이블과 문서의 부대코드 열이 자동 생성됩니다. 데스크톱 빌드는 원본 양식을 포함하며 `PROSECUTION_TEMPLATE_PATH`로 위치를 지정합니다.
 
-백엔드 검증: `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/test_prosecution_documents.py tests/test_prosecution_draft.py tests/test_prosecution_pdf.py tests/test_prosecution_pdf_api.py tests/test_prosecution_unit_settings.py -q`.
-프론트엔드 자동 작성 검증: `frontend`에서 `node --test src/features/prosecution/draft.test.mjs`.
+편성카드는 `GET /reservists/{군번}/formation-card.pdf`로 생성합니다. ‘모두 다운로드’는 브라우저가 보관 중인 두 PDF Blob을 `POST /prosecution-documents/download-bundle`의 multipart 필드 `complaint`, `formation_card`로 보냅니다. 파일별 최대 크기는 10 MiB이며 초과하면 413, 비었거나 손상된 PDF는 422를 반환합니다. 백엔드는 업로드한 바이트 그대로 `고발장.pdf`, `예비군 편성카드.pdf`를 담은 ZIP만 생성하며, 업무 데이터 조회·DB 저장·PDF 재생성을 수행하지 않습니다. ZIP 응답은 `application/zip`, `Cache-Control: no-store`를 사용합니다.
 
-관련 코드는 [화면 진입점](ProsecutionPage.tsx), [고발장 자동 작성](../../../../backend/user/app/services/prosecution_draft.py), [저장·조회 API](../../../../backend/user/app/api/prosecution_documents.py)에 있습니다.
+백엔드 검증: `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/test_prosecution_documents.py tests/test_prosecution_draft.py tests/test_prosecution_pdf.py tests/test_prosecution_pdf_api.py tests/test_prosecution_bundle.py tests/test_prosecution_unit_settings.py -q`.
+프론트엔드 자동 작성·첨부자료 다운로드 검증: `frontend`에서 `node --test src/features/prosecution/draft.test.mjs src/features/prosecution/api.test.mjs`.
+
+관련 코드는 [화면 진입점](ProsecutionPage.tsx), [PDF 미리보기·첨부자료 다운로드](ProsecutionPreview.tsx), [고발장 자동 작성](../../../../backend/user/app/services/prosecution_draft.py), [저장·조회·ZIP API](../../../../backend/user/app/api/prosecution_documents.py)에 있습니다.

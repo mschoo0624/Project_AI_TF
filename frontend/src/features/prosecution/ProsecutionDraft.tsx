@@ -1,16 +1,13 @@
 import { documentTime } from './api'
-import { fieldGroups, fieldMaxLength, fieldsEqual, formatTraining, isLinkedField, textFields } from './draft'
+import { fieldGroups, fieldMaxLength, formatTraining, isLinkedField, textFields } from './draft'
 import type { ProsecutionDraftState } from './useProsecutionDraft'
 import ProsecutionSavedDocuments from './ProsecutionSavedDocuments'
 import ProsecutionPrintDialog from './ProsecutionPrintDialog'
-import useProsecutionPdf from './useProsecutionPdf'
-import templateUrl from '../../assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf?url'
+import ProsecutionPreview from './ProsecutionPreview'
 import './prosecution.css'
 
-export default function ProsecutionDraft({ draft, onShowTargets }: { draft: ProsecutionDraftState; onShowTargets: () => void }) {
-  const { form, saved, sources, saving, loading, generated, dirty, canSave, showTemplate, printDocument, previewFields } = draft
-  const pdf = useProsecutionPdf(previewFields ? '/prosecution-documents/preview' : null, previewFields ?? undefined)
-  const previewOutdated = previewFields && !fieldsEqual(form, previewFields)
+export default function ProsecutionDraft({ draft, active, onShowTargets }: { draft: ProsecutionDraftState; active: boolean; onShowTargets: () => void }) {
+  const { form, saved, sources, saving, loading, generated, showTemplate, printDocument } = draft
 
   return <main className="prosecution-draft">
     <header>
@@ -69,27 +66,7 @@ export default function ProsecutionDraft({ draft, onShowTargets }: { draft: Pros
         </label>
         <p>원본 양식의 모든 항목을 확인하세요. 정보가 없는 항목은 출력물에서 빈칸으로 남습니다. 서명·관인은 자동 생성하지 않습니다.</p>
       </section>
-      <section className="prosecution-draft-preview" aria-label="고발장 미리보기">
-        <div className="prosecution-preview-toolbar">
-          <div><strong>{showTemplate ? '원본 양식' : '검토용 초안'}</strong>
-            {generated && <small>{dirty ? '저장하지 않은 변경사항' : '저장됨'}{saved && ` · ${documentTime(saved.updated_at)}`}</small>}
-            {!showTemplate && previewOutdated && <small>변경된 내용을 반영하려면 ‘작성’을 눌러 주세요.</small>}
-          </div>
-          <div>
-            <button type="button" disabled={!draft.canPreview || pdf.loading} onClick={draft.createPreview}>{pdf.loading ? '작성 중…' : '작성'}</button>
-            <button type="button" className="prosecution-primary" disabled={!canSave || !dirty} onClick={() => void draft.save()}>{saving ? '저장 중…' : '저장'}</button>
-            <button type="button" disabled={!canSave || showTemplate} onClick={() => void draft.save(true)}>{dirty ? '저장 후 인쇄' : '인쇄 미리보기'}</button>
-          </div>
-        </div>
-        {showTemplate ? <iframe title="고발장 원본 양식" src={templateUrl} />
-          : generated ? <>
-            {!previewFields && <p className="prosecution-draft-empty">내용을 확인한 뒤 ‘작성’을 누르면 PDF 미리보기가 표시됩니다.</p>}
-            {pdf.loading && <p role="status" className="prosecution-draft-empty">원본 양식으로 PDF 미리보기를 만드는 중…</p>}
-            {pdf.error && <div role="alert" className="prosecution-pdf-error"><p>{pdf.error}</p><button type="button" disabled={!draft.canPreview} onClick={draft.createPreview}>다시 작성</button></div>}
-            {pdf.url && <iframe key={pdf.url} title="고발장 초안 PDF 미리보기" src={pdf.url} />}
-          </>
-            : <p className="prosecution-draft-empty">고발대상자 목록에서 ‘고발장 작성’을 눌러 시작하세요. 저장된 문서는 ‘저장된 고발장’에서 열 수 있습니다.</p>}
-      </section>
+      {active && <ProsecutionPreview key={draft.previewSession} draft={draft} />}
     </div>
     {draft.savedListOpen && <ProsecutionSavedDocuments onClose={() => draft.setSavedListOpen(false)} onOpen={draft.openSaved} onPrint={draft.printSaved} />}
     {printDocument && <ProsecutionPrintDialog key={`${printDocument.id}:${printDocument.version}`} documentId={printDocument.id}

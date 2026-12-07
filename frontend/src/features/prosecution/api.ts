@@ -39,6 +39,21 @@ export async function prosecutionPdfRequest(path: string, init: RequestInit = {}
   return pdf
 }
 
+export async function prosecutionBundleRequest(complaint: Blob, formationCard: Blob, signal: AbortSignal): Promise<Blob> {
+  const body = new FormData()
+  body.append('complaint', complaint, 'prosecution.pdf')
+  body.append('formation_card', formationCard, 'formation-card.pdf')
+  const response = await prosecutionResponse('/prosecution-documents/download-bundle', {
+    method: 'POST', body, signal, cache: 'no-store',
+  })
+  if (!response.headers.get('Content-Type')?.toLowerCase().includes('application/zip')) {
+    throw new Error('서버가 다운로드할 ZIP 파일을 반환하지 않았습니다.')
+  }
+  const bundle = await response.blob()
+  if (!bundle.size) throw new Error('다운로드할 ZIP 파일이 비어 있습니다.')
+  return bundle
+}
+
 export const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 export const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 export const documentTime = (value: string) => new Intl.DateTimeFormat('ko-KR', {

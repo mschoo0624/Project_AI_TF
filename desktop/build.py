@@ -68,6 +68,13 @@ def copy_prosecution_template(target):
     shutil.copy2(source, destination)
 
 
+def copy_formation_card_template(target):
+    source = ROOT / 'frontend/src/assets/[별지 제8호서식] 예비군 편성카드(예비군법 시행규칙).pdf'
+    destination = target / 'user/app/formation_card/templates/formation-card.pdf'
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+
+
 def main():
     if sys.platform != 'win32':
         raise SystemExit('This build targets the existing Windows development PC.')
@@ -99,6 +106,7 @@ def main():
     target = resources / 'backend'
     copy_worklog_template(target)
     copy_prosecution_template(target)
+    copy_formation_card_template(target)
     # Package allowlist: no legacy agent, evaluation runs, source DBs, venvs or caches.
     patterns = {
         'user': ['**/*.py'],

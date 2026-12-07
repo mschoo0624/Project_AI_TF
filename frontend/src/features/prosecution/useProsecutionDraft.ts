@@ -8,7 +8,7 @@ export default function useProsecutionDraft(revision: number) {
   const [sourceResult, setSourceResult] = useState<{ key: string; data: DraftSources | null; error: string } | null>(null)
   const [selected, setSelected] = useState<number[]>([])
   const [form, setForm] = useState<DraftFields>(createBlankDraft)
-  const [previewFields, setPreviewFields] = useState<DraftFields | null>(null)
+  const [previewSession, setPreviewSession] = useState(0)
   const [draftRecords, setDraftRecords] = useState<Training[]>([])
   const [saved, setSaved] = useState<SavedDocument | null>(null)
   const [saving, setSaving] = useState(false)
@@ -85,7 +85,7 @@ export default function useProsecutionDraft(revision: number) {
     if (id && !saved && id === personId) return true
     if (!discard()) return false
     setForm(createBlankDraft())
-    setPreviewFields(null)
+    setPreviewSession(value => value + 1)
     setSaved(null)
     setDraftRecords([])
     setSelected([])
@@ -109,12 +109,6 @@ export default function useProsecutionDraft(revision: number) {
     setNotice('')
     setSaveError('')
     setSelected(current => checked ? [...current, id] : current.filter(value => value !== id))
-  }
-
-  const createPreview = () => {
-    if (!canPreview || saveInFlight.current) return
-    setPreviewFields({ ...form })
-    setShowTemplate(false)
   }
 
   const acceptSaved = (document: SavedDocument, message: string, printAfter: boolean) => {
@@ -175,7 +169,7 @@ export default function useProsecutionDraft(revision: number) {
     const document = await prosecutionRequest<SavedDocument>(`/prosecution-documents/${id}`)
     setSaved(document)
     setForm({ ...createBlankDraft(), ...document.fields })
-    setPreviewFields(null)
+    setPreviewSession(value => value + 1)
     setDraftRecords(document.training_snapshot)
     setShowTemplate(false)
     setSaveError('')
@@ -192,11 +186,12 @@ export default function useProsecutionDraft(revision: number) {
   return {
     sources, selected, form, draftRecords, saved, generated, dirty,
     saving, loading, detailError, saveError, limitError, notice, canSave, canPreview,
-    previewFields, createPreview,
+    previewSession,
     showTemplate, savedListOpen, printDocument,
     selectPerson, changeField, toggleTraining, save, openSaved, printSaved,
     reload: () => setRetryRevision(value => value + 1),
     toggleTemplate: () => setShowTemplate(value => !value),
+    showPreview: () => setShowTemplate(false),
     setSavedListOpen,
     closePrint: () => setPrintDocument(null),
   }

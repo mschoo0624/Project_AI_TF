@@ -113,6 +113,7 @@ else {
       WORKLOG_DB_PATH: path.join(runtime, 'archives', 'worklogs.sqlite3'),
       WORKLOG_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'worklog', 'templates', 'daily.pdf'),
       PROSECUTION_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'services', 'templates', 'prosecution.pdf'),
+      FORMATION_CARD_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'formation_card', 'templates', 'formation-card.pdf'),
       CLASSIFIER_DATA_DIR: path.join(data, 'classifier'), BUSINESS_API_URL: backendUrl,
       VERIFICATION_URL: backendUrl + '/classifier-api', OLLAMA_HOST: ollamaUrl, OLLAMA_URL: ollamaUrl,
       CLASSIFIER_MODEL: config.classifierModel, OPENAI_BASE_URL: ollamaUrl + '/v1', OPENAI_API_KEY: 'ollama',
