@@ -21,6 +21,7 @@ from .extraction import ModelError, catalog, extract_application, selected_field
 from .verification import BASE, Evaluation, rules_catalog, verify_application
 from . import submissions
 from .layout import refine_evidence_boxes
+from .review_decision import apply_decision, linked_postponement, prepare_review, require_complete
 
 @asynccontextmanager
 async def lifespan(app):
@@ -79,19 +80,7 @@ def review_item(item):
     except Exception:
         # Coordinate refinement must not prevent review of a damaged original.
         logging.getLogger(__name__).warning('Could not refine PDF evidence positions for %s', item['id'])
-    entry = rules_catalog()['types'][item['application_type']]
-    item['review_items'] = entry.get('review_items', [])
-    item.setdefault('analysis_state', 'completed')
-    item.setdefault('review_revision', 0)
-    if item.get('review_rules_version') != rules_catalog()['version']:
-        item['review_checks'] = {}
-    item.setdefault('review_checks', {})
-    return item
-
-
-def require_complete(item):
-    if item.get('analysis_state', 'completed') != 'completed':
-        raise HTTPException(409, '분석 완료된 문서만 검토할 수 있습니다.')
+    return prepare_review(item)
 
 
 def analyze_submission(id):
@@ -251,7 +240,9 @@ def field_definitions():
 
 
 @router.get('/submissions')
-def submission_list():
+def submission_list(summary: bool = False):
+    if summary:
+        return submissions.list_summaries()
     return [review_item(item) for item in submissions.list_all() if not item.get('archived')]
 
 
@@ -409,24 +400,20 @@ def verify_submission(id: str, payload: StoredVerification):
 class DecisionRequest(BaseModel):
     decision: Literal['approved', 'declined']
     note: str | None = Field(default=None, max_length=2000)
+    revision: int | None = Field(default=None, ge=0)
 
 
 @router.post('/submissions/{id}/decision')
 def submission_decision(id: str, payload: DecisionRequest):
     require_complete(stored(id))
-    def mutate(current):
-        if payload.decision == 'approved' and not current.get('military_number'):
-            raise HTTPException(422, '먼저 대상자를 연결하세요.')
-        if current['status'] == payload.decision: return
-        if current['status'] != 'pending': raise HTTPException(409, '이미 처리된 신청입니다.')
-        require_complete(current)
-        if payload.decision == 'approved':
-            current = review_item(current)
-            checks = current['review_checks']
-            if not current['review_items'] or not all(checks.get(check['id']) is True for check in current['review_items']):
-                raise HTTPException(409, '모든 근거 항목을 확인해야 최종 승인할 수 있습니다.')
-        current.update(status=payload.decision, decided_at=submissions.now(), note=payload.note, confirmation_requested=False)
-    return submissions.update(id, mutate)
+    if payload.decision == 'approved':
+        raise HTTPException(409, '적용 기간과 훈련을 지정한 업무 승인 API를 사용하세요.')
+    with submissions.connect() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        if linked_postponement(connection, id) is not None:
+            raise HTTPException(409, '연결된 신청은 업무 반려 API를 사용하세요.')
+        return submissions.update_in_transaction(connection, id,
+            lambda current: apply_decision(current, payload.decision, payload.note, payload.revision))
 
 
 class ConfirmationRequest(BaseModel):

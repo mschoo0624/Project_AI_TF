@@ -70,15 +70,18 @@ def document_defaults(db: Session, *, unit_code: str | None = None,
     year = (today or korea_today()).year
     last_number = db.scalar(select(ProsecutionDocumentCounter.last_number).where(
         ProsecutionDocumentCounter.year == year,
-    )) or 0
-    sequence = max(last_number, _legacy_last_number(db, year)) + 1
+    ))
+    sequence = (last_number if last_number is not None else _legacy_last_number(db, year)) + 1
     return {'number': _format_number(year, sequence), **unit_fields(db, unit_code)}
 
 
 def allocate_document_number(db: Session) -> str:
     """Allocate in the caller's save transaction; rollbacks do not use a number."""
     year = korea_today().year
-    legacy_last = _legacy_last_number(db, year)
+    existing = db.scalar(select(ProsecutionDocumentCounter.last_number).where(
+        ProsecutionDocumentCounter.year == year,
+    ))
+    legacy_last = _legacy_last_number(db, year) if existing is None else existing
     statement = insert(ProsecutionDocumentCounter).values(year=year, last_number=legacy_last + 1)
     statement = statement.on_conflict_do_update(
         index_elements=[ProsecutionDocumentCounter.year],

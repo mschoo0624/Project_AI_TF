@@ -39,6 +39,13 @@
 .review-decision-result strong { font-size: 18px; }
 .review-decision-result .approved { color: #008557; }
 .review-decision-result .declined { color: #c53232; }
+.review-decision-result .revoked { color: #98600c; }
+.review-approval-scope { margin: 14px 0; padding: 12px; border: 1px solid #d7e0ee; border-radius: 8px; }
+.review-approval-scope legend { padding: 0 4px; font-weight: 600; }
+.review-approval-scope label { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; min-width: 0; }
+.review-approval-scope > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.review-approval-scope input, .review-approval-scope select { width: 100%; min-width: 0; padding: 6px; border: 1px solid #ccd7e7; border-radius: 4px; background: #fff; font: inherit; }
+.review-approval-scope small { display: block; color: #60718b; line-height: 1.5; }
 .review-decision-result p { font-size: 13px; white-space: pre-wrap; }
 .review-search-box {
   display: flex; align-items: center; gap: 11px; height: 34px; flex: 0 0 34px;

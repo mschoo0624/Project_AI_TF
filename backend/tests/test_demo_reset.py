@@ -285,6 +285,16 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
         row["military_number"] for row in roster if "고발대상자" in row["operational_statuses"]
     }
     assert len(targets) == 10
+    with Session(engine) as db:
+        for number in range(31, 41):
+            absences = list(db.scalars(select(Education).where(
+                Education.person_id == f"TEST-{number:04d}",
+                Education.attendance_status == "무단불참",
+            ).order_by(Education.scheduled_date)))
+            assert len(absences) == (1 if number <= 35 else 3)
+            assert all(row.confirmed_by for row in absences)
+            if number >= 36:
+                assert [row.training_round for row in absences] == [1, 2, 3]
     for start in (26, 46, 51, 56, 61, 71, 76):
         assert all(not {"보류", "연기", "고발대상자"} & set(by_id[f"TEST-{i:04d}"]["operational_statuses"])
                    for i in range(start, start + 5))

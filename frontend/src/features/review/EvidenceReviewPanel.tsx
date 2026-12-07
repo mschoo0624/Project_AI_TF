@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, decide, fieldValue, jsonRequest, notifyReviewChanged, request,
+import { API_BASE, CLASSIFIER_BASE, analysisComplete, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request,
   type FieldDefinitions, type Proof, type Submission } from './classifierApi'
 import ProvisionDialog from './ProvisionDialog'
 
@@ -13,7 +13,11 @@ function displayValue(item: Submission, key: string) {
   return ['medical_institution', 'doctor_license', 'certificate_registration_number', 'certificate_serial_number'].includes(key) ? compact(value) : value
 }
 
-type Comparison = { person: { name: string; military_number: string; branch: string } | null; trainings: { id: number; scheduled_date: string | null }[] }
+type Comparison = {
+  person: { name: string; military_number: string; branch: string } | null
+  trainings: { id: number; training_type: string; training_round: number | null; training_year: number | null; scheduled_date: string | null; start_date: string | null; end_date: string | null }[]
+  application?: { id: number; start_date: string | null; end_date: string | null; education_record_id: number | null; status: string } | null
+}
 
 export default function EvidenceReviewPanel({ submission, onHighlight, onDone, onOpenAnalysis }: {
   submission: Submission; onHighlight: (proof: Proof[]) => void; onDone: (label: string, changed: boolean) => void; onOpenAnalysis: (id: string) => void
@@ -27,6 +31,9 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   const [note, setNote] = useState('')
   const [number, setNumber] = useState('')
   const [showProvisions, setShowProvisions] = useState(false)
+  const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
+  const [educationId, setEducationId] = useState('')
   const [overlapResult, setOverlapResult] = useState<{ id: string; extraction: Submission['extraction']; overlaps: boolean } | null>(null)
   if (submission !== previousSubmission) {
     setPreviousSubmission(submission)
@@ -47,11 +54,15 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   }, [itemId, extraction, complete])
   const trainingDates = <div className="review-db-comparison"><strong>확인된 훈련 날짜</strong><p>{DEMO_TRAINING_DATES} <span className={trainingOverlap ? 'review-match' : 'review-institution-unverified'}>{trainingOverlap ? '날짜 겹침' : '확인 필요'}</span></p></div>
   useEffect(() => {
-    let active = true
-    Promise.all([request<FieldDefinitions>(`${CLASSIFIER_BASE}/field-definitions`), request<Comparison>(`${API_BASE}/postponements/submissions/${item.id}/review-context`)])
-      .then(([fields, profile]) => { if (active) { setDefinitions(fields); setComparison(profile) } })
-      .catch(e => { if (active) setError(String(e)) })
-    return () => { active = false }
+    const controller = new AbortController()
+    Promise.all([loadCatalog<FieldDefinitions>('field-definitions'), request<Comparison>(`${API_BASE}/postponements/submissions/${item.id}/review-context`, { signal: controller.signal })])
+      .then(([fields, profile]) => { if (!controller.signal.aborted) {
+        setDefinitions(fields); setComparison(profile)
+        setStartDate(profile.application?.start_date ?? ''); setEndDate(profile.application?.end_date ?? '')
+        setEducationId(profile.application?.education_record_id == null ? '' : String(profile.application.education_record_id))
+      } })
+      .catch(e => { if (!controller.signal.aborted) setError(String(e)) })
+    return () => controller.abort()
   }, [item.id, item.military_number])
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setError('')
@@ -65,9 +76,18 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
     setItem({ ...item, ...saved })
   })
   const allChecked = item.review_items.length > 0 && item.review_items.every(entry => item.review_checks[entry.id])
+  const validScope = !!startDate && !!endDate && startDate <= endDate
+  const chooseTraining = (value: string) => {
+    setEducationId(value)
+    const training = comparison?.trainings.find(training => String(training.id) === value)
+    if (training) { setStartDate(training.start_date ?? ''); setEndDate(training.end_date ?? '') }
+  }
   const finalDecision = (decision: 'approved' | 'declined') => {
+    if (decision === 'approved' && !validScope) { setError('실제 적용 시작일과 종료일을 확인하세요.'); return }
     if (!window.confirm(`${item.applicant_name || '선택한 신청자'}의 신청을 ${decision === 'approved' ? '최종 승인' : '반려'}하시겠습니까?\n처리 후에는 검토 내용을 수정할 수 없습니다.`)) return
-    void run(async () => { await decide(item, decision, note); onDone(decision === 'approved' ? '승인' : '반려', true) })
+    void run(async () => { await decide(item, decision, note, decision === 'approved'
+      ? { start_date: startDate, end_date: endDate, education_record_id: educationId ? Number(educationId) : null } : undefined)
+      onDone(decision === 'approved' ? '승인' : '반려', true) })
   }
   if (item.reanalysis && !analysisComplete(item)) return <div className="review-action-body" role="status">
     {['queued', 'analyzing'].includes(item.analysis_state ?? '') ? 'AI가 문서를 재검토 중입니다' : item.analysis_state === 'cancelled' ? '문서 재검토가 취소되었습니다.' : '문서 재검토에 실패했습니다.'}
@@ -124,8 +144,21 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
     {!item.review_items.some(entry => entry.id === 'dates' || entry.context_fields?.length) && trainingDates}
     <div className="review-reference-actions"><button type="button" className="review-document-link" onClick={() => setShowProvisions(true)}>검증 결과·관련 조항</button><button type="button" className="review-document-link" onClick={() => onOpenAnalysis(item.id)}>서류 AI 판정 재검증</button></div>
     {showProvisions && <ProvisionDialog applicationType={item.application_type} result={item.verification} onClose={() => setShowProvisions(false)} />}
+    <fieldset className="review-approval-scope" disabled={busy || !comparison}>
+      <legend>실제 보류·연기 적용 범위</legend>
+      <label>대상 훈련<select aria-label="대상 훈련" value={educationId} onChange={event => chooseTraining(event.target.value)}>
+        <option value="">입력한 기간 내 전체 훈련</option>
+        {comparison?.trainings.map(training => <option key={training.id} value={training.id}>
+          {training.training_year ? `${training.training_year}년 · ` : ''}{training.training_type}{training.training_round ? ` ${training.training_round}차` : ''} · {training.start_date ?? training.scheduled_date ?? '일정 미등록'}{training.end_date && training.end_date !== training.start_date ? ` ~ ${training.end_date}` : ''}
+        </option>)}
+      </select></label>
+      <div><label>적용 시작일<input aria-label="적용 시작일" type="date" required value={startDate} max={endDate || undefined} onChange={event => setStartDate(event.target.value)} /></label>
+        <label>적용 종료일<input aria-label="적용 종료일" type="date" required value={endDate} min={startDate || undefined} onChange={event => setEndDate(event.target.value)} /></label></div>
+      <small>실제 적용 기간을 입력하세요. 위 시연용 날짜와 별도로 저장됩니다.</small>
+      {startDate && endDate && startDate > endDate && <small role="alert" className="review-evidence-warning">종료일은 시작일 이후여야 합니다.</small>}
+    </fieldset>
     <label className="review-decision-note">비고<textarea value={note} maxLength={2000} onChange={e => setNote(e.target.value)} /></label>
-    <div className="review-actions"><button className="approve" type="button" disabled={busy || !analysisComplete(item) || !allChecked || !item.military_number} onClick={() => finalDecision('approved')}>최종승인</button><button className="reject" type="button" disabled={busy} onClick={() => finalDecision('declined')}>반려</button><button className="verify" type="button" disabled={busy || !note.trim()} onClick={() => void run(async () => {
+    <div className="review-actions"><button className="approve" type="button" disabled={busy || !analysisComplete(item) || !allChecked || !item.military_number || !validScope} onClick={() => finalDecision('approved')}>최종승인</button><button className="reject" type="button" disabled={busy} onClick={() => finalDecision('declined')}>반려</button><button className="verify" type="button" disabled={busy || !note.trim()} onClick={() => void run(async () => {
       await request(`${CLASSIFIER_BASE}/submissions/${item.id}/request-confirmation`, jsonRequest('POST', { note })); notifyReviewChanged(); onDone('확인요청', false)
     })}>확인요청</button></div>
     {error && <p role="alert" className="review-action-error">{error}<button type="button" onClick={() => void run(async () => setItem(await request<Submission>(`${CLASSIFIER_BASE}/submissions/${item.id}`)))}>검토 상태 새로고침</button></p>}

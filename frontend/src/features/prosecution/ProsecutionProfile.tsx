@@ -15,7 +15,7 @@ export default function ProsecutionProfile({ target, onClose }: { target: Prosec
       <button type="button" onClick={onClose} aria-label="프로필 닫기">×</button>
     </header>
     <div className="rm-prosecution-profile-body">
-      <div className="rm-prosecution-profile-reason"><strong>고발 사유</strong><span>{target.prosecution_reason ?? '훈련 미이수'}</span></div>
+      <div className="rm-prosecution-profile-reason"><strong>고발 사유</strong><span>{target.prosecution_reason ?? '고발 사유 확인 필요'}</span></div>
       {loading ? <p className="rm-list-message">훈련 정보를 불러오는 중입니다.</p>
         : error ? <p className="rm-list-message rm-error" role="alert">{error}</p> : <>
           <h3>연차별 훈련 현황</h3>

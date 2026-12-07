@@ -17,16 +17,22 @@ let calls, events, rows
 const person = { military_number: '22-1', name: 'DB 대상자', service_year: 3, branch: '육군', position: '행정병', operational_statuses: ['보류', '편성 가능'] }
 const submission = (id, status = 'pending') => ({ id, filename: 'fixture.pdf', military_number: '22-1', applicant_name: '문서 대상자',
   application_type: 'policy.school_student', reason_category: '각급학교 학생', status, context: {}, created_at: '2026-05-01T00:00:00Z',
-  extraction: { fields: { document_title: { value: '재학증명서' } } }, verification: { result: 'insufficient', result_label: '근거 부족', checks: [], related_provisions: [] } })
+  review_revision: 7, extraction: { fields: { document_title: { value: '재학증명서' } } }, verification: { result: 'insufficient', result_label: '근거 부족', checks: [], related_provisions: [] } })
+const scope = { start_date: '2026-05-11', end_date: '2026-05-13', education_record_id: 12 }
 beforeEach(() => {
   calls = []; events = 0
   rows = [submission('qwen_pending'), { ...submission('qwen_confirmation'), confirmation_requested: true }, submission('qwen_approved', 'approved')]
   globalThis.window = { dispatchEvent: () => { events++ } }
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url, ...options })
+    if (url === '/api/postponements' && options.method === 'POST') return Response.json({ id: rows.findIndex(row => row.id === JSON.parse(options.body).classifier_submission_id) + 1 })
     if (options.method) return Response.json({ ok: true })
-    if (url === '/classifier-api/submissions') return Response.json(rows)
-    if (url === '/api/postponements') return Response.json(rows.map((row, i) => ({ id: i + 1, person_id: '22-1', classifier_submission_id: row.id, status: row.status, category: row.application_type, reason: '학생 신청', type: 'hold' })))
+    if (url === '/classifier-api/submissions?summary=true') return Response.json(rows.map(({ extraction, verification, context, ...summary }) => ({ ...summary,
+      document_title: extraction.fields.document_title?.value ?? null,
+      occupation: extraction.fields.job_title?.status === 'observed' ? extraction.fields.job_title.value : null,
+    })))
+    if (url.startsWith('/classifier-api/submissions/')) return Response.json(rows.find(row => url === `/classifier-api/submissions/${row.id}`))
+    if (url === '/api/postponements') return Response.json(rows.map((row, i) => ({ id: i + 1, person_id: '22-1', classifier_submission_id: row.id, status: row.status, category: row.application_type, reason: '학생 신청', type: 'hold', start_date: '2020-01-01', end_date: '2099-12-31' })))
     if (url === '/api/persons/roster') return Response.json([person])
     if (url === '/api/travel-records/roster') return Response.json([])
     throw new Error(`Unexpected request: ${url}`)
@@ -37,20 +43,24 @@ test('all views share real submissions and pending confirmation counts', async (
   const data = await api.fetchBootstrap()
   assert.equal(data.people.length, 1)
   assert.equal(data.people[0].name, person.name)
-  assert.equal(data.people[0].classification, '보류')
+  assert.equal(data.people[0].classification, '방침보류')
   assert.equal(data.people[0].total_hours, null)
   assert.equal(data.people[0].documents.length, 3)
   assert.equal(data.people[0].pending_count, 2)
   assert.equal(api.countReviewDocuments(data.queue), 2)
-  assert.equal(data.queue[0].current_classification, '보류')
+  assert.equal(data.queue[0].current_classification, '방침보류')
   assert.equal(data.queue[0].if_accepted_classification, '방침보류')
   assert.equal(data.queue[1].status, '확인요청')
   assert.equal(data.queue[0].file_path, '/classifier-api/submissions/qwen_pending/pdf')
-  assert.equal(data.queue[0].verification.result, 'insufficient')
+  assert.equal(data.queue[0].type, '재학증명서')
+  assert.equal(data.queue[0].submission.extraction, undefined)
+  assert.equal(data.queue[0].submission.verification, undefined)
   assert.deepEqual(data.completed.map(document => document.id), ['qwen_approved'])
   assert.equal(calls.filter(c => c.url === '/api/persons/roster').length, 1)
   assert.ok(!calls.some(c => c.url.startsWith('/api/persons/') && c.url !== '/api/persons/roster'))
   assert.ok(!calls.some(c => c.url.includes('data.json')))
+  assert.ok(calls.some(c => c.url === '/classifier-api/submissions?summary=true'))
+  assert.ok(!calls.some(c => c.url === '/classifier-api/submissions'))
 })
 
 test('business applications without PDFs remain in the roster without inventing review documents', async () => {
@@ -82,9 +92,19 @@ test('unlinked PDFs can be verified but cannot be approved', async () => {
   await assert.rejects(classifier.decide(item, 'approved'), /대상자/)
 })
 test('human approval stays possible despite insufficient verification', async () => {
-  await api.acceptDocument('qwen_pending', {})
-  assert.ok(calls.some(c => c.url === '/api/postponements/1/approve' && c.method === 'PATCH'))
-  assert.equal(events, 1)
+  await api.acceptDocument('qwen_pending', scope)
+  const sent = calls.find(c => c.url === '/api/postponements/1/approve' && c.method === 'PATCH')
+  assert.deepEqual(JSON.parse(sent.body), { ...scope, review_revision: 7 })
+  assert.ok(calls.some(c => c.url === '/classifier-api/submissions/qwen_pending'))
+  assert.ok(!calls.some(c => c.url.includes('?summary=') || c.url === '/classifier-api/submissions'))
+  assert.equal(events, 2)
+})
+test('approval requires explicit dates and never infers the demo comparison dates', async () => {
+  await assert.rejects(classifier.decide(rows[0], 'approved'), /실제 적용/)
+  await assert.rejects(classifier.decide(rows[0], 'approved', '', { ...scope, start_date: '2026-05-14' }), /실제 적용/)
+  assert.equal(calls.length, 0)
+  await classifier.decide({ ...rows[0], projectPostponementId: 1 }, 'approved', '범위 확인', { ...scope, education_record_id: null })
+  assert.deepEqual(JSON.parse(calls[0].body), { ...scope, education_record_id: null, note: '범위 확인', review_revision: 7 })
 })
 test('rejection and confirmation notes are persisted', async () => {
   await api.rejectDocument('qwen_pending', 'OTHER', '기간 불일치')
@@ -110,4 +130,54 @@ test('incomplete decision synchronization stays retryable in the business workfl
     : fetchOriginal(url, options)
   const loaded = await classifier.loadSubmissions()
   assert.equal(loaded.find(s => s.id === 'qwen_approved').status, 'pending')
+})
+test('revoked approvals remain completed documents and cannot be shown as rejected or pending', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, options) => url === '/api/postponements'
+    ? Response.json([{ id: 3, person_id: person.military_number, classifier_submission_id: 'qwen_approved', status: 'revoked', type: 'hold' }])
+    : original(url, options)
+  const data = await api.fetchBootstrap()
+  assert.equal(data.completed[0].status, '승인 취소')
+  assert.equal(data.completed[0].submission.status, 'revoked')
+  assert.ok(!data.queue.some(item => item.id === 'qwen_approved'))
+})
+test('occupation uses observed civilian occupation and never the military position', async () => {
+  let data = await api.fetchBootstrap()
+  assert.equal(data.people[0].occupation, null)
+  assert.equal(data.queue[0].occupation, null)
+  rows[0].extraction.fields.job_title = { value: '교사', status: 'observed' }
+  data = await api.fetchBootstrap()
+  assert.equal(data.people[0].occupation, '교사')
+  assert.equal(data.queue[0].occupation, '교사')
+  rows[0].extraction.fields.job_title.status = 'unresolved'
+  assert.equal((await api.fetchBootstrap()).people[0].occupation, null)
+})
+test('hold subtypes use only active approvals and remain subordinate to current operational status', async () => {
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, options) => url === '/api/postponements'
+    ? Response.json([
+      { id: 1, person_id: '22-1', status: 'approved', type: 'hold', category: 'statutory.police', start_date: '2020-01-01', end_date: '2020-12-31' },
+      { id: 2, person_id: '22-1', status: 'approved', type: 'hold', category: 'policy.school_student', start_date: '2020-01-01', end_date: '2099-12-31' },
+    ]) : original(url, options)
+  assert.equal((await api.fetchBootstrap()).people[0].classification, '방침보류')
+  const previous = globalThis.fetch
+  globalThis.fetch = async (url, options) => url === '/api/postponements'
+    ? Response.json([{ id: 1, person_id: '22-1', status: 'approved', type: 'hold', category: 'statutory.police', training_year: 2000 }])
+    : previous(url, options)
+  assert.equal((await api.fetchBootstrap()).people[0].classification, '보류')
+  globalThis.fetch = async (url, options) => url === '/api/persons/roster'
+    ? Response.json([{ ...person, operational_statuses: ['편성 가능'] }]) : previous(url, options)
+  assert.equal((await api.fetchBootstrap()).people[0].classification, '해당없음')
+})
+test('static catalog requests are shared and failed requests remain retryable', async () => {
+  let requests = 0
+  globalThis.fetch = async () => { requests++; return Response.json({ subject_name: { label: '성명', type: 'string' } }) }
+  const [first, second] = await Promise.all([classifier.loadCatalog('field-definitions'), classifier.loadCatalog('field-definitions')])
+  assert.equal(requests, 1)
+  assert.deepEqual(first, second)
+  let fail = true
+  globalThis.fetch = async () => { requests++; return fail ? new Response('', { status: 503 }) : Response.json([]) }
+  await assert.rejects(classifier.loadCatalog('application-types'), /503/)
+  fail = false
+  assert.deepEqual(await classifier.loadCatalog('application-types'), [])
 })

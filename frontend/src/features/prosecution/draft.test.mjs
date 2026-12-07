@@ -47,6 +47,15 @@ test('summary includes actual missed dates, type and round without inventing not
   assert.equal(applySources(form, { ...sources, repeat: 'repeat' }, [record('기본훈련')]).repeat, 'repeat')
 })
 
+test('registered address is filled and missing address preserves manual input', () => {
+  const withAddress = { ...sources, person: { ...sources.person, address: '서울시 시험주소' } }
+  assert.equal(applySources(createBlankDraft(), withAddress, []).address, '서울시 시험주소')
+  assert.equal(isLinkedField('address', withAddress, false), true)
+  const withoutAddress = { ...sources, person: { ...sources.person, address: '' } }
+  assert.equal(isLinkedField('address', withoutAddress, false), false)
+  assert.equal(applySources({ ...createBlankDraft(), address: '담당자 입력 주소' }, withoutAddress, []).address, '담당자 입력 주소')
+})
+
 test('mobilization periods span first to last day for both types and aliases', () => {
   for (const type of ['동원훈련Ⅰ형', '동원훈련 I 형', '동원훈련1형', '동원훈련Ⅱ형', '동원훈련 II 형', '동원훈련2형']) {
     const selected = record(type, ['2026-10-06', '2026-10-03', '2026-10-05', '2026-10-03'])

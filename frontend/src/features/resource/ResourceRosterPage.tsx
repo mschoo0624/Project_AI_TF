@@ -50,6 +50,7 @@ type TrainingRecord = {
   training_type: string
   training_round: number
   attendance_status: string
+  prosecution_trigger?: boolean
   training_hours: number
   schedule_id?: number | null
   required_hours?: number | null
@@ -350,7 +351,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       && (!appliedFilters.status || operationalStatusKeys(person.operational_statuses).includes(appliedFilters.status))
       && (!appliedFilters.position || person.position === appliedFilters.position)
       && (!appliedFilters.year || String(person.service_year) === appliedFilters.year)
-      && (!appliedFilters.training || (person.training_hours_summary?.unmet_required_hours ?? 0) > 0)
+      && (!appliedFilters.training || ((person.training_hours_summary?.unmet_required_hours ?? 0) > 0
+        && person.training_hours_summary?.training_status !== '훈련 예정'))
   }), [people, appliedFilters, copilotIds])
   const groupOptions = useMemo(() => {
     if (groupTab === 'none') return []
@@ -899,12 +901,15 @@ const isTypeITraining = (trainingType: string) =>
   ['동원훈련Ⅰ형', '동원훈련I형', '동원훈련1형'].includes(trainingType.replace(/\s/g, ''))
 const isTypeIITraining = (trainingType: string) =>
   ['동원훈련Ⅱ형', '동원훈련II형', '동원훈련2형'].includes(trainingType.replace(/\s/g, ''))
+const prosecutionLabel = (status: string, hasCause: boolean, kind: RoundStatusKind) =>
+  !hasCause ? status : kind === 'absent' ? '무단불참 · 고발 대상' : `${status} · 무단불참 고발 사유 있음`
 
 function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
-  // Keep only the latest entry per round; earlier attempts are superseded.
   const byRound = new Map<number, TrainingRecord>()
+  const prosecutionRounds = new Set<number>()
   for (const record of records) {
     if (record.education_year !== year) continue
+    if (record.prosecution_trigger) prosecutionRounds.add(record.training_round)
     const existing = byRound.get(record.training_round)
     if (!existing || record.id > existing.id) byRound.set(record.training_round, record)
   }
@@ -918,34 +923,33 @@ function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
       scheduleId: record?.schedule_id,
     }
     const kind = attendanceKind(record?.attendance_status)
+    const label = (status: string) => prosecutionLabel(status, prosecutionRounds.has(round), kind)
     if (kind === 'hold') {
       // 보류: exempt this round's training hour, do not carry it forward.
-      cells.push({ round, kind, label: '보류 (면제)', ...roundDetails })
+      cells.push({ round, kind, label: label('보류 (면제)'), ...roundDetails })
       carriedFromRound = null
       continue
     }
     if (kind === 'postponed') {
       // 연기: push this round's obligation onto the next round.
-      cells.push({ round, kind, label: round < 3 ? `연기 (${round + 1}차로 이월)` : '연기', ...roundDetails })
+      cells.push({ round, kind, label: label(round < 3 ? `연기 (${round + 1}차로 이월)` : '연기'), ...roundDetails })
       carriedFromRound = round < 3 ? round : null
       continue
     }
     if (kind === 'pending' && carriedFromRound !== null) {
-      cells.push({ round, kind: 'pending', label: `${carriedFromRound}차 이월분 대기`, ...roundDetails })
+      cells.push({ round, kind: 'pending', label: label(`${carriedFromRound}차 이월분 대기`), ...roundDetails })
       carriedFromRound = null
       continue
     }
-    if (kind === 'absent' && round < 3) {
-      cells.push({ round, kind, label: '무단불참 (차수 증가)', ...roundDetails })
-      carriedFromRound = round
-    } else if (kind === 'absent' && round === 3) {
-      cells.push({ round, kind, label: '3차 무단불참 · 고발 대상', ...roundDetails })
-      carriedFromRound = null
+    if (kind === 'absent') {
+      cells.push({ round, kind, label: label('무단불참'), ...roundDetails })
+      carriedFromRound = round < 3 ? round : null
     } else {
+      const status = record?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind]
       cells.push({
         round,
         kind,
-        label: record?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind],
+        label: label(status),
         ...roundDetails,
       })
       carriedFromRound = null
@@ -956,9 +960,8 @@ function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
 function buildSingleStatus(records: TrainingRecord[]): RoundCell {
   const latest = records.reduce<TrainingRecord | null>((best, record) => (!best || record.id > best.id ? record : best), null)
   const kind = attendanceKind(latest?.attendance_status)
-  const label = latest?.attendance_status === '조기퇴소'
-    ? '조기퇴소'
-    : kind === 'absent' ? '무단불참 · 즉시 고발 대상' : roundStatusLabel[kind]
+  const status = latest?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind]
+  const label = prosecutionLabel(status, records.some(record => record.prosecution_trigger), kind)
   return {
     round: 0,
     kind,

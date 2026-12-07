@@ -10,7 +10,7 @@ export const fieldGroups: { title: string; fields: Field[] }[] = [
 ]
 
 export const textFields: Field[] = [['summary', '범죄사실요약'], ['reason', '5. 고발이유'], ['evidence', '6. 증거자료']]
-const linkedFields = new Set(['name', 'rank', 'reserve_unit', 'military_number', 'period'])
+const linkedFields = new Set(['name', 'rank', 'reserve_unit', 'military_number', 'address', 'period'])
 const authoritativeFields = ['number', 'police', 'commander', 'complainant_address', 'office_phone', 'mobile_phone', 'repeat']
 
 export function createBlankDraft(): DraftFields {
@@ -20,6 +20,7 @@ export function createBlankDraft(): DraftFields {
 
 export function fieldMaxLength(key: string) {
   if (textFields.some(([name]) => name === key)) return 6000
+  if (key === 'address') return 255
   return key === 'period' || key === 'reserve_unit' ? 1500 : 200
 }
 
@@ -88,6 +89,7 @@ export function applySources(current: DraftFields, sources: DraftSources, record
     repeat: sources.repeat,
     rank: sources.person.rank || current.rank,
     reserve_unit: sources.person.reserve_unit || current.reserve_unit,
+    address: sources.person.address || current.address,
     period: periods.some(period => period !== null) ? displayedDates.filter(Boolean).join(', ') : compactDates(dates),
     summary: facts.length ? `${facts.join('; ')} 무단불참.` : '',
     date: current.date || `${now.getFullYear()}년 ${now.getMonth() + 1}월 ${now.getDate()}일`,

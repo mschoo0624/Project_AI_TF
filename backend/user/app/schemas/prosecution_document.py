@@ -14,6 +14,7 @@ FIELDS = {
 FIELD_LIMITS = {
     'summary': 6000, 'reason': 6000, 'evidence': 6000,
     'period': 1500, 'reserve_unit': 1500,
+    'address': 255,
 }
 
 

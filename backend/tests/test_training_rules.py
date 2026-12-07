@@ -411,7 +411,7 @@ def test_overdue_scheduled_type_i_remains_unconfirmed_and_not_prosecutable() -> 
     db.close()
 
 
-def test_prosecution_page_only_includes_confirmed_type_i_or_round_three_absence() -> None:
+def test_prosecution_page_requires_confirmed_type_i_or_three_type_ii_absences() -> None:
     db = make_session()
     people = {
         key: Person(
@@ -474,6 +474,11 @@ def test_prosecution_page_only_includes_confirmed_type_i_or_round_three_absence(
             attendance_status="참석", training_hours=8,
         ),
     ]
+    records.extend(Education(
+        person_id=people["round-three-confirmed"].military_number, education_year=1,
+        training_year=2026, training_type="동원훈련Ⅱ형", training_round=round_number,
+        attendance_status="무단불참", training_hours=0, confirmed_by="approver",
+    ) for round_number in (1, 2))
     db.add_all(records)
     db.commit()
 
@@ -842,13 +847,13 @@ def test_current_year_hours_count_before_resolving_prior_carryover() -> None:
     assert current_result.required_hours == 32
     assert current_result.counted_hours == 8
     assert current_result.unmet_hours == 24
-    assert prior_carryover.remaining_hours == 24
+    assert prior_carryover.remaining_hours == 32
     projected = overlay_progress_with_recalculation(
         db, person, all_training_progress(db, person)
     )[2]
     assert projected["required_hours"] == 32
-    assert projected["carryover_hours"] == 24
-    assert projected["remaining_hours"] == 48
+    assert projected["carryover_hours"] == 32
+    assert projected["remaining_hours"] == 56
     db.close()
 
 
@@ -1066,6 +1071,27 @@ def test_type_i_absence_prosecutes_immediately_in_service_year_one() -> None:
     db.close()
 
 
+@pytest.mark.parametrize('type_i_first', [True, False])
+def test_prosecution_reason_and_absence_count_use_the_same_incident(type_i_first):
+    db = make_session()
+    person = Person(military_number='incident-count', name='동일 연차 복수 사유', branch='육군',
+                    rank='병장', service_year=1, mobilization_status='동원미지정')
+    db.add(person)
+    db.flush()
+    order = [('동원훈련Ⅰ형', 1), *[('동원훈련Ⅱ형', value) for value in (1, 2, 3)]]
+    if not type_i_first:
+        order = order[1:] + order[:1]
+    for kind, number in order:
+        db.add(Education(person_id=person.military_number, education_year=1, training_year=2025,
+                         training_type=kind, training_round=number, attendance_status='무단불참',
+                         training_hours=0, confirmed_by='reviewer'))
+    db.flush()
+    progress = training_progress(db, person, 1)
+    assert progress['prosecution_reason'] == ('동원훈련Ⅰ형 무단불참' if type_i_first else '동원훈련Ⅱ형 무단불참 3회')
+    assert progress['prosecution_absence_count'] == (1 if type_i_first else 3)
+    db.close()
+
+
 def test_approved_hold_excludes_linked_type_i_absence_from_prosecution() -> None:
     db = make_session()
     person = Person(
@@ -1197,7 +1223,7 @@ def test_type_ii_three_consecutive_round_absences_trigger_prosecution() -> None:
     progress = training_progress(db, person, 3)
 
     assert progress["prosecution_status"] == "고발대상자"
-    assert progress["prosecution_reason"] == "동원훈련Ⅱ형 3차 무단불참"
+    assert progress["prosecution_reason"] == "동원훈련Ⅱ형 무단불참 3회"
     db.close()
 
 
@@ -1257,7 +1283,7 @@ def test_absences_in_earlier_years_do_not_create_a_later_year_prosecution_trigge
 
 @pytest.mark.parametrize(
     "training_type",
-    ["동원훈련Ⅱ형", "기본훈련", "작계훈련(전·후반기)", "학생예비군"],
+    ["기본훈련", "작계훈련(전·후반기)", "학생예비군"],
 )
 def test_third_round_unexcused_absence_prosecutes_for_each_training_type(training_type: str) -> None:
     db = make_session()

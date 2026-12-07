@@ -498,3 +498,22 @@ def test_legacy_numbers_seed_counter_and_saved_common_snapshot_changes_only_on_e
     assert updated.json()['fields']['mobile_phone'] == '010-1231-2312'
     with Session(engine) as db:
         assert db.get(ProsecutionDocumentCounter, 2026).last_number == 100
+
+
+def test_initialized_counter_skips_saved_json_scan_and_allocation_rolls_back(environment, monkeypatch):
+    client, engine, _, payload, _ = environment
+    saved = client.post('/prosecution-documents', json=payload)
+    assert saved.status_code == 201
+
+    def forbidden_scan(*args, **kwargs):
+        raise AssertionError('initialized counter must not scan saved document JSON')
+
+    monkeypatch.setattr(prosecution_defaults, '_legacy_last_number', forbidden_scan)
+    with Session(engine) as db:
+        assert prosecution_defaults.document_defaults(db)['number'] == '2026-02호'
+        assert prosecution_defaults.allocate_document_number(db) == '2026-02호'
+        db.rollback()
+        assert prosecution_defaults.document_defaults(db)['number'] == '2026-02호'
+    following = client.post('/prosecution-documents', json={**payload, 'id': str(uuid4())})
+    assert following.status_code == 201
+    assert following.json()['fields']['number'] == '2026-02호'

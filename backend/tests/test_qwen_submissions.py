@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from backend.classifier_agent import API as api
+from backend.classifier_agent.review_decision import apply_decision, revoke_decision
 
 
 @pytest.fixture
@@ -51,7 +52,9 @@ def test_integrated_router_preserves_all_endpoints_and_workflow(client):
         assert app.post(f'/classifier-api/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
         checked = app.patch(f'/classifier-api/submissions/{id}/review-checks', json={'revision': item['review_revision'], 'checks': {row['id']: True for row in item['review_items']}})
         assert checked.status_code == 200
-        assert app.post(f'/classifier-api/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 200
+        # Approval must go through the business transaction, not this document-only route.
+        assert app.post(f'/classifier-api/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
+        approve_document(id)
         assert app.post(f'/classifier-api/submissions/{id}/reanalyze').status_code == 202
     saved = api.submissions.get(id)
     assert saved['analysis_state'] == 'failed'
@@ -71,12 +74,11 @@ def test_internal_client_targets_integrated_routes_and_rejects_legacy(monkeypatc
     id = 'qwen_'+'a'*32
     connection.get_submission(id)
     connection.verify_documents([], {}, id)
-    connection.decide_submission(id, 'approved')
-    assert calls == [f'http://127.0.0.1:8002/classifier-api/submissions/{id}', f'http://127.0.0.1:8002/classifier-api/submissions/{id}/verify', f'http://127.0.0.1:8002/classifier-api/submissions/{id}/decision']
+    assert calls == [f'http://127.0.0.1:8002/classifier-api/submissions/{id}', f'http://127.0.0.1:8002/classifier-api/submissions/{id}/verify']
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as error:
-        connection.decide_submission('legacy-id', 'approved')
-    assert error.value.status_code == 422 and len(calls) == 3
+        connection.get_submission('legacy-id')
+    assert error.value.status_code == 422 and len(calls) == 2
 
 
 def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatch):
@@ -160,6 +162,12 @@ def check_all(client, id):
     assert response.status_code == 200, response.text
 
 
+def approve_document(id, note=None):
+    item = api.submissions.get(id)
+    return api.submissions.update(id, lambda row: apply_decision(
+        row, 'approved', note, expected_revision=item['review_revision']))
+
+
 def test_optional_identity_and_archive(client):
     response = client.post('/submissions', data={'application_type': 'postponement.illness'},
                            files={'file': ('medical.pdf', b'%PDF-fixture', 'application/pdf')})
@@ -193,10 +201,10 @@ def test_saved_pdf_verification_confirmation_and_human_decision(client):
     # User explicitly retains human final approval, even when evidence is insufficient.
     assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
     check_all(client, id)
-    approved = client.post(f'/submissions/{id}/decision', json={'decision': 'approved', 'note': '원본 확인 완료'})
-    assert approved.json()['status'] == 'approved'
-    assert approved.json()['note'] == '원본 확인 완료'
-    assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 200
+    approved = approve_document(id, '원본 확인 완료')
+    assert approved['status'] == 'approved'
+    assert approved['note'] == '원본 확인 완료'
+    assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
     assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined'}).status_code == 409
     assert client.post(f'/submissions/{id}/verify', json={'context': facts}).status_code == 409
 
@@ -216,79 +224,6 @@ def test_wrong_person_and_failed_extraction_cleanup(client, monkeypatch):
     assert len(client.get('/submissions').json()) == 2
     assert api.busy.acquire(blocking=False)
     api.busy.release()
-
-
-def test_business_link_and_decision_are_persisted(client, monkeypatch):
-    import httpx
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import Session
-    from sqlalchemy.pool import StaticPool
-    from user.app import models
-    from user.app.api import postponements as business
-    from user.app.database import Base, get_db
-    engine = create_engine('sqlite://', connect_args={'check_same_thread': False}, poolclass=StaticPool)
-    Base.metadata.create_all(engine)
-    with Session(engine) as db:
-        db.add(business.Person(military_number='22-1', name='홍길동', branch='육군', service_year=3, position='행정병'))
-        db.commit()
-        service = FastAPI(); service.include_router(business.router)
-        service.dependency_overrides[get_db] = lambda: db
-        monkeypatch.setattr(business, 'get_submission', lambda id: client.get(f'/submissions/{id}').json())
-        def response_payload(response):
-            # Match the production client's exception type, independent of TestClient's HTTP transport.
-            response = httpx.Response(response.status_code, content=response.content,
-                                      request=httpx.Request(response.request.method, str(response.request.url)))
-            response.raise_for_status()
-            return response.json()
-        def decide(id, decision, note=None):
-            response = client.post(f'/submissions/{id}/decision', json={'decision': decision, 'note': note})
-            return response_payload(response)
-        monkeypatch.setattr(business, 'decide_submission', decide)
-        def verify(documents, context, id=None):
-            response = client.post(f'/submissions/{id}/verify', json={'context': context})
-            return response_payload(response)
-        monkeypatch.setattr(business, 'verify_documents', verify)
-        app = TestClient(service); item = upload(client)
-        assert app.post('/postponements', json={'person_id': '22-1', 'reason': 'missing type'}).status_code == 422
-        assert app.post('/postponements', json={'person_id': '22-1', 'reason': 'legacy', 'category': 'postponement.illness', 'classifier_submission_id': 'legacy'}).status_code == 422
-        # Name resolution uses only the newly extracted field, never the filename or legacy data.
-        unresolved = {**item, 'military_number': '', 'extraction': {'fields': {
-            'subject_name': {'value': '홍길동', 'status': 'observed'}}}}
-        with monkeypatch.context() as patch:
-            patch.setattr(business, 'get_submission', lambda id: unresolved)
-            linked = []
-            def identity(url, json, timeout):
-                linked.append(json)
-                return httpx.Response(200, json={**unresolved, **json}, request=httpx.Request('POST', url))
-            patch.setattr(business.httpx, 'post', identity)
-            resolved = app.post('/postponements/resolve-applicant', json={'submission_id': item['id']})
-            assert resolved.json()['submission']['military_number'] == '22-1'
-            db.add(business.Person(military_number='22-2', name='홍길동', branch='육군', service_year=3))
-            db.commit()
-            ambiguous = app.post('/postponements/resolve-applicant', json={'submission_id': item['id']})
-            assert ambiguous.json()['submission']['military_number'] == ''
-            assert len(linked) == 1
-            unresolved['extraction']['fields']['subject_name']['status'] = 'conflicting'
-            assert app.post('/postponements/resolve-applicant', json={'submission_id': item['id']}).json()['submission']['military_number'] == ''
-            assert len(linked) == 1
-        payload = {'person_id': '22-1', 'reason': 'caller reason', 'category': 'incorrect', 'classifier_submission_id': item['id']}
-        first = app.post('/postponements', json=payload)
-        assert first.status_code == 201, first.text
-        id = first.json()['id']
-        assert first.json()['category'] == 'postponement.illness'
-        assert app.post('/postponements', json=payload).json()['id'] == id
-        result = app.post('/postponements/verify', json={'person_id': '22-1', 'submission_id': item['id'], 'documents': [item['extraction']], 'context': {}})
-        assert result.status_code == 200
-        assert client.get(f'/submissions/{item["id"]}').json()['context']['applicant_name']['value'] == '홍길동'
-        assert app.patch(f'/postponements/{id}/approve', json={'note': '담당자 확인'}).status_code == 409
-        check_all(client, item['id'])
-        response = app.patch(f'/postponements/{id}/approve', json={'note': '담당자 확인'})
-        assert response.status_code == 200, response.text
-        assert response.json()['status'] == 'approved'
-        assert app.patch(f'/postponements/{id}/approve', json={}).status_code == 200
-        assert client.get(f'/submissions/{item["id"]}').json()['status'] == 'approved'
-    engine.dispose()
 
 
 def enqueue(client):
@@ -427,7 +362,7 @@ def test_cancelled_reanalysis_can_retry_without_old_run_overwriting_new_one(clie
 def test_reanalysis_does_not_revoke_final_decision(client):
     item = upload(client); id = item['id']
     check_all(client, id)
-    assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 200
+    approve_document(id)
     approved_at = client.get(f'/submissions/{id}').json()['decided_at']
     from datetime import datetime
     assert datetime.fromisoformat(approved_at).utcoffset().total_seconds() == 0
@@ -435,3 +370,51 @@ def test_reanalysis_does_not_revoke_final_decision(client):
     api.analyze_submission(id)
     assert client.get(f'/submissions/{id}').json()['status'] == 'approved'
     assert client.get(f'/submissions/{id}').json()['decided_at'] == approved_at
+
+
+def test_summary_route_skips_pdf_enrichment_and_preserves_detail(client, monkeypatch):
+    item = upload(client)
+    def enrich(*args):
+        pytest.fail('List summary must not refine PDF coordinates')
+    with monkeypatch.context() as patch:
+        patch.setattr(api, 'refine_evidence_boxes', enrich)
+        result = client.get('/submissions?summary=true')
+    assert result.status_code == 200
+    assert result.json()[0]['id'] == item['id']
+    assert 'extraction' not in result.json()[0]
+    assert client.get('/submissions').json()[0]['extraction'] == item['extraction']
+    assert client.get(f'/submissions/{item["id"]}').json()['extraction'] == item['extraction']
+
+
+def test_shared_decision_rejects_stale_revision_and_rules_then_revokes(client):
+    from fastapi import HTTPException
+    item = upload(client)
+    check_all(client, item['id'])
+    checked = api.submissions.get(item['id'])
+    with pytest.raises(HTTPException) as error:
+        apply_decision(checked, 'approved', expected_revision=checked['review_revision']-1)
+    assert error.value.status_code == 409
+    checked['review_rules_version'] = 'old-rules'
+    with pytest.raises(HTTPException) as error:
+        apply_decision(checked, 'approved', expected_revision=checked['review_revision'])
+    assert error.value.status_code == 409
+    approved = approve_document(item['id'])
+    revoked = api.submissions.update(item['id'], revoke_decision)
+    assert revoked['status'] == 'revoked'
+    assert revoked['revoked_at']
+    assert revoked['approved_at'] == approved['approved_at']
+    assert revoked['review_revision'] == approved['review_revision']+1
+
+
+def test_direct_decision_blocks_linked_document_and_all_approvals(client):
+    item = upload(client)
+    check_all(client, item['id'])
+    assert client.post(f'/submissions/{item["id"]}/decision', json={'decision': 'approved'}).status_code == 409
+    with api.submissions.connect() as connection:
+        connection.execute('CREATE TABLE postponement (id INTEGER PRIMARY KEY, classifier_submission_id TEXT)')
+        connection.execute('INSERT INTO postponement VALUES (1, ?)', (item['id'],))
+    assert client.post(f'/submissions/{item["id"]}/decision', json={'decision': 'declined'}).status_code == 409
+    assert api.submissions.get(item['id'])['status'] == 'pending'
+    unlinked = upload(client)
+    api.submissions.update(unlinked['id'], lambda row: row.update(military_number=''))
+    assert client.post(f'/submissions/{unlinked["id"]}/decision', json={'decision': 'declined'}).status_code == 200

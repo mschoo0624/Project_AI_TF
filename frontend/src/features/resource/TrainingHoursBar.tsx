@@ -116,6 +116,7 @@ export default function TrainingHoursBar({ summary, size, statusLabel, onActivat
       : summary.required_hours === 0 ? '올해 훈련 의무 없음'
         : `올해 ${summary.recognized_hours}/${summary.required_hours}시간 · 잔여 ${summary.unmet_required_hours}시간`
     const currentStatus = review ? 'NEEDS_REVIEW' : summary.required_hours === 0 ? '훈련 대상 아님'
+      : summary.training_status === '훈련 예정' ? '훈련 예정'
       : summary.unmet_required_hours > 0 ? '훈련 미이수' : '훈련 이수'
     const current = { ...summary, training_status: currentStatus }
     const content = <>
