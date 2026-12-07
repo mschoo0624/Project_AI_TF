@@ -17,7 +17,7 @@ from user.app.services.training import (
 
 
 def dashboard_counts(db: Session) -> dict[str, int]:
-    people = db.scalars(select(Person)).all()
+    people = list(db.scalars(select(Person)).all())
     inputs = load_training_inputs(db, people)
     badges = operational_statuses(db, people, inputs=inputs)
 

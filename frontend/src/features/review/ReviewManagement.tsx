@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import OperationalStatusBadges from '../resource/OperationalStatusBadges'
 import {
   fetchBootstrap, reviewReason,
   type Bootstrap, type Person, type QueueItem,
@@ -58,6 +59,7 @@ function PersonDetail({ person, onClose }: { person: Person; onClose: () => void
         </header>
         <div className="review-person-modal-body">
           <div className="review-person-summary"><ClassChip label={person.classification} />
+            <OperationalStatusBadges statuses={person.operational_statuses} />
             {person.rule_code && <span className="review-muted">{person.rule_code}</span>}
             <span className="review-muted">{person.resource_year}년차 · 동원지정 {person.mobilization_designated ? 'O' : 'X'}</span>
           </div>
@@ -118,7 +120,7 @@ function RosterView({ people, onSelect }: { people: Person[]; onSelect: (person:
           onChange={event => setInput(event.target.value)} placeholder="이름, 군번을 입력하세요." aria-label="성명 또는 군번 검색" /></label>
         <select value={classification} onChange={event => { setClassification(event.target.value); setPage(1) }} aria-label="분류">
           <option value="">전체 분류</option>
-          {['법규보류', '방침보류', '보류', '연기', '일반'].map(value => <option key={value}>{value}</option>)}
+          {['법규보류', '방침보류', '보류', '연기', '해당없음'].map(value => <option key={value}>{value}</option>)}
         </select>
         <label className="rm-roster-filter-check"><input type="checkbox" checked={onlyPending} onChange={event => { setOnlyPending(event.target.checked); setPage(1) }} /> 검토 대기만</label>
         <button type="submit" className="rm-btn rm-btn-primary">검색</button>
@@ -128,11 +130,13 @@ function RosterView({ people, onSelect }: { people: Person[]; onSelect: (person:
         <div className="rm-person-list-toolbar"><span>대상자를 선택하면 신청·처리 정보를 확인할 수 있습니다.</span><span className="rm-list-total">총 {filtered.length.toLocaleString('ko-KR')}명</span></div>
         <div className="rm-list-scroll"><table className="rm-person-table rm-managed-table">
           <colgroup>{[16, 12, 16, 8, 12, 18, 8, 10].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
-          <thead><tr>{['군번', '성명', '직업', '연차', '분류', '훈련', '시간', '검토'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+          <thead><tr>{['군번', '성명', '직업', '연차', '상태 / 검토 분류', '훈련', '시간', '검토'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody>{shown.map(person => <tr key={person.person_id} tabIndex={0}
             onClick={() => onSelect(person)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(person) } }}>
             <td title={person.person_id}>{person.person_id}</td><td className="rm-table-name" title={person.name}>{person.name}</td><td title={person.occupation ?? undefined}>{person.occupation ?? '—'}</td>
-            <td>{person.resource_year == null ? '—' : `${person.resource_year}년차`}</td><td><ClassChip label={person.classification} /></td>
+            <td>{person.resource_year == null ? '—' : `${person.resource_year}년차`}</td><td>
+              <OperationalStatusBadges statuses={person.operational_statuses} /><small>검토 분류: {person.classification}</small>
+            </td>
             <td title={person.training}>{person.training}</td><td>{person.total_hours == null ? '—' : `${person.total_hours}h`}</td>
             <td>{person.pending_count > 0 ? `대기 ${person.pending_count}` : '—'}</td>
           </tr>)}</tbody>

@@ -67,7 +67,7 @@ test('business applications without PDFs remain in the roster without inventing 
   const data = await api.fetchBootstrap()
   assert.equal(data.people.length, 1)
   assert.equal(data.people[0].name, person.name)
-  assert.equal(data.people[0].classification, '일반')
+  assert.equal(data.people[0].classification, '해당없음')
   assert.equal(data.people[0].pending_count, 1)
   assert.deepEqual(data.people[0].documents, [])
   assert.deepEqual(data.queue, [])

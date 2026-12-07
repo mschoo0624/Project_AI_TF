@@ -368,53 +368,20 @@ def init_db() -> None:
                 "UPDATE person SET position = '보충' WHERE position IS NULL"
             )
         )
-        connection.execute(
-            text(
-                "UPDATE person SET mobilization_status = '미지정' "
-                "WHERE mobilization_status IS NULL AND service_year <= 4"
-            )
-        )
-        connection.execute(
-            text(
-                "UPDATE person SET mobilization_status = '해당없음' "
-                "WHERE mobilization_status IS NULL AND service_year > 4"
-            )
-        )
-        connection.execute(
-            text(
-                "UPDATE person SET mobilization_status = '동원미지정' "
-                "WHERE service_year BETWEEN 1 AND 4 "
-                "AND mobilization_status NOT IN ("
-                "'지정', '동원지정', '미지정', '동원미지정', '학생', '학생예비군', "
-                "'보류', '일부보류', '훈련일부보류', 'designated', 'non_designated', "
-                "'student', 'partial_hold'"
-                ")"
-            )
-        )
-        connection.execute(
-            text(
-                """
-                INSERT OR IGNORE INTO annual_status (
-                    person_id, service_year, mobilization_status
-                )
-                SELECT military_number, service_year, mobilization_status
-                FROM person
-                WHERE service_year IS NOT NULL AND mobilization_status IS NOT NULL
-                """
-            )
-        )
         # Repair only the known example/legacy hierarchy. Existing user-created
         # units elsewhere in the tree must not be silently deleted or moved.
         _ensure_squad_based_hierarchy(connection)
 
 
 def _ensure_squad_based_hierarchy(connection) -> None:
-    """One-time correction: 11 per squad; remove the old parked starter squads.
+    """Initialize squad capacities and remove the old parked starter squads.
 
     This runs in init_db's transaction. People remain in the database; anyone
     assigned to the obsolete starter squads becomes unassigned. Assignment
     rows referring to deleted squads are removed to keep foreign keys valid.
     """
+    from user.app.models.squad import DEFAULT_SQUAD_CAPACITY
+
     roots = connection.execute(text("""
         SELECT id, name FROM organization_node WHERE kind = 'root' ORDER BY id
     """)).mappings().all()
@@ -471,6 +438,23 @@ def _ensure_squad_based_hierarchy(connection) -> None:
         ):
             obsolete_ids = set(range(1, 21))
 
+    if obsolete_ids:
+        from sqlalchemy import select
+        from sqlalchemy.orm import Session
+        from user.app.models.formation_designation import FormationDesignation
+        from user.app.models.person import Person
+        from user.app.services.formation_designation import restore_on_release
+
+        with Session(bind=connection, autoflush=False) as db:
+            people = list(db.scalars(
+                select(Person).join(FormationDesignation).where(Person.squad_id.in_(obsolete_ids))
+            ))
+            for person in people:
+                previous_squad = person.squad_id
+                person.squad_id = None
+                restore_on_release(db, person, previous_squad, actor_label="system: hierarchy migration")
+            db.commit()
+
     for squad_id in sorted(obsolete_ids):
         connection.execute(text('UPDATE person SET squad_id = NULL WHERE squad_id = :sid'), {'sid': squad_id})
         connection.execute(text('DELETE FROM assignment WHERE squad_id = :sid'), {'sid': squad_id})
@@ -506,11 +490,14 @@ def _ensure_squad_based_hierarchy(connection) -> None:
                 connection.execute(text("""
                     INSERT INTO organization_node
                         (parent_id, kind, name, squad_id, planned_strength)
-                    VALUES (:parent, 'squad', :name, :squad, 11)
-                """), {'parent': platoon_id, 'name': f'{squad_number}분대', 'squad': squad_id})
+                    VALUES (:parent, 'squad', :name, :squad, :capacity)
+                """), {'parent': platoon_id, 'name': f'{squad_number}분대', 'squad': squad_id,
+                       'capacity': DEFAULT_SQUAD_CAPACITY})
     # Quota belongs to a squad. Platoon/root quotas are derived, not stored
     # independently, so a newly added or removed squad changes the total.
-    connection.execute(text("UPDATE organization_node SET planned_strength = 11 WHERE kind = 'squad'"))
+    connection.execute(text("""UPDATE organization_node SET planned_strength = :capacity
+                               WHERE kind = 'squad' AND planned_strength IS NULL"""),
+                       {"capacity": DEFAULT_SQUAD_CAPACITY})
     connection.execute(text("UPDATE organization_node SET planned_strength = NULL WHERE kind != 'squad'"))
 
 

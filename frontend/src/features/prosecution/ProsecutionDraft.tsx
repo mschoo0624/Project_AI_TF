@@ -29,7 +29,7 @@ export default function ProsecutionDraft({ draft, active, onShowTargets }: { dra
       <section className="prosecution-draft-editor" aria-label="고발장 입력">
         {!saved && loading && <p role="status">선택한 대상자의 인원·훈련 정보를 불러오는 중…</p>}
         {sources && !saved && <>
-          <p>{sources.reasons.join(' / ') || '현재 고발대상자로 분류되지 않은 인원입니다.'}</p>
+          <p>{sources.reasons.join(' / ') || '현재 고발 검토 대상으로 분류되지 않은 인원입니다.'}</p>
           <fieldset><legend>초안에 포함할 훈련</legend>
             {!sources.records.length && <p>자동 작성에 사용할 확정된 과거 무단불참 기록이 없습니다.</p>}
             {sources.records.map(record => <label className="prosecution-training-choice" key={record.id}>

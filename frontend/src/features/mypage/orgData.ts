@@ -15,8 +15,8 @@ export const UNITS: UnitInfo[] = [
   { code: '3101', name: '31사단 예비군 감사실', kind: 'audit' },
   // 동대 코드는 임시 값입니다.
   { code: '310101', name: '31사단 503보병여단 삼각동대', kind: 'dongdae', parentCode: '3101' },
-  { code: '310102', name: '31사단 503보병여단 한강동대', kind: 'dongdae', parentCode: '3101' },
-  { code: '310103', name: '31사단 503보병여단 송정동대', kind: 'dongdae', parentCode: '3101' },
+  { code: '310102', name: '31사단 503보병여단 오치1동대', kind: 'dongdae', parentCode: '3101' },
+  { code: '310103', name: '31사단 503보병여단 오치2동대', kind: 'dongdae', parentCode: '3101' },
 ]
 
 /** 동대 목록 표에 쓰는 임시 요약 정보 (동대 코드 기준) */
@@ -30,8 +30,8 @@ export type DongdaeInfo = {
 }
 export const DONGDAE_INFO: Record<string, DongdaeInfo> = {
   '310101': { shortName: '삼각동대', commander: '대위 김민준', reservistCount: 3, lastLogDate: '2026.11.24', overdueDays: 0 },
-  '310102': { shortName: '한강동대', commander: '소령 박지훈', reservistCount: 4, lastLogDate: '2026.11.23', overdueDays: 0 },
-  '310103': { shortName: '송정동대', commander: '대위 최수아', reservistCount: 3, lastLogDate: '2026.11.19', overdueDays: 3 },
+  '310102': { shortName: '오치1동대', commander: '소령 박지훈', reservistCount: 4, lastLogDate: '2026.11.23', overdueDays: 0 },
+  '310103': { shortName: '오치2동대', commander: '대위 최수아', reservistCount: 3, lastLogDate: '2026.11.19', overdueDays: 3 },
 }
 
 /** 부대코드 → 소속 이름. 매핑이 없으면 코드를 그대로 돌려줍니다. */

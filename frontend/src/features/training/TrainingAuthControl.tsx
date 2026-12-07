@@ -1,6 +1,7 @@
+import { requestLogout } from './logout'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { apiBase, authenticatedFetch, clearAuth, readAuth, storeAuth } from './auth'
+import { apiBase, authenticatedFetch, readAuth, storeAuth } from './auth'
 import type { AuthUser } from './auth'
 import ministryLogo from '../../assets/국방부 마크_컬러본.png'
 import './TrainingAuthControl.css'
@@ -170,8 +171,7 @@ export default function TrainingAuthControl() {
   }
 
   const logout = async () => {
-    try { await authenticatedFetch(`${apiBase()}/auth/logout`, { method: 'POST' }) }
-    finally { clearAuth(); setOpen(false) }
+    await requestLogout(() => setOpen(false))
   }
 
   const createUser = async (event: FormEvent<HTMLFormElement>) => {

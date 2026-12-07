@@ -60,6 +60,8 @@ _ROUTES = [
     ('POST', r'/squads/assignments/auto', 'assignment', 'auto', '전체 자동 편성'),
     ('POST', r'/organization/(?P<id>\d+)/release-members', 'assignment', 'release', '편성 해제'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill', 'assignment', 'auto_fill', '빈자리 자동 편성'),
+    ('POST', r'/organization/(?P<id>\d+)/auto-fill/confirm', 'assignment', 'auto_fill_confirm', '빈자리 자동 편성 확정'),
+    ('POST', r'/organization/(?P<id>\d+)/auto-fill/undo', 'assignment', 'auto_fill_undo', '자동 편성 되돌리기'),
     ('POST', r'/copilot/apply', 'assignment', 'copilot_apply', '챗봇 제안 실행'),
     ('POST', r'/copilot/undo/(?P<id>[^/]+)', 'assignment', 'copilot_undo', '챗봇 편성 변경 되돌리기'),
     ('POST', r'/organization', 'organization', 'create', '편제 추가'),

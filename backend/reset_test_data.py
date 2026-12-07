@@ -17,6 +17,7 @@ from user.app import models  # noqa: F401
 from user.app.database import Base, main_db_path
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.assignment import Assignment
+from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
@@ -30,6 +31,8 @@ from user.app.schemas.transfer_intake import TransferIntakeCreate
 from user.app.services import travel, travel_tasks
 from user.app.services.auth import hash_password
 from user.app.services.person_status import operational_statuses
+from user.app.services.assignment import reconcile_assignment_eligibility
+from user.app.services.specialties import demo_specialty
 from user.app.services.training import training_plan
 from user.app.services.training_recalculation import _today_korea, recalculate_person
 
@@ -72,6 +75,13 @@ def _plan(person: Person, year: int) -> list[dict[str, int | str]]:
     return training_plan(year, person.mobilization_status, person.branch, person.rank, person.position)
 
 
+def _test_rank(number: int, rank: str) -> str:
+    scenario, variant = divmod(number - 1, 5)
+    if variant == 4 and (scenario <= 14 or scenario in {16, 20, 22, 23}):
+        return "병장"
+    return rank
+
+
 def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                  actor: User, today: date) -> Person:
     number = scenario * 5 + variant + 1
@@ -87,13 +97,16 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
     mobilization = "동원지정" if scenario == 6 else "동원미지정"
     if scenario in {17, 18}:
         mobilization = "학생예비군"
+    branch = ("육군", "해군", "공군", "해병대", "육군")[variant]
+    specialty = demo_specialty(number, branch)
+    rank = _test_rank(number, ("병장", "병장", "병장", "중사", "대위")[variant])
     person = Person(
         military_number=f"TEST-{number:04d}", name=f"가상{SCENARIOS[scenario]}{variant + 1}",
-        branch=("육군", "해군", "공군", "해병대", "육군")[variant],
-        rank=("병장", "병장", "병장", "중사", "대위")[variant],
-        unit="가상동대A" if variant < 3 else "가상동대B", specialty=("행정", "통신", "의무", "운전", "보급")[variant],
+        branch=branch,
+        rank=rank,
+        unit="가상동대A" if variant < 3 else "가상동대B", specialty=specialty.code,
         origin_type="현역", service_year=year, discharge_date=date(today.year - year, 1, 1),
-        position="소총수", status="active", mobilization_status=mobilization,
+        position=specialty.position, status="active", mobilization_status=mobilization,
         registration_type="신규" if scenario == 0 else "예비군 전입",
     )
     if scenario == 22:
@@ -102,8 +115,6 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
         person.status = "on_leave"
     elif scenario == 0 and variant == 4:
         person.status = "inactive"
-    if scenario in {2, 3, 4, 8, 13, 17}:
-        person.squad_id = squads[variant].id
     db.add(person)
     db.flush()
     if person.squad_id is not None:
@@ -261,6 +272,53 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
     }
 
 
+def update_test_specialties(db: Session) -> dict[str, object]:
+    """Update only fixture formation fields; do not reset users or linked business history."""
+    people = [db.get(Person, f"TEST-{number:04d}") for number in range(1, 121)]
+    if any(person is None for person in people):
+        raise RuntimeError("All TEST-0001 through TEST-0120 must exist. No data was updated.")
+    categories: Counter[str] = Counter()
+    positions: set[str] = set()
+    codes: set[str] = set()
+    for number, person in enumerate(people, 1):
+        if person is None:
+            raise RuntimeError("Test person disappeared during update.")
+        specialty = demo_specialty(number, person.branch)
+        before = {"position": person.position, "specialty": person.specialty, "rank": person.rank}
+        person.position, person.specialty = specialty.position, specialty.code
+        person.rank = _test_rank(number, person.rank)
+        categories[specialty.category] += 1
+        positions.add(specialty.position)
+        codes.add(specialty.code)
+        after = {"position": person.position, "specialty": person.specialty, "rank": person.rank}
+        if before != after:
+            db.add(AuditLog(
+                action="test_data.specialties", table_name="person", entity_key=person.military_number,
+                actor_label="test_data_update", before_data=json.dumps(before, ensure_ascii=False),
+                after_data=json.dumps(after, ensure_ascii=False),
+            ))
+    fixture_numbers = {person.military_number for person in people if person is not None}
+    fixture_intakes = {f"INTAKE-{number:04d}": number + 5 for number in range(1, 4)}
+    for intake in db.scalars(select(TransferIntake)):
+        if intake.military_number not in fixture_numbers and intake.military_number not in fixture_intakes:
+            continue
+        details = dict(intake.person_details)
+        person = db.get(Person, intake.military_number)
+        if person is not None:
+            details.update(position=person.position, specialty=person.specialty, rank=person.rank)
+        else:
+            number = fixture_intakes[intake.military_number]
+            specialty = demo_specialty(number, details["branch"])
+            details.update(position=specialty.position, specialty=specialty.code,
+                           rank=_test_rank(number, details["rank"]))
+        intake.person_details = details
+    db.flush()
+    if db.execute(text("PRAGMA foreign_key_check")).all():
+        raise RuntimeError("Foreign-key verification failed; roll back the update.")
+    return {"updated_reservists": 120, "positions": len(positions), "specialties": len(codes),
+            "categories": dict(categories), "test_data_prefix": "TEST-"}
+
+
 def backup_database(path: Path) -> Path:
     destination = path.parent / "db_backups" / datetime.now().strftime("%Y%m%d-%H%M%S-%f-pre-test-reset") / path.name
     destination.parent.mkdir(parents=True, exist_ok=False)
@@ -275,10 +333,13 @@ def backup_database(path: Path) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=main_db_path())
-    parser.add_argument("--confirm-reset", action="store_true", help="Delete ALL accounts, personnel and linked history")
+    actions = parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--confirm-reset", action="store_true", help="Delete ALL accounts, personnel and linked history")
+    actions.add_argument("--update-specialties-only", action="store_true",
+                         help="Back up and update TEST-0001..0120 formation fields only; retain accounts/history")
+    actions.add_argument("--reconcile-assignments", action="store_true",
+                         help="Back up and release ineligible or mixed-position squad memberships; retain designation/history")
     args = parser.parse_args()
-    if not args.confirm_reset:
-        parser.error("--confirm-reset is required. Stop backend writers first. Original PDF files are not deleted.")
     path = args.db.resolve()
     if not path.is_file():
         parser.error(f"Existing initialized database required: {path}")
@@ -291,7 +352,12 @@ def main() -> None:
             connection.commit()
             connection.exec_driver_sql("BEGIN EXCLUSIVE")
             with Session(bind=connection) as db:
-                result = reset_test_data(db, _today_korea())
+                if args.update_specialties_only:
+                    result = update_test_specialties(db)
+                elif args.reconcile_assignments:
+                    result = reconcile_assignment_eligibility(db, actor_label="formation rule migration")
+                else:
+                    result = reset_test_data(db, _today_korea())
                 db.commit()
             connection.commit()
         print(json.dumps(result, ensure_ascii=False, indent=2))

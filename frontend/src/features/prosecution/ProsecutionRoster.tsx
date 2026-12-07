@@ -34,22 +34,22 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
   const offset = (page - 1) * PAGE_SIZE
   const columns = isTargets ? targetColumns : reviewColumns
   const branches = [...new Set([...targets, ...reviewTargets].map(person => person.branch))].sort()
-  const title = isTargets ? '고발대상자 목록' : '훈련 미이수 검토'
+  const title = isTargets ? '고발 검토 대상 목록' : '훈련 미이수 검토'
   const applyFilters = (next: typeof filters) => { setFilters(next); setPages({ targets: 1, training: 1 }) }
   const targetCount = (value: number) => targetsQuery.loading || targetsQuery.error ? '—' : count(value)
 
   return <main className="rm-roster-layout rm-managed-roster rm-prosecution-roster" aria-busy={targetsQuery.loading || reviewQuery.loading}>
     <div className="rm-roster-main">
-      <RosterHeading>고발대상자 관리</RosterHeading>
+      <RosterHeading>고발 검토 대상 관리</RosterHeading>
       <RosterSummary metrics={[
-        { label: '고발대상자', value: targetCount(targets.length), description: '고발 요건 확인 인원', color: 'blue' },
+        { label: '고발 검토 대상', value: targetCount(targets.length), description: '고발 요건 검토 인원; 확정 고발 아님', color: 'blue' },
         { label: '미이수 검토', value: reviewQuery.loading || reviewQuery.error ? '—' : count(reviewTargets.length), description: '잔여시간 확인 대상', color: 'orange' },
         { label: '분대 편성', value: targetCount(targets.filter(person => person.squad_id != null).length), description: '소속 분대가 있는 대상자', color: 'blue' },
         { label: '미편성', value: targetCount(targets.filter(person => person.squad_id == null).length), description: '소속 분대가 없는 대상자', color: 'orange' },
       ]} />
       <form className="rm-search-controls" onSubmit={event => { event.preventDefault(); applyFilters({ search, branch }) }}>
         <label className="rm-query-input"><span aria-hidden="true">⌕</span>
-          <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="이름, 군번을 입력하세요." aria-label="고발대상자 성명 또는 군번 검색" />
+          <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="이름, 군번을 입력하세요." aria-label="고발 검토 대상 성명 또는 군번 검색" />
         </label>
         <select value={branch} onChange={event => setBranch(event.target.value)} aria-label="군별">
           <option value="">전체 군별</option>{branches.map(value => <option key={value}>{value}</option>)}
@@ -59,11 +59,11 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
       </form>
       <section className={`rm-person-list rm-prosecution-list-panel${isTargets ? '' : ' rm-prosecution-training-review'}`} aria-label={title} aria-busy={loading}>
         <nav className="rm-group-tabs" aria-label="대상자 목록 구분">
-          {([['targets', '고발대상자'], ['training', '훈련 미이수 검토']] as const).map(([id, label]) =>
+          {([['targets', '고발 검토 대상'], ['training', '훈련 미이수 검토']] as const).map(([id, label]) =>
             <button key={id} type="button" aria-current={list === id ? 'page' : undefined} className={list === id ? 'is-active' : ''} onClick={() => setList(id)}>{label}</button>)}
         </nav>
         <div className="rm-person-list-toolbar">
-          <span>{isTargets ? '대상자를 선택하면 훈련 이력을 확인할 수 있습니다.' : '잔여시간 확인 목록이며 고발대상자 판정과 별도입니다.'}</span>
+          <span>{isTargets ? '검토용 표시이며 확정 고발이 아닙니다. 대상자를 선택하면 훈련 이력을 확인할 수 있습니다.' : '잔여시간 확인 목록이며 고발 검토 대상 판정과 별도입니다.'}</span>
           <span className="rm-list-total">총 {count(total)}</span>
         </div>
         <div className="rm-list-scroll">
@@ -92,7 +92,7 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
           </table>
           {loading ? <p className="rm-list-message">목록을 불러오는 중입니다…</p>
             : error ? <p role="alert" className="rm-org-error">{error}</p>
-              : !total && <p className="rm-list-message">{term || filters.branch ? '검색 결과가 없습니다.' : isTargets ? '현재 고발대상자가 없습니다.' : '검토할 미이수 훈련이 없습니다.'}</p>}
+              : !total && <p className="rm-list-message">{term || filters.branch ? '검색 결과가 없습니다.' : isTargets ? '현재 고발 검토 대상이 없습니다.' : '검토할 미이수 훈련이 없습니다.'}</p>}
         </div>
         <RosterPagination total={total} page={page} pageSize={PAGE_SIZE} onPageChange={value => setPages(current => ({ ...current, [list]: value }))} label={`${title} 페이지`} />
       </section>

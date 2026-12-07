@@ -8,8 +8,9 @@ from user.app.models.person import Person
 from user.app.services.assignment import BRANCHES, POSITION_SPECIALTIES
 from user.app.services.training import apply_mobilization_status_change
 from user.app.services.training_recalculation import recalculate_person
+from user.app.services.specialties import SPECIALTY_CATALOG, catalog_options
 
-STATUSES = {"active": "복무 중", "on_leave": "휴가 중", "inactive": "비활성"}
+STATUSES = {"active": "활성", "on_leave": "휴가 중", "inactive": "비활성"}
 MOBILIZATION = ["동원지정", "동원미지정", "학생예비군", "일부보류", "해당없음"]
 
 
@@ -23,7 +24,9 @@ def profile_options():
     return {"branches": list(BRANCHES), "statuses": STATUSES,
             "mobilization_statuses": MOBILIZATION,
             "specialties": {position: list(primary + similar)
-                            for position, (primary, similar) in POSITION_SPECIALTIES.items()}}
+                            for position, (primary, similar) in POSITION_SPECIALTIES.items()},
+            "specialty_catalog": catalog_options(),
+            "specialty_catalog_notice": "테스트/참고 기준표: 제공된 육군 표와 기존 앱 코드. 현행 공식 분류·자격 인증 자료가 아닙니다."}
 
 
 def save_profile(
@@ -33,7 +36,7 @@ def save_profile(
     values = {key: value.strip() if isinstance(value, str) else value for key, value in values.items()}
     errors = {}
     number = values["military_number"]
-    if not number or len(number) > 50 or not re.fullmatch(r"[0-9-]+", number):
+    if not number or len(number) > 50 or (number != person.military_number and not re.fullmatch(r"[0-9-]+", number)):
         errors["military_number"] = "군번은 숫자와 하이픈으로 1~50자 입력하세요."
     elif number != person.military_number and db.get(Person, number) is not None:
         errors["military_number"] = "이미 등록된 군번입니다. 다른 사람과 중복될 수 없습니다."
@@ -57,6 +60,9 @@ def save_profile(
         errors["specialty"] = "등록된 주특기 번호가 아닙니다. 주특기 기준표를 확인하세요."
     elif values["position"] not in matching:
         errors["position"] = f"입력한 주특기에 맞는 직책은 {', '.join(matching)}입니다."
+    specialty = SPECIALTY_CATALOG.get(code)
+    if specialty and specialty.branch is not None and values["branch"] != specialty.branch:
+        errors["specialty"] = f"이 참고 주특기는 {specialty.branch} 기준표에만 등록되어 있습니다."
     if errors:
         raise ProfileError(errors)
 
@@ -89,7 +95,8 @@ def save_profile(
         if "callup_release_date" in values:
             person.callup_release_date = values["callup_release_date"]
         if mobilization != (person.mobilization_status or ""):
-            apply_mobilization_status_change(db, person, mobilization)
+            apply_mobilization_status_change(db, person, mobilization,
+                                             actor_user_id=actor_user_id, actor_label=actor)
         recalculate_person(
             db, person.military_number, 1, "status_change", actor,
             actor_user_id=actor_user_id,

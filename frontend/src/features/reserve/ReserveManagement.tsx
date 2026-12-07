@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Dispatch, SetStateAction, ReactNode } from 'react'
+import { authenticatedFetch } from '../training/auth'
 import './ReserveManagement.css'
 
 type DetailTab = 'profile' | 'progress' | 'records'
@@ -263,7 +264,7 @@ function ReserveManagement() {
 
   const confirmNewArrival = async (squadId: number) => {
     if (!newArrival) return
-    const r = await fetch(`${API_BASE}/squads/assignments/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assignments: [{ person_id: newArrival.person.military_number, squad_id: squadId }] }) })
+    const r = await authenticatedFetch(`${API_BASE}/squads/assignments/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assignments: [{ person_id: newArrival.person.military_number, squad_id: squadId }] }) })
     if (!r.ok) return setCreatePersonError(await responseError(r, '분대 배정에 실패했습니다.'))
     setNewArrival(null); setRefreshKey(k => k + 1)
   }

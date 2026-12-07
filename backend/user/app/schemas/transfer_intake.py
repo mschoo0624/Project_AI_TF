@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from user.app.schemas.person import PersonBase
+from user.app.schemas.person import OperationalStatus, PersonBase
 
 
 class TransferPersonDetails(PersonBase):
@@ -62,5 +62,6 @@ class TransferIntakeRead(BaseModel):
 	carryovers: list[TransferCarryover] = Field(default_factory=list)
 	status: Literal["pending", "confirmed", "rejected"]
 	assigned_squad_id: int | None = None
+	operational_statuses: list[OperationalStatus] = Field(default_factory=list)
 	submitted_at: datetime
 	reviewed_at: datetime | None = None

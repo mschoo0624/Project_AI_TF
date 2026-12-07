@@ -15,15 +15,15 @@ from sqlalchemy.orm import Session
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
+from user.app.models.formation_history_status import FormationHistoryStatus
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.training_schedule import TrainingSession
-from user.app.services.assignment import personnel_category
+from user.app.services.assignment import DESIGNATED, personnel_category
 
 if TYPE_CHECKING:
     from user.app.services.training_recalculation import RecalculatedTrainingInputs
 
-DESIGNATED = {"지정", "동원지정", "designated"}
 NON_DESIGNATED = {"미지정", "동원미지정", "non_designated"}
 STUDENT = {"학생", "학생예비군", "student"}
 # 동원훈련Ⅰ형: 총 28시간(입영). 동원훈련Ⅱ형: 병 일반 32시간, 공군·간부 28시간.
@@ -70,6 +70,7 @@ class TrainingInputs:
     """Source rows shared within one calculation, never cached across requests."""
 
     annual: dict[int, AnnualStatus] = field(default_factory=dict)
+    formation_history: dict[int, str | None] = field(default_factory=dict)
     records: list[Education] = field(default_factory=list)
     records_by_year: dict[int, list[Education]] = field(default_factory=dict)
     approved: list[Postponement] = field(default_factory=list)
@@ -89,6 +90,8 @@ def load_training_inputs(db: Session, people: list[Person]) -> dict[str, Trainin
     ids = list(inputs)
     for row in db.scalars(select(AnnualStatus).where(AnnualStatus.person_id.in_(ids))):
         inputs[row.person_id].annual[row.service_year] = row
+    for row in db.scalars(select(FormationHistoryStatus).where(FormationHistoryStatus.person_id.in_(ids))):
+        inputs[row.person_id].formation_history[row.service_year] = row.mobilization_status
     for row in db.scalars(select(Education).where(Education.person_id.in_(ids)).order_by(
         Education.education_year, Education.training_year, Education.training_round, Education.id
     )):
@@ -335,14 +338,16 @@ def mobilization_status_for_year(
     """Return the recorded annual status without inferring it from assignment."""
     if inputs is not None:
         row = inputs.annual.get(service_year)
-        return row.mobilization_status if row is not None and row.mobilization_status is not None else person.mobilization_status
-    annual_status = db.scalar(
-        select(AnnualStatus.mobilization_status).where(
-            AnnualStatus.person_id == person.military_number,
-            AnnualStatus.service_year == service_year,
-        )
-    )
-    return annual_status if annual_status is not None else person.mobilization_status
+        if row is not None:
+            return row.mobilization_status
+        if service_year in inputs.formation_history:
+            return inputs.formation_history[service_year]
+        return person.mobilization_status
+    annual = db.get(AnnualStatus, (person.military_number, service_year))
+    if annual is not None:
+        return annual.mobilization_status
+    historical = db.get(FormationHistoryStatus, (person.military_number, service_year))
+    return historical.mobilization_status if historical is not None else person.mobilization_status
 
 
 def reconcile_due_training_absences(
@@ -426,7 +431,10 @@ def officer_type_ii_makeup_required(
     return escalated_attempts >= 2
 
 
-def apply_mobilization_status_change(db: Session, person: Person, new_status: str) -> None:
+def apply_mobilization_status_change(
+    db: Session, person: Person, new_status: str, *,
+    actor_user_id: int | None = None, actor_label: str = "system: designation change",
+) -> None:
     """Change mobilization status starting the current service year only.
 
     Years already reached (0..current year - 1) keep whatever status was in
@@ -444,9 +452,13 @@ def apply_mobilization_status_change(db: Session, person: Person, new_status: st
             select(AnnualStatus).where(AnnualStatus.person_id == person.military_number)
         ).all()
     }
+    preserved_years = set(db.scalars(
+        select(FormationHistoryStatus.service_year).where(
+            FormationHistoryStatus.person_id == person.military_number)
+    ))
 
     for year in range(0, current_year):
-        if year not in existing:
+        if year not in existing and year not in preserved_years:
             db.add(
                 AnnualStatus(
                     person_id=person.military_number,
@@ -469,6 +481,9 @@ def apply_mobilization_status_change(db: Session, person: Person, new_status: st
             row.mobilization_status = new_status
 
     person.mobilization_status = new_status
+    from user.app.services.assignment import reconcile_assignment_eligibility
+    reconcile_assignment_eligibility(db, [person], actor_user_id=actor_user_id,
+                                    actor_label=actor_label)
 
 
 def consecutive_unexcused_absences(

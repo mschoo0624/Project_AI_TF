@@ -16,6 +16,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import Squad
 from user.app.models.training_recalculation import TrainingCarryover, TrainingYearResult
+from user.app.models.user import User
 from user.app.services.training import all_training_progress
 from user.app.services.training_summary import current_year_hours
 
@@ -31,13 +32,14 @@ def make_session() -> Session:
 def add_person(db: Session, number: str, rank: str = "병장", squad_id: int | None = None, branch: str = "육군",
 		service_year: int = 5, status: str = "active", name: str | None = None) -> Person:
 	person = Person(military_number=number, name=name or number, branch=branch, rank=rank, service_year=service_year,
-		position="소총수", mobilization_status="동원지정" if squad_id else "동원미지정", status=status, squad_id=squad_id)
+		position="소총수", mobilization_status="동원지정", status=status, squad_id=squad_id)
 	db.add(person)
 	return person
 
 
 def seed(db: Session) -> None:
 	"""1소대(1·2분대), 2소대(1분대). 분대 정원 11명."""
+	db.add(User(id=1, username="scheduler", password_hash="unused", unit_code="TEST", position="test"))
 	db.add_all([Squad(id=1, name="1분대"), Squad(id=2, name="2분대"), Squad(id=3, name="1분대")])
 	db.add_all([
 		OrganizationNode(id=1, kind="root", name="전투편성"),
@@ -99,7 +101,7 @@ def test_release_zero_year_then_apply_records_change() -> None:
 		person_ids=[item.person_id for item in response.proposal.assignments]), db)
 	assert result.message == "2명의 편성을 해제했습니다."
 	assert db.get(Person, "0-1").squad_id is None
-	assert db.get(Person, "0-1").mobilization_status == "동원미지정"
+	assert db.get(Person, "0-1").mobilization_status == "동원지정"
 	assert db.get(Person, "5-1").squad_id == 1
 	log = db.scalars(select(AuditLog).where(AuditLog.trace_id.is_not(None))).one()  # 권한 감사 기록(organization.*)은 따로 남는다
 	assert (log.action, log.source, log.trace_id, log.summary) == ("release", "copilot", response.trace_id, "편성 해제 2명")
@@ -147,11 +149,12 @@ def test_move_out_of_mixed_squad_avoiding_platoon() -> None:
 	assert db.get(Person, "wrong").squad_id == 1  # 제안만, 저장 안 함
 
 	result = apply(ApplyRequest(kind="move", trace_id=response.trace_id,
-		assignments=[{"person_id": "wrong", "squad_id": 3}]), db)
+		assignments=[{"person_id": "wrong", "squad_id": 3}]), db, actor=db.get(User, 1))
 	assert "옮겼습니다" in result.message
 	assert db.get(Person, "wrong").squad_id == 3
-	log = db.scalars(select(AuditLog)).one()
+	log = db.scalars(select(AuditLog).where(AuditLog.trace_id.is_not(None))).one()
 	assert (log.action, log.source) == ("move", "copilot")
+	assert db.scalar(select(AuditLog.user_id).where(AuditLog.action == "assignment.move")) == 1
 
 
 def test_move_without_room_explains_and_keeps_squad() -> None:
@@ -180,7 +183,7 @@ def test_apply_move_rejects_full_or_mixed_target() -> None:
 	add_person(db, "navy", squad_id=2, branch="해군")
 	db.commit()
 	with pytest.raises(HTTPException):
-		apply(ApplyRequest(kind="move", assignments=[{"person_id": "wrong", "squad_id": 2}]), db)
+		apply(ApplyRequest(kind="move", assignments=[{"person_id": "wrong", "squad_id": 2}]), db, actor=db.get(User, 1))
 	assert db.get(Person, "wrong").squad_id == 1
 
 
@@ -234,7 +237,7 @@ def test_data_check_finds_wrong_assignments_and_mixed_squads() -> None:
 
 	message = ask(db, "이상 데이터 점검해줘").message
 	assert "편성 대상이 아닌데 편성됨 1명" in message
-	assert "1소대 2분대: 육군 병사, 해군 병사" in message
+	assert "1소대 2분대: 육군 병사 소총수, 해군 병사 소총수" in message
 
 
 # ---------------------------------------------------------------- 교육·현황·개인
@@ -305,7 +308,7 @@ def test_training_summary_uses_saved_credits_carryover_and_constant_queries() ->
 			assert len(result) == count
 			for item in result.values():
 				assert (item.required, item.completed, item.credited, item.carryover, item.remaining) == (8, 2, 3, 4, 7)
-		assert counts[0] == counts[1] == 6
+		assert counts[0] == counts[1] == 7
 	finally:
 		event.remove(db.bind, "before_cursor_execute", count_queries)
 	row = db.scalar(select(TrainingYearResult).where(TrainingYearResult.person_id == "saved-0"))

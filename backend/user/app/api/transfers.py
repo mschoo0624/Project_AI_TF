@@ -23,9 +23,12 @@ from user.app.schemas.transfer_intake import (
 )
 from user.app.services.assignment import (
 	confirm_assignment_selections,
+	eligible_assignment_people,
 	recommend_squads_for_person,
 )
 from user.app.services.auth import require_approver, require_scheduler, require_viewer
+from user.app.schemas.person import OperationalStatus
+from user.app.services.person_status import operational_statuses, transfer_review_warning
 from user.app.services.training import (
 	NON_DESIGNATED_OR_UNSET,
 	TYPE_II_TRAINING_NAMES,
@@ -39,12 +42,24 @@ from user.app.services.training_recalculation import recalculate_person
 router = APIRouter(prefix="/transfers", tags=["transfers"])
 
 
+@router.get("/{transfer_id}/assignment-review-warning", dependencies=[Depends(require_viewer)])
+def pending_assignment_review_warning(transfer_id: int, db: Session = Depends(get_db)) -> dict[str, bool]:
+	transfer = db.get(TransferIntake, transfer_id)
+	if transfer is None:
+		raise HTTPException(status_code=404, detail="Transfer submission not found")
+	if transfer.status != "pending":
+		raise HTTPException(status_code=409, detail="Transfer submission is no longer pending")
+	return {"flagged": transfer_review_warning(db, transfer)}
+
+
 def _read_transfer(
 	transfer: TransferIntake,
 	assigned_squad_id: int | None = None,
+	labels: list[OperationalStatus] | None = None,
 ) -> TransferIntakeRead:
 	return TransferIntakeRead.model_validate(transfer).model_copy(
 		update={"assigned_squad_id": assigned_squad_id,
+		        "operational_statuses": labels if labels is not None else [],
 		        "carryovers": transfer.carryovers or []}
 	)
 
@@ -109,13 +124,16 @@ def list_transfer_intakes(
 	db: Session = Depends(get_db),
 	_viewer: User = Depends(require_viewer),
 ) -> list[TransferIntakeRead]:
-	query = select(TransferIntake, Person.squad_id).outerjoin(
+	query = select(TransferIntake, Person).outerjoin(
 		Person, Person.military_number == TransferIntake.military_number
 	)
 	if status_filter != "all":
 		query = query.where(TransferIntake.status == status_filter)
 	rows = db.execute(query.order_by(TransferIntake.submitted_at.desc())).all()
-	return [_read_transfer(transfer, squad_id) for transfer, squad_id in rows]
+	statuses = operational_statuses(db, [person for _, person in rows if person is not None])
+	return [_read_transfer(transfer, person.squad_id if person else None,
+	                       statuses.get(transfer.military_number, []))
+	        for transfer, person in rows]
 
 
 @router.post("", response_model=TransferIntakeRead, status_code=status.HTTP_201_CREATED,
@@ -213,24 +231,23 @@ def confirm_transfer_intake(
 	transfer.status = "confirmed"
 	transfer.reviewed_at = datetime.now(timezone.utc)
 	try:
-		recommendations = recommend_squads_for_person(db, person.military_number)
-		if not recommendations:
-			db.rollback()
-			raise HTTPException(
-				status_code=status.HTTP_409_CONFLICT,
-				detail="No compatible squad is available. Add a squad before confirming this transfer.",
-			)
-		assignment = confirm_assignment_selections(
-			db,
-			[(person.military_number, int(recommendations[0]["squad_id"]))],
-			commit=False,
-			actor_user_id=actor.id if isinstance(actor, User) else None,
-			actor_label=actor.username if isinstance(actor, User) else "transfer intake",
-		)
 		recalculate_person(
 			db, person.military_number, 1, "transfer", actor.username if isinstance(actor, User) else "transfer intake",
 			actor_user_id=actor.id if isinstance(actor, User) else None,
 		)
+		if eligible_assignment_people(db, [person]):
+			recommendations = recommend_squads_for_person(db, person.military_number)
+			if not recommendations:
+				db.rollback()
+				raise HTTPException(
+					status_code=status.HTTP_409_CONFLICT,
+					detail="No compatible squad is available. Add a squad before confirming this transfer.",
+				)
+			confirm_assignment_selections(
+				db, [(person.military_number, int(recommendations[0]["squad_id"]))],
+				commit=False, actor_user_id=actor.id if isinstance(actor, User) else None,
+				actor_label=actor.username if isinstance(actor, User) else "transfer intake",
+			)
 		if isinstance(actor, User):
 			db.add(AuditLog(
 				user_id=actor.id,
@@ -250,8 +267,8 @@ def confirm_transfer_intake(
 		db.rollback()
 		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
 	db.refresh(transfer)
-	assigned_squad_id = int(assignment["assigned"][0]["squad_id"])
-	return _read_transfer(transfer, assigned_squad_id)
+	return _read_transfer(transfer, person.squad_id,
+	                      operational_statuses(db, [person])[person.military_number])
 
 
 @router.patch("/{transfer_id}/reject", response_model=TransferIntakeRead,

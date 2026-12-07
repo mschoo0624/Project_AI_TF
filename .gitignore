@@ -4,3 +4,6 @@
 /desktop/runtime.local.json
 /desktop/__pycache__/
 .pytest_cache/
+*.db
+*.db-wal
+*.db-shm

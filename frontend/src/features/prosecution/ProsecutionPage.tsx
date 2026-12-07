@@ -16,8 +16,8 @@ export default function ProsecutionPage({ revision, active = true }: { revision:
   }
 
   return <div className="review-management rm-prosecution-management">
-    <WorkspaceTabs<'targets' | 'draft'> label="고발대상자 메뉴" value={tab} onChange={setTab}
-      items={[{ id: 'targets', label: '고발대상자 목록' }, { id: 'draft', label: '고발장 작성' }]} />
+    <WorkspaceTabs<'targets' | 'draft'> label="고발 검토 대상 메뉴" value={tab} onChange={setTab}
+      items={[{ id: 'targets', label: '고발 검토 대상 목록' }, { id: 'draft', label: '고발장 작성' }]} />
     <div className="review-main-content rm-prosecution-content review-roster-content" hidden={tab !== 'targets'}>
       <ProsecutionRoster revision={revision} targetsQuery={targetsQuery} onWrite={openDraft} writingDisabled={draft.saving} />
     </div>

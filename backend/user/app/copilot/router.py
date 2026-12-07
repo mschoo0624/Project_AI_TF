@@ -13,6 +13,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm, prosecution
 from user.app.copilot.common import josa, squad_label
@@ -29,11 +30,15 @@ from user.app.database import get_db
 from user.app.models.audit_log import AuditLog
 from user.app.models.copilot import CopilotMessage
 from user.app.models.user import User
+from user.app.models.person import Person
 from user.app.services.assignment import confirm_assignment_selections, reassign_person
 from user.app.services.audit import change_source
-from user.app.services.auth import get_current_user, require_approver, require_scheduler
+from user.app.services.auth import (
+	get_current_user, require_approver, require_authenticated_scheduler,
+)
 from user.app.services.organization import release_members, root_node_id
 from user.app.services.undo import UndoPlan, apply_undo, plan_undo
+from user.app.services.person_status import prosecution_review_people
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 logger = logging.getLogger(__name__)
@@ -249,7 +254,8 @@ def get_briefing(client_id: str | None = Query(default=None, pattern=CLIENT_ID_P
 
 
 @router.post("/apply", response_model=ApplyResponse)
-def apply(payload: ApplyRequest, db: Session = Depends(get_db), actor: User = Depends(require_scheduler)) -> ApplyResponse:
+def apply(payload: ApplyRequest, db: Session = Depends(get_db),
+          actor: User = Depends(require_authenticated_scheduler)) -> ApplyResponse:
 	"""[승인]을 누른 제안만 실행한다. 변경은 기존 서비스가 검증하고, 변경 기록에 copilot으로 남는다."""
 	if payload.kind in DECISION_KINDS:
 		raise HTTPException(status_code=400, detail="결재는 /copilot/apply-decision으로만 처리합니다.")
@@ -291,18 +297,22 @@ def _apply(payload: ApplyRequest, db: Session, actor: User) -> str:
 		if len(payload.assignments) != 1:
 			raise ValueError("옮길 인원과 분대를 하나 골라 주세요.")
 		target = payload.assignments[0]
-		moved = reassign_person(db, target.person_id, target.squad_id)
+		moved = reassign_person(db, target.person_id, target.squad_id,
+		                        actor_user_id=actor.id, actor_label=actor.username)
 		return f"{moved['name']}을(를) 옮겼습니다."
 	if payload.kind in ("assign_squad", "assign_bulk"):
 		if not payload.assignments:
 			raise ValueError("편성할 인원이 없습니다.")
 		result = confirm_assignment_selections(
-			db, ((item.person_id, item.squad_id) for item in payload.assignments))
+			db, ((item.person_id, item.squad_id) for item in payload.assignments),
+			actor_user_id=actor.id, actor_label=actor.username)
 		return f"{result['total_assigned']}명을 편성했습니다."
 	root_id = root_node_id(db)
 	if root_id is None or not payload.person_ids:
 		raise ValueError("해제할 인원이 없습니다.")
-	result = release_members(db, root_id, person_ids=payload.person_ids)
+	result = release_members(db, root_id, person_ids=payload.person_ids,
+	                         actor_user_id=actor.id if isinstance(actor, User) else None,
+	                         actor_label=actor.username if isinstance(actor, User) else "copilot")
 	return f"{result['released_count']}명의 편성을 해제했습니다."
 
 
@@ -332,6 +342,8 @@ def preview_undo(trace_id: str, client_id: str = Query(pattern=CLIENT_ID_PATTERN
 	label = partial(squad_label, db)
 	plan = plan_undo(db, trace_id, label)
 	_nothing_left(message, plan)
+	returning_ids = [step.military_number for step in plan.steps if step.to_squad_id is not None]
+	returning = list(db.scalars(select(Person).where(Person.military_number.in_(returning_ids))))
 	return UndoPreview(
 		steps=[
 			UndoStepView(person_id=step.military_number, name=step.name,
@@ -340,17 +352,23 @@ def preview_undo(trace_id: str, client_id: str = Query(pattern=CLIENT_ID_PATTERN
 			for step in plan.steps
 		],
 		skipped=_skipped(plan),
+		review_warning=bool(prosecution_review_people(db, returning)),
 	)
 
 
 @router.post("/undo/{trace_id}", response_model=UndoResponse)
-def undo(trace_id: str, payload: UndoRequest, db: Session = Depends(get_db)) -> UndoResponse:
+def undo(trace_id: str, payload: UndoRequest, db: Session = Depends(get_db),
+         actor: User = Depends(require_authenticated_scheduler)) -> UndoResponse:
 	"""미리 본 뒤 [되돌리기 확인]을 눌렀을 때. 그사이 데이터가 바뀌었을 수 있어 지금 데이터로 다시 계산한다."""
 	message = _undoable(db, trace_id, payload.client_id)
 	_nothing_left(message, plan_undo(db, trace_id, partial(squad_label, db)))
 	try:
 		with change_source("copilot", trace_id):
-			plan = apply_undo(db, trace_id, partial(squad_label, db))
+			plan = apply_undo(
+				db, trace_id, partial(squad_label, db),
+				actor_user_id=actor.id if isinstance(actor, User) else None,
+				actor_label=actor.username if isinstance(actor, User) else "copilot undo",
+			)
 	except ValueError as error:
 		raise HTTPException(status_code=400, detail=str(error)) from error
 	summary = (f"남은 {len(plan.steps)}명을 마저 되돌렸습니다." if plan.already else f"{len(plan.steps)}명을 되돌렸습니다.") 		+ (f" {len(plan.skipped)}명은 건너뛰었습니다." if plan.skipped else "")

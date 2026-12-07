@@ -217,10 +217,6 @@ export default function TrainingManagementPage({
   const closeAssignment = () => { setAssignmentModalId(null); if (tab === 'assignment') setTab('schedule') }
 
   return <main className="training-workspace">
-    {activeTab !== 'schedule' && <header className="training-workspace-heading">
-      <div><p>TRAINING OPERATIONS</p><h1>교육훈련</h1></div>
-      <span>인증 사용 안 함</span>
-    </header>}
       <nav className="training-workspace-tabs" aria-label="교육훈련 구분">
         {([['schedule', '훈련일정'], ['results', '훈련결과']] as const).map(([id, label]) =>
           <button type="button" key={id} className={activeTab === id ? 'is-active' : ''} aria-current={activeTab === id ? 'page' : undefined} onClick={() => { setTab(id); setError(''); setMessage('') }}>{label}</button>)}
@@ -1047,28 +1043,24 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   }
 
   return <>
-    <section className="training-results-summary" aria-label="훈련결과 업무 요약">
-      <button type="button" className="training-results-summary-card" onClick={selectOpenSchedule} aria-label={`예정 일정 ${openSchedules.length}건, 일정 결과 명단으로 이동`}>
-        <span>예정 일정</span><strong>{openSchedules.length}</strong><small>일정 결과 보기</small>
-      </button>
-      <button type="button" className="training-results-summary-card" onClick={navigateToPendingAssignments} aria-label={`부과 대기 ${pendingAssignmentsLoading ? '확인 중' : pendingAssignmentError ? '조회 오류' : `${pendingAssignmentCount ?? 0}명`}, 훈련부과로 이동`}>
-        <span>부과 대기</span><strong>{pendingAssignmentsLoading ? '…' : pendingAssignmentError ? '—' : pendingAssignmentCount}</strong><small>배정할 대상자</small>
-      </button>
-      <button type="button" className="training-results-summary-card" onClick={() => focusWorklist('training-worklist-missing')} aria-label={`결과 미입력 ${worklistsLoading ? '확인 중' : worklistsError ? '조회 오류' : `${worklists.missing_results.length}건`}, 결과 확인 목록으로 이동`}>
-        <span>결과 미입력</span><strong>{worklistsLoading ? '…' : worklistsError ? '—' : worklists.missing_results.length}</strong><small>입력 기한 경과</small>
-      </button>
-      <button type="button" className="training-results-summary-card is-warning" onClick={() => focusWorklist(worklists.absences_needing_approver.length ? 'training-worklist-approver' : 'training-worklist-small-remainder')} aria-label={`승인 대기 ${worklistsLoading ? '확인 중' : worklistsError ? '조회 오류' : `${approvalCount}건`}, 승인 확인 목록으로 이동`}>
-        <span>승인 대기</span><strong>{worklistsLoading ? '…' : worklistsError ? '—' : approvalCount}</strong><small>승인 확인 필요</small>
-      </button>
-    </section>
+    <div className="sb">
+      <PageHeading section="교육훈련" title="훈련결과" action={<div className="unit-heading-actions">
+        <div className="sb-views" role="group" aria-label="결과 보기">
+          <button type="button" className={`unit-filter ${view === 'session' ? 'is-active' : ''}`} aria-pressed={view === 'session'} onClick={() => setView('session')}>세션별</button>
+          <button type="button" className={`unit-filter ${view === 'person' ? 'is-active' : ''}`} aria-pressed={view === 'person'} onClick={() => setView('person')}>개인별</button>
+        </div>
+      </div>} />
+      <SummaryCards cards={[
+        { label: '예정 일정', value: openSchedules.length, detail: '일정 결과 보기', icon: '▦', tone: 'blue', onClick: selectOpenSchedule, ariaLabel: `예정 일정 ${openSchedules.length}건, 일정 결과 명단으로 이동` },
+        { label: '부과 대기', value: pendingAssignmentsLoading ? '…' : pendingAssignmentError ? '—' : pendingAssignmentCount ?? 0, detail: '배정할 대상자', icon: '▲', tone: 'orange', onClick: navigateToPendingAssignments, ariaLabel: `부과 대기 ${pendingAssignmentsLoading ? '확인 중' : pendingAssignmentError ? '조회 오류' : `${pendingAssignmentCount ?? 0}명`}, 훈련부과로 이동` },
+        { label: '결과 미입력', value: worklistsLoading ? '…' : worklistsError ? '—' : worklists.missing_results.length, detail: '입력 기한 경과', icon: '!', tone: 'red', onClick: () => focusWorklist('training-worklist-missing'), ariaLabel: `결과 미입력 ${worklistsLoading ? '확인 중' : worklistsError ? '조회 오류' : `${worklists.missing_results.length}건`}, 결과 확인 목록으로 이동` },
+        { label: '승인 대기', value: worklistsLoading ? '…' : worklistsError ? '—' : approvalCount, detail: '승인 확인 필요', icon: '✓', tone: 'green', onClick: () => focusWorklist(worklists.absences_needing_approver.length ? 'training-worklist-approver' : 'training-worklist-small-remainder'), ariaLabel: `승인 대기 ${worklistsLoading ? '확인 중' : worklistsError ? '조회 오류' : `${approvalCount}건`}, 승인 확인 목록으로 이동` },
+      ]} />
+    </div>
     {pendingAssignmentError && <p className="training-results-summary-error" role="alert">{pendingAssignmentError}</p>}
     {worklistsError && <p className="training-results-summary-error" role="alert">{worklistsError}</p>}
     <div className="training-results-layout">
     <section className="training-section">
-      <nav className="training-result-views" aria-label="결과 보기">
-        <button type="button" className={view === 'session' ? 'is-active' : ''} onClick={() => setView('session')}>세션별</button>
-        <button type="button" className={view === 'person' ? 'is-active' : ''} onClick={() => setView('person')}>개인별</button>
-      </nav>
       {view === 'person' ? <>
         <div className="training-toolbar">
           <label className="training-field">훈련일정<select value={selectedScheduleId} onChange={event => {

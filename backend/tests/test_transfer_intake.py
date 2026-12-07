@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from user.app.api.transfers import confirm_transfer_intake, submit_transfer_intake
+from user.app.api.transfers import confirm_transfer_intake, pending_assignment_review_warning, submit_transfer_intake
 from user.app.models.assignment import Assignment
 from user.app.models.education import Education
 from user.app.models.person import Person
@@ -56,6 +56,31 @@ def transfer_payload() -> TransferIntakeCreate:
 	)
 
 
+@pytest.mark.parametrize(("training_type", "round_number"), [
+	("동원훈련Ⅰ형", 1), ("기본훈련", 3), ("동원훈련Ⅱ형", 3),
+])
+def test_pending_review_warning_is_readonly_and_matches_assignment_audit(training_type, round_number):
+	import json
+	from user.app.models.audit_log import AuditLog
+
+	with make_session() as db:
+		db.add(Squad(id=1, name="review transfer"))
+		db.commit()
+		payload = transfer_payload()
+		payload.training_records = [TransferTrainingRecord(
+			service_year=1, training_year=date.today().year - 1, training_type=training_type,
+			training_round=round_number, training_hours=0, attendance_status="무단불참", confirmed_by="unit-test",
+		)] * 2
+		transfer = submit_transfer_intake(payload, db)
+		assert pending_assignment_review_warning(transfer.id, db) == {"flagged": True}
+		assert db.get(Person, transfer.military_number) is None
+		assert list(db.scalars(select(Education))) == []
+		confirmed = confirm_transfer_intake(transfer.id, db)
+		assert confirmed.assigned_squad_id == 1
+		assert "고발대상자" in confirmed.operational_statuses
+		assert any(json.loads(row.after_data).get("review_only") for row in db.scalars(select(AuditLog)) if row.after_data)
+
+
 def test_transfer_stays_out_of_roster_until_confirmed() -> None:
 	db = make_session()
 	db.add(Squad(id=1, name="육군 병사 1분대"))
@@ -63,6 +88,7 @@ def test_transfer_stays_out_of_roster_until_confirmed() -> None:
 	transfer = submit_transfer_intake(transfer_payload(), db)
 
 	assert transfer.status == "pending"
+	assert pending_assignment_review_warning(transfer.id, db) == {"flagged": False}
 	assert db.get(Person, "26-70000030") is None
 	assert db.scalars(select(Education)).all() == []
 
@@ -73,6 +99,7 @@ def test_transfer_stays_out_of_roster_until_confirmed() -> None:
 	).all()
 
 	assert confirmed.status == "confirmed"
+	assert "고발대상자" not in confirmed.operational_statuses
 	assert confirmed.assigned_squad_id == 1
 	assert person is not None
 	assert person.registration_type == "예비군 전입"
@@ -101,6 +128,39 @@ def test_transfer_confirmation_requires_compatible_squad() -> None:
 	assert stored_transfer.status == "pending"
 	assert db.get(Person, "26-70000030") is None
 	db.close()
+
+
+@pytest.mark.parametrize("mobilization", ["학생예비군", "일부보류"])
+def test_non_assignable_transfer_is_confirmed_without_a_squad_or_designation_change(mobilization):
+	with make_session() as db:
+		payload = transfer_payload().model_copy(deep=True)
+		payload.person.mobilization_status = mobilization
+		payload.training_records = []
+		transfer = submit_transfer_intake(payload, db)
+		result = confirm_transfer_intake(transfer.id, db)
+		person = db.get(Person, payload.person.military_number)
+		assert result.status == "confirmed"
+		assert result.assigned_squad_id is None
+		assert person.squad_id is None
+		assert person.mobilization_status == mobilization
+		assert db.scalars(select(Assignment)).all() == []
+
+
+def test_undesignated_transfer_becomes_designated_when_assigned():
+	with make_session() as db:
+		db.add(Squad(id=1, name="mixed designation"))
+		db.add(Person(military_number="existing", name="existing", branch="육군", rank="병장",
+		              service_year=2, position="소총수", mobilization_status="동원지정", status="active", squad_id=1))
+		db.commit()
+		payload = transfer_payload().model_copy(deep=True)
+		payload.person.mobilization_status = "동원미지정"
+		payload.training_records = []
+		transfer = submit_transfer_intake(payload, db)
+		result = confirm_transfer_intake(transfer.id, db)
+		assert result.assigned_squad_id == 1
+		assert result.operational_statuses == ["편성 완료"]
+		assert db.get(Person, "existing").squad_id == 1
+		assert db.get(Person, payload.person.military_number).mobilization_status == "동원지정"
 
 
 def test_officer_type_two_round_accepts_28_hours() -> None:
@@ -308,6 +368,7 @@ def test_transfer_preserves_confirmed_round_one_absence_and_current_year_complet
 	assert carryover.current_round == 3
 	assert round_state.current_round == 3
 	assert current_result.unmet_hours == 0
+	assert db.get(Person, payload.person.military_number).mobilization_status == "동원지정"
 	db.close()
 
 

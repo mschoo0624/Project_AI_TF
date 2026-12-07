@@ -15,6 +15,7 @@ from user.app.models.audit_log import AuditLog
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import Squad
+from user.app.models.user import User
 from user.app.services.assignment import reassign_person
 
 ME = "browser-aaaa1111"
@@ -31,13 +32,14 @@ def make_session() -> Session:
 
 def add_person(db: Session, number: str, squad_id: int | None, service_year: int = 5, branch: str = "육군") -> None:
 	db.add(Person(military_number=number, name=f"이름{number}", branch=branch, rank="병장", service_year=service_year,
-		position="소총수", mobilization_status="동원지정" if squad_id else "동원미지정", status="active", squad_id=squad_id))
+		position="소총수", mobilization_status="동원지정", status="active", squad_id=squad_id))
 	if squad_id is not None:
 		db.add(Assignment(person_id=number, squad_id=squad_id, assigned_date=date.today(), status="assigned"))
 
 
 def seed(db: Session) -> None:
 	"""1소대 1·2분대. 1분대에 a·b, 미편성 u."""
+	db.add(User(id=1, username="scheduler", password_hash="unused", unit_code="TEST", position="test"))
 	db.add_all([Squad(id=1, name="1분대"), Squad(id=2, name="2분대")])
 	db.add_all([
 		OrganizationNode(id=1, kind="root", name="전투편성"),
@@ -54,7 +56,7 @@ def seed(db: Session) -> None:
 def approved(db: Session, question: str, request: ApplyRequest) -> str:
 	"""질문해서 받은 trace_id로 승인까지 하고 trace_id를 돌려준다."""
 	response = chat(ChatRequest(message=question, client_id=ME), db)
-	apply(request.model_copy(update={"trace_id": response.trace_id}), db)
+	apply(request.model_copy(update={"trace_id": response.trace_id}), db, actor=db.get(User, 1))
 	return response.trace_id
 
 
@@ -93,14 +95,74 @@ def test_undo_release_puts_people_back_after_preview() -> None:
 def test_undo_assignment_releases_people() -> None:
 	db = make_session()
 	seed(db)
+	db.get(Person, "u").mobilization_status = "동원미지정"
+	db.commit()
 	trace = approved(db, "미편성 인원들 편성해줘",
 		ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
 	assert squad_of(db, "u") == 2
+	assert db.get(Person, "u").mobilization_status == "동원지정"
 
 	assert undo(trace, UndoRequest(client_id=ME), db).message == "1명을 되돌렸습니다."
 	assert squad_of(db, "u") is None
 	assert db.get(Person, "u").mobilization_status == "동원미지정"
 	assert db.scalars(select(Assignment).where(Assignment.person_id == "u")).first() is None
+
+
+def test_undo_requires_scheduler_and_records_the_actor():
+	from fastapi import FastAPI
+	from fastapi.testclient import TestClient
+	from user.app.copilot.router import router
+	from user.app.database import get_db
+	from user.app.services.auth import issue_session
+
+	db = make_session()
+	seed(db)
+	db.get(Person, "u").mobilization_status = "동원미지정"
+	db.get(User, 1).role = "scheduler"
+	viewer = User(username="viewer", password_hash="unused", role="viewer", unit_code="TEST", position="test")
+	db.add(viewer)
+	db.flush()
+	scheduler_token, _ = issue_session(db, db.get(User, 1))
+	viewer_token, _ = issue_session(db, viewer)
+	db.commit()
+	trace = approved(db, "미편성 인원들 편성해줘",
+		ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
+	app = FastAPI()
+	app.include_router(router)
+	app.dependency_overrides[get_db] = lambda: db
+	client = TestClient(app)
+	url = f"/copilot/undo/{trace}"
+	assert client.post(url, json={"client_id": ME}).status_code == 401
+	assert client.post(url, json={"client_id": ME},
+	                   headers={"Authorization": f"Bearer {viewer_token}"}).status_code == 403
+	response = client.post(url, json={"client_id": ME},
+	                       headers={"Authorization": f"Bearer {scheduler_token}"})
+	assert response.status_code == 200, response.text
+	log = db.scalars(select(AuditLog).where(AuditLog.action == "assignment.designation_restore")).one()
+	assert log.user_id == 1 and log.actor_label == "scheduler"
+	db.close()
+
+
+def test_review_warning_does_not_block_undo_and_is_audited_only_on_return():
+	import json
+	from user.app.models.education import Education
+
+	db = make_session()
+	seed(db)
+	db.get(Person, "a").service_year = 1
+	db.add(Education(person_id="a", education_year=1, training_year=date.today().year,
+	                 training_type="동원훈련Ⅰ형", training_hours=0,
+	                 attendance_status="무단불참", confirmed_by="unit-test"))
+	db.commit()
+	trace = approved(db, "1소대 1분대 비워줘", ApplyRequest(kind="release", person_ids=["a", "b"]))
+	assert preview_undo(trace, client_id=ME, db=db).review_warning is True
+	undo(trace, UndoRequest(client_id=ME), db)
+	assert squad_of(db, "a") == 1
+	log = db.scalars(select(AuditLog).where(AuditLog.action == "assignment.undo")).one()
+	assert json.loads(log.after_data)["review_flagged_assignments"] == [{"military_number": "a", "squad_id": 1}]
+	trace = approved(db, "미편성 인원들 편성해줘",
+	                 ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
+	assert preview_undo(trace, client_id=ME, db=db).review_warning is False
 
 
 def test_undo_move_returns_to_previous_squad() -> None:
@@ -148,8 +210,7 @@ def test_moved_again_on_screen_is_skipped() -> None:
 	assert squad_of(db, "a") == 1
 
 
-def test_undo_restores_exactly_even_past_assignment_rules() -> None:
-	"""되돌리기는 새 편성이 아니다. 0년차·정원 규칙에 걸려도 승인 전 상태로 돌려놓는다."""
+def test_undo_skips_currently_ineligible_people() -> None:
 	db = make_session()
 	seed(db)
 	add_person(db, "z", 1, service_year=0)  # 예전에 잘못 편성된 0년차
@@ -159,10 +220,10 @@ def test_undo_restores_exactly_even_past_assignment_rules() -> None:
 	db.commit()
 
 	preview = preview_undo(trace, client_id=ME, db=db)
-	assert sorted(step.person_id for step in preview.steps) == ["a", "b", "z"]
-	assert preview.skipped == []
-	assert undo(trace, UndoRequest(client_id=ME), db).message == "3명을 되돌렸습니다."
-	assert [squad_of(db, number) for number in ("a", "b", "z")] == [1, 1, 1]
+	assert sorted(step.person_id for step in preview.steps) == ["a", "b"]
+	assert [item.person_id for item in preview.skipped] == ["z"]
+	assert undo(trace, UndoRequest(client_id=ME), db).message == "2명을 되돌렸습니다. 1명은 건너뛰었습니다."
+	assert [squad_of(db, number) for number in ("a", "b", "z")] == [1, 1, None]
 
 
 def test_partly_undone_change_can_be_finished() -> None:

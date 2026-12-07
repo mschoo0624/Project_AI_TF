@@ -17,7 +17,7 @@ from user.app.copilot.schemas import Suggestion, UiAction
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.transfer_intake import TransferIntake
-from user.app.services.assignment import is_assignable
+from user.app.services.person_status import assignment_blockers
 from user.app.services.audit import recent_changes
 from user.app.services.data_check import find_data_issues
 from user.app.services.training import PARTIAL_HOLD
@@ -67,7 +67,8 @@ def collect_status(db: Session) -> StatusSnapshot:
 	hours = current_year_hours(db, people)
 	targets = [number for number, item in hours.items() if item.required > 0 or item.remaining > 0]
 	short = [number for number in targets if hours[number].remaining > 0]
-	unassigned = [person for person in people if person.squad_id is None and is_assignable(person)]
+	blocked = assignment_blockers(db, people)
+	unassigned = [person for person in people if person.squad_id is None and person.military_number not in blocked]
 	held = [person for person in people if person.status in HELD_STATUSES or person.mobilization_status in PARTIAL_HOLD]
 	approved = db.execute(select(Postponement.type, func.count(func.distinct(Postponement.person_id)))
 		.where(Postponement.status == "approved").group_by(Postponement.type)).all()
@@ -146,12 +147,13 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 			_filter(f"'{args.name}' 동명이인", [person.military_number for person in people]))
 
 	person = people[0]
+	blocked = assignment_blockers(db, [person])
 	lines = [
 		f"{person.name}({person.military_number}) · {person.branch} {person.rank or '계급 미등록'} · "
 		f"{person.service_year if person.service_year is not None else '?'}년차 · {person.position or '직책 미지정'} · "
 		f"{STATUS_NAMES.get(person.status, person.status)}",
 		f"편성: {squad_label(db, person.squad_id) if person.squad_id else '미편성'}"
-		+ ("" if is_assignable(person) or person.squad_id else " (편성 대상 아님)"),
+		+ (f" (편성 대상 아님: {blocked[person.military_number]})" if person.military_number in blocked else ""),
 		f"동원 상태: {person.mobilization_status or '미등록'}",
 	]
 	hours = current_year_hours(db, [person]).get(person.military_number)
@@ -177,16 +179,19 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 	else:
 		lines.append("보류·연기 이력 없음")
 	return ToolResult("\n".join(lines), _filter(person.name, [person.military_number]),
-		suggestions=_person_steps(person, [item for item in postponements if item.status == "pending"]))
+		suggestions=_person_steps(person, [item for item in postponements if item.status == "pending"],
+		                         can_assign=person.military_number not in blocked))
 
 
-def _person_steps(person: Person, pending: list[Postponement]) -> list[Suggestion]:
+def _person_steps(person: Person, pending: list[Postponement], *, can_assign: bool) -> list[Suggestion]:
 	"""이 사람에게 바로 이어 갈 수 있는 일. 모두 기존 질문 경로(제안 카드·[승인])를 탄다."""
 	who = person.military_number
 	steps: list[Suggestion] = []
 	if person.squad_id is not None:
-		steps += [Suggestion(label="재편성", prompt=f"{who} 재편성해줘"), Suggestion(label="편성 해제", prompt=f"{who} 편성 해제해줘")]
-	elif is_assignable(person):
+		if can_assign:
+			steps.append(Suggestion(label="재편성", prompt=f"{who} 재편성해줘"))
+		steps.append(Suggestion(label="편성 해제", prompt=f"{who} 편성 해제해줘"))
+	elif can_assign:
 		steps.append(Suggestion(label="분대 추천", prompt=f"{who} 어디 편성해?"))
 	for item in pending[:1]:
 		kind = POSTPONEMENT_TYPES.get(item.type, item.type)

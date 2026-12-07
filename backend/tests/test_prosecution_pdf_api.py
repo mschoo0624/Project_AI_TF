@@ -89,6 +89,31 @@ def test_saved_pdf_uses_saved_snapshot_and_does_not_update_document(pdf_api):
     assert client.get(f'/prosecution-documents/{identifier}').json() == before
 
 
+@pytest.mark.parametrize('saved', [False, True])
+def test_multi_page_pdf_preserves_content_and_does_not_change_saved_records(pdf_api, saved):
+    client, engine, identifier, fields = pdf_api
+    fields = {**fields, 'reason': 'START' + '뿔' * 5986 + 'MIDDLEEND'}
+    if saved:
+        with Session(engine) as db:
+            record = db.get(ProsecutionDocument, identifier)
+            record.fields_json = json.dumps(fields, ensure_ascii=False)
+            db.commit()
+    before = client.get(f'/prosecution-documents/{identifier}').json()
+    response = (client.get(f'/prosecution-documents/{identifier}/pdf') if saved else
+                client.post('/prosecution-documents/preview', json={'fields': fields}))
+    text = pdf_text(response)
+    assert text.count('뿔') == 5986
+    assert 'START' in text and 'MIDDLEEND' in ''.join(text.split())
+    with pymupdf.open(stream=response.content, filetype='pdf') as document:
+        assert len(document) > 1
+        assert all(tuple(page.rect) == (0, 0, 595, 841) for page in document)
+    assert client.get(f'/prosecution-documents/{identifier}').json() == before
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ProsecutionDocument)) == 1
+        counter = Base.metadata.tables['prosecution_document_counter']
+        assert db.scalar(select(func.count()).select_from(counter)) == 0
+
+
 def test_pdf_route_validates_input_and_missing_document(pdf_api):
     client, _, _, _ = pdf_api
     assert client.post('/prosecution-documents/preview', json={'fields': {'unknown': 'value'}}).status_code == 422
