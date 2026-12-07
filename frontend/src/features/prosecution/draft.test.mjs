@@ -7,7 +7,7 @@ const source = readFileSync(new URL('./draft.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const { applySources, complaintReason, createBlankDraft, isLinkedField, trainingLaw, updateDraftFields } = await import(
+const { applySources, complaintReason, createBlankDraft, formatTraining, isLinkedField, trainingLaw, updateDraftFields } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`,
 )
 
@@ -36,8 +36,8 @@ test('training selection determines the specific law, including Type I aliases',
 
 test('summary includes actual missed dates, type and round without inventing notice facts', () => {
   const form = applySources(createBlankDraft(), sources, [record('동원훈련Ⅰ형')])
-  assert.equal(form.summary, '2026.10.05 동원훈련Ⅰ형 1차 무단불참.')
-  assert.equal(form.period, '2026.10.05')
+  assert.equal(form.summary, '2026.10.05 ~ 2026.10.05 동원훈련Ⅰ형 1차 무단불참.')
+  assert.equal(form.period, '2026.10.05 ~ 2026.10.05')
   assert.equal(form.police, '광주북부경찰서')
   for (const key of ['location', 'delivered_at', 'deliverer', 'recipient']) assert.equal(form[key], '')
   assert.equal(isLinkedField('police', sources, false), true)
@@ -45,6 +45,32 @@ test('summary includes actual missed dates, type and round without inventing not
   assert.equal(isLinkedField('repeat', sources, false), true)
   assert.equal(isLinkedField('repeat', sources, true), true)
   assert.equal(applySources(form, { ...sources, repeat: 'repeat' }, [record('기본훈련')]).repeat, 'repeat')
+})
+
+test('mobilization periods span first to last day for both types and aliases', () => {
+  for (const type of ['동원훈련Ⅰ형', '동원훈련 I 형', '동원훈련1형', '동원훈련Ⅱ형', '동원훈련 II 형', '동원훈련2형']) {
+    const selected = record(type, ['2026-10-06', '2026-10-03', '2026-10-05', '2026-10-03'])
+    const form = applySources(createBlankDraft(), sources, [selected])
+    assert.equal(form.period, '2026.10.03 ~ 2026.10.06')
+    assert.equal(form.summary, `2026.10.03 ~ 2026.10.06 ${type} 1차 무단불참.`)
+    assert.equal(formatTraining(selected), `2026.10.03 ~ 2026.10.06 / ${type} 1차 / 4년차`)
+    assert.ok(form.reason.includes(form.period))
+    const noDates = record(type, [])
+    assert.equal(applySources(createBlankDraft(), sources, [noDates]).period, '')
+    assert.ok(formatTraining(noDates).startsWith('훈련일 미확인 /'))
+  }
+})
+
+test('separate mobilization rounds keep separate periods alongside other training', () => {
+  const records = [
+    record('동원훈련Ⅱ형', ['2025-12-31', '2026-01-02'], 1),
+    record('기본훈련', ['2026-04-01'], 3),
+    record('동원훈련Ⅱ형', ['2026-07-03', '2026-07-06'], 2),
+  ]
+  const form = applySources(createBlankDraft(), sources, records)
+  assert.equal(form.period, '2025.12.31 ~ 2026.01.02, 2026.04.01, 2026.07.03 ~ 2026.07.06')
+  assert.equal(form.summary, '2025.12.31 ~ 2026.01.02 동원훈련Ⅱ형 1차; 2026.04.01 기본훈련 3차; 2026.07.03 ~ 2026.07.06 동원훈련Ⅱ형 2차 무단불참.')
+  assert.equal(formatTraining(records[1]), '2026-04-01 / 기본훈련 3차 / 4년차')
 })
 
 test('changing selection refreshes the clause and keeps sparse dates separate across years', () => {

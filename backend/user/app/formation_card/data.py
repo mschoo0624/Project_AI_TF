@@ -14,6 +14,7 @@ from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
 from user.app.models.training_recalculation import TrainingYearResult
 from user.app.models.training_schedule import TrainingSchedule
+from user.app.services.training import UNEXCUSED_ABSENCE
 from user.app.services.training_recalculation import (
     _current_service_year, _today_korea, _training_type_key,
 )
@@ -25,8 +26,10 @@ def _date(value: date | None) -> str:
     return value.strftime('%Y.%m.%d') if value else ''
 
 
-def _dates(days: list[date]) -> str:
-    """Do not turn separated session dates into an uninterrupted training period."""
+def _dates(days: list[date], training_type: str) -> str:
+    """Mobilization training uses the whole period, including non-training days."""
+    if days and _training_type_key(training_type) in {'동원훈련Ⅰ형', '동원훈련Ⅱ형'}:
+        return f'{_date(min(days))} ~ {_date(max(days))}'
     periods: list[str] = []
     start = end = None
     for day in sorted(set(days)):
@@ -108,14 +111,18 @@ def _training_record(record: Education) -> TrainingRecord:
     if not days and record.scheduled_date is not None:
         days = [record.scheduled_date]
     planned = sum(session.credited_hours for session in sessions)
-    result = {'completed': '이수', 'attended': '참석', 'unexcused_absence': '무단불참',
+    completed = record.training_hours or 0
+    result = {'completed': '이수', 'attended': '참석',
               'scheduled': '훈련 예정', 'postponed': '연기', 'round_hold': '보류'}.get(
                   record.attendance_status, record.attendance_status or '')
+    if record.attendance_status in UNEXCUSED_ABSENCE:
+        result = '무단불참'
     return TrainingRecord(
-        training_type=record.training_type or '', dates=_dates(days),
+        training_type=record.training_type or '', dates=_dates(days, record.training_type or ''),
+        progress=f'{completed}/{planned}' if planned > 0 else '',
         planned_hours=str(planned) if planned > 0 else '',
-        completed_hours=str(record.training_hours),
-        remaining_hours=str(max(0, planned - record.training_hours)) if planned > 0 else '',
+        completed_hours=str(completed),
+        remaining_hours=str(max(0, planned - completed)) if planned > 0 else '',
         result=result,
     )
 
@@ -133,7 +140,10 @@ def build_card(db: Session, person: Person, *, today: date | None = None) -> For
                      for row in records}
     estimated_years: set[int] = set()
     for row in records:
-        if 1 <= row.education_year <= current_year and (row.training_hours or 0) > 0:
+        has_training = (row.training_hours or 0) > 0 or (
+            row.source_kind != 'estimated' and row.attendance_status in UNEXCUSED_ABSENCE
+        )
+        if 1 <= row.education_year <= current_year and has_training:
             years[row.education_year].append(_training_record(row))
             if row.source_kind == 'estimated':
                 estimated_years.add(row.education_year)

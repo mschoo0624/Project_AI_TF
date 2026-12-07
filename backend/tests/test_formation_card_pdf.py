@@ -96,9 +96,31 @@ def test_zero_year_or_unknown_service_year_has_no_invented_training_rows():
         assert len(_body_rules(document[1])) == 1
 
 
+def test_completion_ratio_and_each_absence_are_printed_in_the_correct_columns():
+    prior = TrainingRecord(training_type='동원훈련Ⅱ형', dates='2025.06.02 ~ 2025.06.05',
+                           progress='32/32', planned_hours='32', completed_hours='32',
+                           remaining_hours='0', result='이수')
+    absences = [TrainingRecord(training_type='기본훈련', dates=f'2026.{month:02d}.02',
+                               progress='0/8', planned_hours='8', completed_hours='0',
+                               remaining_hours='8', result='무단불참') for month in (3, 6, 9)]
+    with pymupdf.open(stream=render_card(_card(years=[TrainingYear(4, [prior]), TrainingYear(5, absences)])),
+                      filetype='pdf') as document:
+        page = document[1]
+        ratios = page.get_textbox(pymupdf.Rect(250.05, 423.01, 287.05, 768.96)).split()
+        results = page.get_textbox(pymupdf.Rect(395.05, 423.01, 460.05, 768.96)).split()
+        assert ratios == ['32/32', '0/8', '0/8', '0/8']
+        assert results == ['이수', '무단불참', '무단불참', '무단불참']
+        assert page.get_text().count('5년차') == 1
+        assert page.get_text().count('기본훈련') == 3
+        absence_bounds = page.search_for('무단불참')
+        for month, bounds in zip((3, 6, 9), absence_bounds, strict=True):
+            dates = page.search_for(f'2026.{month:02d}.02')
+            assert len(dates) == 1 and abs(dates[0].y0 - bounds.y0) < 1
+
+
 def test_all_records_and_years_survive_multiple_continuation_pages():
     records = [TrainingRecord(training_type=f'기록{i:03d}', dates='2026.12.01\n2026.12.02',
-                              progress='2/2', planned_hours='16', completed_hours='16', remaining_hours='0',
+                              progress='16/16', planned_hours='16', completed_hours='16', remaining_hours='0',
                               result='이수', location=f'훈련장{i:03d}') for i in range(80)]
     card = _card({'name': '홍길동', 'military_number': 'TEST-0001'},
                  [TrainingYear(1), TrainingYear(2, records), TrainingYear(3), TrainingYear(4)])

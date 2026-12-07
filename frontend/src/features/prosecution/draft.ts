@@ -30,7 +30,14 @@ export function isLinkedField(key: string, sources: DraftSources | null, saved: 
 }
 
 export const formatTraining = (record: Training) =>
-  `${record.dates.join(', ') || '훈련일 미확인'} / ${record.training_type} ${record.training_round}차 / ${record.service_year}년차`
+  `${(mobilizationPeriod(record) ?? record.dates.join(', ')) || '훈련일 미확인'} / ${record.training_type} ${record.training_round}차 / ${record.service_year}년차`
+
+function mobilizationPeriod(record: Training): string | null {
+  const type = record.training_type.normalize('NFKC').replace(/\s/g, '')
+  if (!['동원훈련I형', '동원훈련1형', '동원훈련II형', '동원훈련2형'].includes(type)) return null
+  const dates = [...new Set(record.dates)].sort()
+  return dates.length ? `${dates[0].replaceAll('-', '.')} ~ ${dates[dates.length - 1].replaceAll('-', '.')}` : ''
+}
 
 function compactDates(dates: string[]) {
   let previousYear = ''
@@ -71,7 +78,9 @@ export function updateDraftFields(current: DraftFields, changes: DraftFields): D
 
 export function applySources(current: DraftFields, sources: DraftSources, records: Training[], now = new Date()): DraftFields {
   const dates = [...new Set(records.flatMap(record => record.dates))].sort()
-  const facts = records.map(record => [compactDates(record.dates), record.training_type, `${record.training_round}차`]
+  const periods = records.map(mobilizationPeriod)
+  const displayedDates = records.map((record, index) => periods[index] ?? compactDates(record.dates))
+  const facts = records.map((record, index) => [displayedDates[index], record.training_type, `${record.training_round}차`]
     .filter(Boolean).join(' '))
   return updateDraftFields(current, {
     ...sources.person,
@@ -79,7 +88,7 @@ export function applySources(current: DraftFields, sources: DraftSources, record
     repeat: sources.repeat,
     rank: sources.person.rank || current.rank,
     reserve_unit: sources.person.reserve_unit || current.reserve_unit,
-    period: compactDates(dates),
+    period: periods.some(period => period !== null) ? displayedDates.filter(Boolean).join(', ') : compactDates(dates),
     summary: facts.length ? `${facts.join('; ')} 무단불참.` : '',
     date: current.date || `${now.getFullYear()}년 ${now.getMonth() + 1}월 ${now.getDate()}일`,
     offense: current.offense || '예비군 훈련 불참',

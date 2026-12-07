@@ -272,16 +272,25 @@ def test_estimated_hours_print_no_synthetic_details_and_suppress_annual_duplicat
 
 
 @pytest.mark.parametrize(
-    'days,display',
+    'training_type,days,status,display',
     [
-        ([1, 2, 3], '2026.05.01 ~ 2026.05.03'),
-        ([1, 3, 4], '2026.05.01, 2026.05.03 ~ 2026.05.04'),
+        ('기본훈련', [1, 2, 3], 'completed', '2026.05.01 ~ 2026.05.03'),
+        ('기본훈련', [1, 3, 4], 'completed', '2026.05.01, 2026.05.03 ~ 2026.05.04'),
+        ('동원훈련Ⅰ형', [1, 3, 4], 'completed', '2026.05.01 ~ 2026.05.04'),
+        ('동원훈련Ⅱ형', [4, 1, 3], '무단불참', '2026.05.01 ~ 2026.05.04'),
+        ('동원훈련I형', [1, 3, 4], 'completed', '2026.05.01 ~ 2026.05.04'),
+        ('동원훈련II형', [1, 3, 4], '무단불참', '2026.05.01 ~ 2026.05.04'),
+        ('동원훈련1형', [1, 3, 4], 'completed', '2026.05.01 ~ 2026.05.04'),
+        ('동원훈련2형', [1, 3, 4], '무단불참', '2026.05.01 ~ 2026.05.04'),
+        ('동원 훈련 Ⅱ 형', [1, 3, 4], 'completed', '2026.05.01 ~ 2026.05.04'),
+        ('동원훈련Ⅰ형', [1], 'completed', '2026.05.01 ~ 2026.05.01'),
+        ('동원훈련Ⅱ형', [], '무단불참', ''),
     ],
 )
-def test_multiday_schedule_is_one_personal_result_with_all_actual_dates(db, days, display):
+def test_training_period_uses_type_and_full_schedule_dates(db, training_type, days, status, display):
     saved = person(db, service_year=1)
     schedule = models.TrainingSchedule(
-        title='가상 다일 훈련', training_type='동원훈련Ⅱ형', training_round=1,
+        title='가상 다일 훈련', training_type=training_type, training_round=1,
         service_year=1, sessions=[
             models.TrainingSession(day_number=index + 1, session_date=date(2026, 5, day), credited_hours=8)
             for index, day in enumerate(days)
@@ -289,23 +298,74 @@ def test_multiday_schedule_is_one_personal_result_with_all_actual_dates(db, days
     )
     db.add(schedule)
     db.flush()
-    education(db, hours=8, schedule_id=schedule.id, scheduled_date=date(2026, 5, 1))
+    hours = 0 if status == '무단불참' else 8
+    education(db, hours=hours, schedule_id=schedule.id, training_type=training_type,
+              attendance_status=status, scheduled_date=date(2026, 5, min(days)) if days else None)
     db.commit()
     rows = build_card(db, saved, today=TODAY).years[0].records
     assert len(rows) == 1
     assert rows[0].dates == display
-    assert rows[0].planned_hours == '24'
-    assert rows[0].completed_hours == '8'
-    assert rows[0].remaining_hours == '16'
-    assert rows[0].progress == ''
+    planned = len(days) * 8
+    assert rows[0].planned_hours == (str(planned) if planned else '')
+    assert rows[0].completed_hours == str(hours)
+    assert rows[0].remaining_hours == (str(planned - hours) if planned else '')
+    assert rows[0].progress == (f'{hours}/{planned}' if planned else '')
+    assert rows[0].result == ('무단불참' if status == '무단불참' else '이수')
 
 
-def test_only_zero_hour_records_do_not_create_training_rows(db):
+def test_zero_hour_records_without_absence_do_not_create_training_rows(db):
     saved = person(db, service_year=1)
-    for status in ('scheduled', 'unexcused_absence', 'postponed', 'round_hold', 'unknown'):
+    for status in ('scheduled', 'postponed', 'round_hold', 'unknown'):
         education(db, hours=0, attendance_status=status)
+    education(db, hours=0, source_kind='estimated', attendance_status='unexcused_absence')
     db.commit()
     assert build_card(db, saved, today=TODAY).years[0].records == []
+
+
+def test_all_absence_rounds_are_printed_in_their_year_without_replacing_prior_completion(db, engine):
+    saved = person(db, service_year=5)
+    education(db, year=4, hours=32, training_type='동원훈련Ⅱ형', scheduled_date=date(2025, 6, 2))
+    statuses = {1: '무단불참', 2: '무단_불참', 3: 'unexcused_absence'}
+    for round_number in (3, 1, 2):
+        when = date(2026, round_number * 3, 2)
+        schedule = models.TrainingSchedule(
+            title=f'가상 기본훈련 {round_number}차', training_type='기본훈련',
+            training_round=round_number, service_year=5,
+            sessions=[models.TrainingSession(day_number=1, session_date=when, credited_hours=8)],
+        )
+        db.add(schedule)
+        db.flush()
+        education(db, year=5, hours=0, training_round=round_number,
+                  scheduled_date=when, schedule_id=schedule.id,
+                  attendance_status=statuses[round_number], source_kind='attendance')
+    summary(db, year=5, hours=8)
+    db.commit()
+    with forbid_writes(engine):
+        card = build_card(db, saved, today=TODAY)
+    assert [year.service_year for year in card.years] == [1, 2, 3, 4, 5]
+    assert card.years[3].records[0].completed_hours == '32'
+    assert card.years[3].records[0].result == '이수'
+    rows = card.years[4].records
+    assert len(rows) == 3
+    assert [row.dates for row in rows] == ['2026.03.02', '2026.06.02', '2026.09.02']
+    for row in rows:
+        assert row.training_type == '기본훈련'
+        assert row.result == '무단불참'
+        assert row.progress == '0/8'
+        assert row.planned_hours == row.remaining_hours == '8'
+        assert row.completed_hours == '0'
+    assert not db.new and not db.dirty and not db.deleted
+
+
+@pytest.mark.parametrize('hours,status', [(8, 'completed'), (0, 'unexcused_absence')])
+def test_missing_schedule_does_not_invent_total_hours(db, hours, status):
+    saved = person(db, service_year=1)
+    education(db, hours=hours, attendance_status=status, scheduled_date=date(2026, 5, 1))
+    db.commit()
+    rows = build_card(db, saved, today=TODAY).years[0].records
+    assert len(rows) == 1
+    assert rows[0].completed_hours == str(hours)
+    assert rows[0].progress == rows[0].planned_hours == rows[0].remaining_hours == ''
 
 
 def test_download_route_uses_read_only_data_returns_pdf_and_reports_missing_person(engine, monkeypatch):
