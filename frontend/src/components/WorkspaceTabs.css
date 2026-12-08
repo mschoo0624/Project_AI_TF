@@ -1,5 +1,6 @@
-.workspace-subtabs { display:flex; align-items:flex-end; gap:3px; flex:none; height:45px; padding:0 11px; border-bottom:1px solid #b8b8bf; background:#fafbff; }
-.workspace-subtab { position:relative; flex:0 0 155px; height:37px; padding:0 6px; border:1px solid #b7b7bd; border-bottom:0; border-radius:14px 14px 0 0; background:#fff; color:#85868c; font-family:inherit; font-size:18px; font-weight:400; text-align:center; white-space:nowrap; cursor:pointer; }
-.workspace-subtab.active { color:#35445a; }
-.workspace-subtab.active::after { position:absolute; right:18px; bottom:-1px; left:18px; height:3px; border-radius:2px; background:var(--review-blue,#087af4); content:''; }
-.workspace-subtab:focus-visible { outline:2px solid var(--review-blue,#087af4); outline-offset:-2px; }
+/* 하위 탭: 상단 탭(.rm-top-tab)과 같은 밑줄 모양에 한 단계 작은 크기 */
+.workspace-subtabs { display:flex; align-items:stretch; gap:2px; flex:none; height:38px; padding:0 24px; overflow-x:auto; border-bottom:1px solid #dbe0e9; background:#fff; }
+.workspace-subtab { flex:none; padding:0 14px; border:0; background:transparent; color:#5c6b80; font-family:inherit; font-size:13px; font-weight:500; white-space:nowrap; cursor:pointer; }
+.workspace-subtab:hover { background:#f4f8ff; color:#263248; }
+.workspace-subtab.active { color:#1764d2; font-weight:700; box-shadow:inset 0 -2px 0 #2260df; }
+.workspace-subtab:focus-visible { outline:2px solid #2670ed; outline-offset:-2px; }
