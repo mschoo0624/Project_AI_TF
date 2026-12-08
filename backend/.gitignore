@@ -19,3 +19,4 @@ __pycache__/
 !/tests/test_organization_auto_fill.py
 /unit_schedules.db
 /dev.db
+/project_ai_tf.db
