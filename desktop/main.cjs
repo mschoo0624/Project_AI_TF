@@ -7,12 +7,15 @@ const { spawn, spawnSync } = require('node:child_process');
 const { createGateway } = require('./gateway.cjs');
 const bundle = app.isPackaged ? process.resourcesPath : path.join(__dirname, '.stage', 'resources');
 const config = JSON.parse(fs.readFileSync(path.join(bundle, 'runtime.json'), 'utf8'));
-const runtime = path.join(app.getPath('appData'), 'OnbitnuriDemo');
+const smoke = process.argv.includes('--smoke-test');
+// Smoke checks must never reset the user's demo data or write to their worklog archive.
+const runtime = smoke ? fs.mkdtempSync(path.join(app.getPath('temp'), 'OnbitnuriDemo-smoke-'))
+  : path.join(app.getPath('appData'), 'OnbitnuriDemo');
+if (smoke) console.log(`SMOKE_RUNTIME ${runtime}`);
 app.setPath('userData', path.join(runtime, 'browser'));
 const children = [];
 let closing = false, gateway, win, splash, startupComplete = false;
 const startupProgress = [];
-const smoke = process.argv.includes('--smoke-test');
 function log(message) { fs.appendFileSync(path.join(runtime, 'desktop.log'), `${new Date().toISOString()} ${message}\n`); }
 async function progress(value, label) {
   if (closing || splash?.isDestroyed()) return;
@@ -110,6 +113,7 @@ else {
     const backendUrl = `http://127.0.0.1:${backendPort}`;
     const env = { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
       DB_PATH: path.join(data, 'business.sqlite3'), DATABASE_URL: `sqlite:///${path.join(data, 'business.sqlite3').replaceAll('\\', '/')}`,
+      CLASSIFIER_DB_PATH: path.join(data, 'business.sqlite3'), TRAVEL_FILES_DIR: path.join(data, 'travel_files'),
       WORKLOG_DB_PATH: path.join(runtime, 'archives', 'worklogs.sqlite3'),
       WORKLOG_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'worklog', 'templates', 'daily.pdf'),
       PROSECUTION_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'services', 'templates', 'prosecution.pdf'),

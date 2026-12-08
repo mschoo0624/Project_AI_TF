@@ -142,21 +142,24 @@ npm run build
 
 ## Windows 시연용 데스크톱 빌드
 
-소스와 빌드 도구는 Git으로 관리하고, `dist-desktop/`의 실행 파일·ZIP·DB는 Git에서 제외합니다. 다른 Windows 개발 PC에서도 아래 순서로 빌드할 수 있습니다. Node.js/npm, Python 가상환경 및 이 문서의 Ollama 설치를 먼저 준비하세요.
+소스와 빌드 도구는 Git으로 관리하고, `dist-desktop/`의 실행 파일·ZIP·DB는 Git에서 제외합니다. 다른 Windows 개발 PC에서도 아래 순서로 빌드할 수 있습니다. Node.js 22.12 이상/npm, Python 가상환경 및 이 문서의 Ollama 설치를 먼저 준비하세요.
 
 저장소 루트에서:
 
 ```powershell
-cd frontend
-npm ci
-cd ../desktop
-npm ci
-npm run build
+# 최초 설치 또는 package-lock.json 변경 후
+npm --prefix frontend ci --include=dev
+npm --prefix desktop ci --include=dev
+
+# EXE와 ZIP 생성 (이후 빌드할 때는 이 명령만 실행)
+npm --prefix desktop run build
 ```
+
+빌드 시작 시 Node 의존성을 검사합니다. `@electron/packager`를 찾지 못한다면 위의 **desktop 설치 명령**을 실행하세요. 프론트엔드 의존성 설치만으로는 EXE 패키징 도구가 설치되지 않습니다.
 
 결과는 `dist-desktop/<빌드시간>/Onbitnuri-win32-x64/Onbitnuri.exe`와 같은 위치의 `Onbitnuri-demo.zip`입니다. 폴더 전체가 실행 단위이며, ZIP은 별도 보관·공유용입니다. Python은 `backend/.venv/Scripts/python.exe`, Ollama는 설치 경로를 빌드 시 기록합니다. 다른 PC에서 빌드하려면 그 PC에도 의존성 설치가 필요합니다. 완성된 빌드 폴더를 다른 PC로 옮기는 경우 `resources/runtime.json`에서 설치 경로를 맞추세요.
 
-빌드 전에 `backend/project_ai_tf.db`와 `backend/classifier_agent/data/`의 DB·제출 원본 PDF를 준비하세요. Git에서 제외된 데이터는 다른 작업자에게 별도로 전달해야 합니다. 빌드 당시 현재 기록 전체가 읽기 전용 SQLite 백업으로 복사되며, 원본은 수정하지 않습니다. 실행할 때마다 `%APPDATA%/OnbitnuriDemo/data`를 이 복사본으로 초기화합니다. 시연에서 변경한 기록은 다음 실행 시 사라집니다. 브라우저 저장소도 실행마다 새로 시작합니다.
+빌드 전에 `backend/project_ai_tf.db`와 `backend/classifier_agent/data/`의 제출 원본 PDF를 준비하세요. 출입국 첨부가 등록되어 있다면 `backend/travel_files/`에도 해당 원본이 필요합니다(`TRAVEL_FILES_DIR` 설정 시 해당 경로 사용). Git에서 제외된 데이터는 다른 작업자에게 별도로 전달해야 합니다. 빌드 당시 현재 기록 전체가 읽기 전용 SQLite 백업으로 복사되며, 원본은 수정하지 않습니다. 제출 PDF와 출입국 첨부는 DB에서 참조하는 파일만 포함하고, 누락 시 빌드를 중단합니다. 실행할 때마다 `%APPDATA%/OnbitnuriDemo/data`를 이 복사본으로 초기화합니다. 시연에서 변경한 기록은 다음 실행 시 사라집니다. 브라우저 저장소도 실행마다 새로 시작합니다.
 
 `npm run build`는 먼저 법령 원본을 전처리하고 검색 인덱스를 생성해 아래 위치에 자동 포함합니다. 최초에는 `BAAI/bge-m3` 임베딩 모델을 다운로드하므로 시간이 걸립니다. 조문 내용·모델이 같고 기존 인덱스가 정상이면 벡터를 재사용합니다. 생성 실패 시 배포 빌드를 중단합니다. 빌드 후 세 파일을 수동으로 교체하는 방식도 계속 지원하며, 앱을 재실행하면 반영됩니다.
 
@@ -169,6 +172,12 @@ resources/backend/RAG/data/index/index_info.json
 세 파일은 같은 원본과 임베딩 모델(기본 `BAAI/bge-m3`)로 생성한 세트여야 합니다. 빠진 경우 다른 기능은 실행되지만 법령 검색은 사용할 수 없습니다. 챗봇 기본 모델은 `qwen2.5:7b`, 문서 분석은 `qwen3:4b-instruct`이며 `resources/runtime.json`에서 지정합니다.
 
 앱은 사용 가능한 로컬 포트에 전용 백엔드와 Ollama를 실행하고, 닫을 때 해당 프로세스 트리만 종료합니다. 기존 개발 서버나 기존 Ollama를 종료하지 않습니다. 사용 중인 개발 PC의 모델 저장소를 공유하며 모델 파일 자체는 배포본에 복사하지 않습니다.
+
+생성된 EXE에 `--smoke-test`를 전달하면 창을 표시하지 않고 로그인 화면·DB 연결·문서 API·법령 검색의 실행 검사를 한 뒤 종료합니다. 이 검사는 `%TEMP%/OnbitnuriDemo-smoke-*`의 임시 데이터만 사용하며 기존 시연 데이터와 업무일지를 초기화하지 않습니다. 출력되는 `SMOKE_RUNTIME` 경로에 `desktop.log`, 성공 시 `smoke.json`과 화면 캡처를 남깁니다. 로그인 이후 모든 업무 처리나 언어 모델의 답변 품질을 검증하는 옵션은 아닙니다.
+
+```powershell
+& ".\dist-desktop\<빌드시간>\Onbitnuri-win32-x64\Onbitnuri.exe" --smoke-test
+```
 
 이미지는 Vite가 실제 번들에서 참조하는 자산을 포함합니다. `public/`은 통째로 복사하지 않고 빌드된 HTML·JS·CSS 등에 경로가 있는 파일만 복사합니다. 동적으로 조합하는 경로는 `desktop/public-assets.json`의 `include`에 상대 경로를 명시하세요. 포함·제외 목록과 누락된 법령 자료는 `resources/build-manifest.json`에 기록됩니다. 제출 기록에 연결된 PDF와 분류 규칙에서 참조하는 법규 PDF는 별도로 포함합니다.
 
