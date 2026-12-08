@@ -6,13 +6,28 @@ export type WorkLogEvent = {
   people: WorkLogPerson[]; details: Record<string, unknown>
 }
 export type WorkLogRevision = { revision: number; confirmed_at: string; confirmed_by: string; event_count: number; last_event_id: number }
+export type WorkLogSectionKey = 'resource_status' | 'resource_changes' | 'unavailable' | 'training' | 'references'
+export type WorkLogRow = { id: string; item: string; content: string }
+export type WorkLogDigital = { schema_version: 1; sections: { key: WorkLogSectionKey; title: string; rows: WorkLogRow[] }[] }
 export type WorkLogSummary = {
   date: string; event_count: number; revision: number; last_event_id: number
   has_unconfirmed_changes: boolean; confirmed_at: string | null
+  status: 'draft' | 'approved'; version: number
+  approved_revision: number | null; approved_at: string | null; approved_by: string | null
 }
 export type WorkLogDetail = {
   date: string; events: WorkLogEvent[]; notes: string; revisions: WorkLogRevision[]
   last_event_id: number; has_unconfirmed_changes: boolean
+  digital: WorkLogDigital; version: number; status: 'draft' | 'approved'
+  approved_revision: number | null; approved_at: string | null; approved_by: string | null
+  population_captured_at: string | null
+  permissions: { can_edit: boolean; can_approve: boolean }
+}
+export type WorkLogSnapshot = {
+  date: string; notes: string; events: WorkLogEvent[]; digital: WorkLogDigital | null
+  revision: number; confirmed_at: string; confirmed_by: string
+  population_captured_at?: string | null
+  status: 'draft' | 'approved'; approved_at: string | null; approved_by: string | null
 }
 
 export class WorkLogError extends Error {
@@ -35,6 +50,7 @@ export async function workLogPdf(path: string, signal: AbortSignal, init: Reques
     const body = await response.json().catch(() => null)
     throw new WorkLogError(typeof body?.detail === 'string' ? body.detail : `PDF를 불러오지 못했습니다. (${response.status})`, response.status)
   }
+  if (!response.headers.get('Content-Type')?.toLowerCase().includes('application/pdf')) throw new WorkLogError('서버가 PDF를 반환하지 않았습니다.', 502)
   return response.blob()
 }
 
