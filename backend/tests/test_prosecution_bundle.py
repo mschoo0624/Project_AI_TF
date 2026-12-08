@@ -15,7 +15,7 @@ from user.app.database import get_db
 from user.app.formation_card import pdf as formation_pdf
 from user.app.formation_card import router as formation_router
 from user.app.models.user import User
-from user.app.services import prosecution_pdf
+from user.app.services import prosecution_attachments, prosecution_pdf
 from user.app.services.auth import get_current_user
 from user.app.worklog.events import match_operation
 
@@ -104,10 +104,17 @@ def test_bundle_limits_each_upload_and_accepts_exact_limit(bundle_api, pdfs, fie
     assert '10 MiB' in response.json()['detail']
 
 
-@pytest.mark.parametrize('missing_field', ['complaint', 'formation_card'])
-def test_bundle_requires_both_pdfs(bundle_api, pdfs, missing_field):
-    del pdfs[missing_field]
+def test_bundle_requires_complaint_pdf(bundle_api, pdfs):
+    del pdfs['complaint']
     assert upload_bundle(bundle_api, pdfs).status_code == 422
+
+
+def test_manual_complaint_without_attachments_downloads_as_zip(bundle_api, pdfs):
+    response = upload_bundle(bundle_api, {'complaint': pdfs['complaint']})
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as bundle:
+        assert bundle.namelist() == ['고발장.pdf']
+        assert bundle.read('고발장.pdf') == pdfs['complaint']
 
 
 @pytest.mark.parametrize(('actor_id', 'unit_code', 'expected'), [
@@ -140,3 +147,102 @@ def test_uploads_are_bounded_and_closed_even_after_validation_failure(pdfs, inva
             upload.read.assert_not_awaited()
         else:
             upload.read.assert_awaited_once_with(api.MAX_BUNDLE_PDF_BYTES + 1)
+
+
+def generic_bundle(client, pdfs, files, *, legacy_card=False):
+    uploads = [('complaint', ('complaint.pdf', pdfs['complaint'], 'application/pdf'))]
+    if legacy_card:
+        uploads.append(('formation_card', ('card.pdf', pdfs['formation_card'], 'application/pdf')))
+    uploads.extend(('attachments', item) for item in files)
+    return client.post('/prosecution-documents/download-bundle', files=uploads)
+
+
+def test_bundle_preserves_multiple_generic_files_and_original_names(bundle_api, pdfs):
+    files = [('예비군 편성카드.pdf', pdfs['formation_card'], 'application/pdf'),
+             ('확인서.hwp', b'original-hwp', 'application/x-hwp'),
+             ('증거 사진.png', b'original-image', 'image/png'),
+             ('other.zip', b'original-archive', 'application/zip')]
+    response = generic_bundle(bundle_api, pdfs, files)
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as bundle:
+        assert bundle.namelist() == ['고발장.pdf', *[item[0] for item in files]]
+        assert bundle.read('고발장.pdf') == pdfs['complaint']
+        for name, content, _ in files:
+            assert bundle.read(name) == content
+        assert all(item.compress_type == ZIP_STORED for item in bundle.infolist())
+
+
+def test_bundle_sanitizes_paths_and_keeps_all_files_when_names_collide(bundle_api, pdfs):
+    files = [('..\\sub/고발장.pdf', b'not-overwritten', 'application/pdf'),
+             ('../예비군 편성카드.pdf', b'second-card', 'application/pdf'),
+             ('../evidence.txt', b'first', 'text/plain'),
+             ('evidence (2).txt', b'preexisting-suffix', 'text/plain'),
+             ('EVIDENCE.TXT', b'case-collision', 'text/plain'),
+             ('../folder/증거:자료.txt', b'safe-name', 'text/plain')]
+    response = generic_bundle(bundle_api, pdfs, files, legacy_card=True)
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as bundle:
+        assert bundle.namelist() == ['고발장.pdf', '예비군 편성카드.pdf', '고발장 (2).pdf',
+                                     '예비군 편성카드 (2).pdf', 'evidence.txt', 'evidence (2).txt',
+                                     'EVIDENCE (3).TXT', '증거_자료.txt']
+        assert bundle.read('고발장.pdf') == pdfs['complaint']
+        for archived_name, (_, original, _) in zip(bundle.namelist()[2:], files):
+            assert bundle.read(archived_name) == original
+
+
+def test_bundle_handles_duplicate_maximum_length_names(bundle_api, pdfs):
+    filename = '가' * 196 + '.txt'
+    response = generic_bundle(bundle_api, pdfs, [(filename, b'first', 'text/plain'),
+                                                 (filename, b'second', 'text/plain')])
+    assert response.status_code == 200, response.text
+    with ZipFile(BytesIO(response.content)) as bundle:
+        names = bundle.namelist()[1:]
+        assert len(names) == len(set(names)) == 2
+        assert all(len(name) <= 200 for name in names)
+        assert bundle.read(names[0]) == b'first'
+        assert bundle.read(names[1]) == b'second'
+
+
+def test_generic_bundle_bounds_files_total_and_count(bundle_api, pdfs, monkeypatch):
+    monkeypatch.setattr(prosecution_attachments, 'MAX_ATTACHMENT_BYTES', 6)
+    monkeypatch.setattr(prosecution_attachments, 'MAX_TOTAL_ATTACHMENT_BYTES', 10)
+    monkeypatch.setattr(prosecution_attachments, 'MAX_ATTACHMENT_COUNT', 2)
+    def file(content):
+        return ('data.bin', content, 'application/octet-stream')
+    assert generic_bundle(bundle_api, pdfs, [file(b'123456'), file(b'1234')]).status_code == 200
+    assert generic_bundle(bundle_api, pdfs, [file(b'1234567')]).status_code == 413
+    assert generic_bundle(bundle_api, pdfs, [file(b'123456'), file(b'12345')]).status_code == 413
+    assert generic_bundle(bundle_api, pdfs, [file(b'1')] * 3).status_code == 413
+    assert generic_bundle(bundle_api, pdfs, [file(b'')]).status_code == 422
+
+
+def test_legacy_card_counts_toward_attachment_limits(bundle_api, pdfs, monkeypatch):
+    files = [('manual.txt', b'x', 'text/plain')]
+    monkeypatch.setattr(prosecution_attachments, 'MAX_ATTACHMENT_COUNT', 1)
+    assert generic_bundle(bundle_api, pdfs, files, legacy_card=True).status_code == 413
+    monkeypatch.setattr(prosecution_attachments, 'MAX_ATTACHMENT_COUNT', 20)
+    monkeypatch.setattr(prosecution_attachments, 'MAX_TOTAL_ATTACHMENT_BYTES', len(pdfs['formation_card']))
+    assert generic_bundle(bundle_api, pdfs, [], legacy_card=True).status_code == 200
+    assert generic_bundle(bundle_api, pdfs, files, legacy_card=True).status_code == 413
+
+
+@pytest.mark.parametrize('invalid', [None, 'complaint', 'attachment'])
+def test_generic_upload_streams_are_bounded_and_closed_after_errors(pdfs, invalid):
+    complaint = UploadFile(file=BytesIO(b'' if invalid == 'complaint' else pdfs['complaint']), filename='complaint.pdf')
+    attachments = [UploadFile(file=BytesIO(b'' if invalid == 'attachment' else b'first'), filename='first.txt'),
+                   UploadFile(file=BytesIO(b'second'), filename='second.txt')]
+    for upload in [complaint, *attachments]:
+        upload.read = AsyncMock(wraps=upload.read)
+    if invalid:
+        with pytest.raises(HTTPException) as error:
+            asyncio.run(api.download_bundle(complaint=complaint, attachments=attachments))
+        assert error.value.status_code == 422
+    else:
+        assert asyncio.run(api.download_bundle(complaint=complaint, attachments=attachments)).status_code == 200
+    assert all(upload.file.closed for upload in [complaint, *attachments])
+    complaint.read.assert_awaited_once_with(api.MAX_BUNDLE_PDF_BYTES + 1)
+    for position, upload in enumerate(attachments):
+        if invalid == 'complaint' or (invalid == 'attachment' and position == 1):
+            upload.read.assert_not_awaited()
+        else:
+            upload.read.assert_awaited_once_with(prosecution_attachments.MAX_ATTACHMENT_BYTES + 1)

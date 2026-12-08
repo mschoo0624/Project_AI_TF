@@ -10,7 +10,6 @@ export const fieldGroups: { title: string; fields: Field[] }[] = [
 ]
 
 export const textFields: Field[] = [['summary', '범죄사실요약'], ['reason', '5. 고발이유'], ['evidence', '6. 증거자료']]
-const linkedFields = new Set(['name', 'rank', 'reserve_unit', 'military_number', 'address', 'period'])
 const authoritativeFields = ['number', 'police', 'commander', 'complainant_address', 'office_phone', 'mobile_phone', 'repeat']
 
 export function createBlankDraft(): DraftFields {
@@ -24,10 +23,19 @@ export function fieldMaxLength(key: string) {
   return key === 'period' || key === 'reserve_unit' ? 1500 : 200
 }
 
-export function isLinkedField(key: string, sources: DraftSources | null, saved: boolean) {
-  if (key === 'military_number' || authoritativeFields.includes(key)) return true
-  const values: DraftFields = sources?.person ?? {}
-  return !saved && linkedFields.has(key) && (key === 'period' || Boolean(values[key]))
+export function isLinkedField(key: string, manual = false) {
+  return authoritativeFields.includes(key) || (!manual && key === 'military_number')
+}
+
+export function applyManualDefaults(current: DraftFields, defaults: DraftFields): DraftFields {
+  return { ...current, ...Object.fromEntries(authoritativeFields.map(key => [key, defaults[key] ?? ''])) }
+}
+
+export function mergeAutomaticFields(current: DraftFields, previous: DraftFields | null, next: DraftFields): DraftFields {
+  const changes = Object.fromEntries(Object.entries(next).filter(([key]) =>
+    authoritativeFields.includes(key) || key === 'military_number'
+    || current[key] === (previous?.[key] ?? '')))
+  return updateDraftFields(current, changes)
 }
 
 export const formatTraining = (record: Training) =>
@@ -72,7 +80,7 @@ export function complaintReason(fields: DraftFields): string {
 
 export function updateDraftFields(current: DraftFields, changes: DraftFields): DraftFields {
   const next = { ...current, ...changes }
-  const automatic = (!current.military_number && !current.reason) || current.reason === complaintReason(current)
+  const automatic = current.reason === complaintReason(current)
   if (!('reason' in changes) && automatic) next.reason = complaintReason(next)
   return next
 }
@@ -83,7 +91,8 @@ export function applySources(current: DraftFields, sources: DraftSources, record
   const displayedDates = records.map((record, index) => periods[index] ?? compactDates(record.dates))
   const facts = records.map((record, index) => [displayedDates[index], record.training_type, `${record.training_round}차`]
     .filter(Boolean).join(' '))
-  return updateDraftFields(current, {
+  const initial = !current.military_number && !current.reason ? { ...current, reason: complaintReason(current) } : current
+  return updateDraftFields(initial, {
     ...sources.person,
     ...sources.document_defaults,
     repeat: sources.repeat,

@@ -1,5 +1,13 @@
 import { authenticatedFetch, apiBase } from '../training/auth'
 
+export class ProsecutionHttpError extends Error {
+  readonly status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function prosecutionResponse(path: string, init: RequestInit): Promise<Response> {
   let response: Response
   try {
@@ -17,7 +25,7 @@ async function prosecutionResponse(path: string, init: RequestInit): Promise<Res
     else if (response.status === 401) message = '로그인이 필요합니다. 다시 로그인하세요.'
     else if (response.status === 403) message = '고발장 요청을 처리할 권한이 없습니다.'
     else if ([502, 503, 504].includes(response.status) && !detail) message = '백엔드에 연결하지 못했습니다. 서버 실행 상태를 확인하세요.'
-    throw new Error(`${message} (HTTP ${response.status})`)
+    throw new ProsecutionHttpError(`${message} (HTTP ${response.status})`, response.status)
   }
   return response
 }
@@ -39,10 +47,15 @@ export async function prosecutionPdfRequest(path: string, init: RequestInit = {}
   return pdf
 }
 
-export async function prosecutionBundleRequest(complaint: Blob, formationCard: Blob, signal: AbortSignal): Promise<Blob> {
+export async function prosecutionFileRequest(path: string, init: RequestInit = {}): Promise<Blob> {
+  const response = await prosecutionResponse(path, { ...init, cache: 'no-store' })
+  return response.blob()
+}
+
+export async function prosecutionBundleRequest(complaint: Blob, attachments: { filename: string; blob: Blob }[], signal: AbortSignal): Promise<Blob> {
   const body = new FormData()
   body.append('complaint', complaint, 'prosecution.pdf')
-  body.append('formation_card', formationCard, 'formation-card.pdf')
+  for (const attachment of attachments) body.append('attachments', attachment.blob, attachment.filename)
   const response = await prosecutionResponse('/prosecution-documents/download-bundle', {
     method: 'POST', body, signal, cache: 'no-store',
   })

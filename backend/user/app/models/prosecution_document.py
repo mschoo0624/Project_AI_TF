@@ -9,7 +9,8 @@ class ProsecutionDocument(Base):
     __tablename__ = 'prosecution_document'
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    person_id: Mapped[str] = mapped_column(ForeignKey('person.military_number'), index=True)
+    person_id: Mapped[str | None] = mapped_column(ForeignKey('person.military_number'), index=True, nullable=True)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default='linked', server_default='linked')
     unit_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     fields_json: Mapped[str] = mapped_column(Text, nullable=False)
     training_snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)

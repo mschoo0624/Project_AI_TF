@@ -1,7 +1,7 @@
 """Read-only source facts for a staff-reviewed complaint draft."""
 from datetime import date, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from user.app.models.education import Education
@@ -16,8 +16,15 @@ from user.app.services.training import (
 )
 
 
-def repeat_status(db: Session, person_id: str, *, exclude_id: str | None = None) -> str:
-    query = select(ProsecutionDocument.id).where(ProsecutionDocument.person_id == person_id)
+def repeat_status(db: Session, person_id: str | None, *, exclude_id: str | None = None) -> str:
+    person_id = (person_id or '').strip()
+    if not person_id:
+        return ''
+    query = select(ProsecutionDocument.id).where(or_(
+        ProsecutionDocument.person_id == person_id,
+        and_(ProsecutionDocument.mode == 'manual',
+             func.trim(func.json_extract(ProsecutionDocument.fields_json, '$.military_number')) == person_id),
+    ))
     if exclude_id is not None:
         query = query.where(ProsecutionDocument.id != exclude_id)
     return 'repeat' if db.scalar(query.limit(1)) is not None else 'first'

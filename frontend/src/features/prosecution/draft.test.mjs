@@ -7,7 +7,7 @@ const source = readFileSync(new URL('./draft.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const { applySources, complaintReason, createBlankDraft, formatTraining, isLinkedField, trainingLaw, updateDraftFields } = await import(
+const { applyManualDefaults, applySources, complaintReason, createBlankDraft, formatTraining, isLinkedField, mergeAutomaticFields, trainingLaw, updateDraftFields } = await import(
   `data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`,
 )
 
@@ -40,19 +40,19 @@ test('summary includes actual missed dates, type and round without inventing not
   assert.equal(form.period, '2026.10.05 ~ 2026.10.05')
   assert.equal(form.police, '광주북부경찰서')
   for (const key of ['location', 'delivered_at', 'deliverer', 'recipient']) assert.equal(form[key], '')
-  assert.equal(isLinkedField('police', sources, false), true)
+  assert.equal(isLinkedField('police'), true)
   assert.equal(form.repeat, 'first')
-  assert.equal(isLinkedField('repeat', sources, false), true)
-  assert.equal(isLinkedField('repeat', sources, true), true)
+  assert.equal(isLinkedField('repeat'), true)
+  assert.equal(isLinkedField('repeat', true), true)
   assert.equal(applySources(form, { ...sources, repeat: 'repeat' }, [record('기본훈련')]).repeat, 'repeat')
 })
 
 test('registered address is filled and missing address preserves manual input', () => {
   const withAddress = { ...sources, person: { ...sources.person, address: '서울시 시험주소' } }
   assert.equal(applySources(createBlankDraft(), withAddress, []).address, '서울시 시험주소')
-  assert.equal(isLinkedField('address', withAddress, false), true)
+  assert.equal(isLinkedField('address'), false)
   const withoutAddress = { ...sources, person: { ...sources.person, address: '' } }
-  assert.equal(isLinkedField('address', withoutAddress, false), false)
+  assert.equal(isLinkedField('address'), false)
   assert.equal(applySources({ ...createBlankDraft(), address: '담당자 입력 주소' }, withoutAddress, []).address, '담당자 입력 주소')
 })
 
@@ -129,4 +129,33 @@ test('manual and intentionally cleared reasons survive table and training change
     assert.equal(changed.reason, reason)
     assert.equal(changed.location, '변경한 훈련장')
   }
+})
+
+test('manual drafts keep typed fields when unit defaults arrive and allow unregistered identities', () => {
+  const typed = { ...createBlankDraft(), name: '직접 입력', military_number: 'unregistered', address: '직접 주소', reason: '직접 사유' }
+  const result = applyManualDefaults(typed, { ...sources.document_defaults, name: '덮어쓰면 안 됨', repeat: 'first' })
+  assert.equal(result.name, typed.name)
+  assert.equal(result.military_number, typed.military_number)
+  assert.equal(result.address, typed.address)
+  assert.equal(result.reason, typed.reason)
+  assert.equal(result.commander, sources.document_defaults.commander)
+  assert.equal(isLinkedField('military_number', true), false)
+  assert.equal(isLinkedField('military_number'), true)
+  for (const key of ['name', 'rank', 'address', 'reserve_unit', 'period', 'summary']) assert.equal(isLinkedField(key), false)
+})
+
+test('linked selection changes refresh untouched fields and preserve deliberate edits', () => {
+  const initial = applySources(createBlankDraft(), sources, [record('기본훈련')])
+  const edited = updateDraftFields(initial, { name: '수정 성명', address: '수정 주소', period: '직접 기간', reason: '' })
+  const next = applySources(createBlankDraft(), sources, [record('동원훈련Ⅰ형')])
+  const result = mergeAutomaticFields(edited, initial, next)
+  for (const key of ['name', 'address', 'period', 'reason']) assert.equal(result[key], edited[key])
+  assert.equal(result.law, next.law)
+  assert.equal(result.summary, next.summary)
+})
+
+test('intentionally blank manual reason stays blank even without a military number', () => {
+  const initial = { ...createBlankDraft(), name: '수동 성명' }
+  const edited = updateDraftFields(initial, { address: '새 주소' })
+  assert.equal(edited.reason, '')
 })

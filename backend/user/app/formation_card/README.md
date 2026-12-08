@@ -1,6 +1,6 @@
 # 예비군 편성카드 PDF
 
-통합 백엔드에서 특정 인원의 현재 DB 정보를 원본 편성카드 양식에 채워 반환합니다. 고발장 작성 화면에서도 첨부자료로 생성해 내려받을 수 있습니다. DB 열·저장 이력은 추가하지 않으며 출력 요청은 DB를 수정하거나 훈련시간을 재계산하지 않습니다.
+통합 백엔드에서 특정 인원의 현재 DB 정보를 원본 편성카드 양식에 채워 반환합니다. 고발장 작성 화면에서도 첨부자료로 생성해 내려받을 수 있습니다. 출력 API 자체는 DB를 수정하거나 훈련시간을 재계산하지 않습니다. 고발장과 함께 저장한 카드 원본은 별도 첨부 테이블에 보관합니다.
 
 ```text
 GET /reservists/{군번}/formation-card.pdf
@@ -13,9 +13,13 @@ GET /reservists/{군번}/formation-card.pdf?download=true
 
 ## 고발장 첨부자료 다운로드
 
-[고발장 작성 화면](../../../../frontend/src/features/prosecution/README.md)에 진입하면 기본 인원·훈련 정보가 준비된 뒤 고발장과 편성카드 PDF를 한 번 자동 생성합니다. 이후 고발장 수정은 ‘작성’을 눌러 반영합니다. 같은 대상자의 작성 탭이 활성 상태인 동안 편성카드를 재사용하며, 고발장 수정·재작성·원본 양식 보기 전환으로 편성카드를 다시 생성하지 않습니다. 생성 오류가 있으면 편성카드만 다시 요청할 수 있습니다. 대상자·저장 문서를 변경하거나 고발대상자 내부 탭·상위 메뉴 이동으로 작성 탭을 벗어나면 임시 PDF와 미리보기 URL을 해제합니다. 재진입·저장 문서 열기 시에는 현재 입력값이 준비된 뒤 다시 한 번 자동 생성합니다. 고발장의 저장·인쇄는 기존 버튼에서 별도로 처리합니다.
+[고발장 작성 화면](../../../../frontend/src/features/prosecution/README.md)은 대상자 없이 직접 작성할 수 있으며, 고발대상자 목록에서 진입하면 해당 인원·훈련 정보와 고발장·편성카드 PDF를 한 번 자동 생성합니다. 직접 작성은 공통 정보만 자동 입력하고 ‘작성’으로 PDF를 만듭니다. ‘증거자료’의 ‘편성카드 첨부’에서 등록 인원을 검색해 여러 사람의 카드를 추가할 수 있고, ‘파일 업로드’로 일반 파일도 여러 개 첨부할 수 있습니다. 각 파일은 개별 다운로드·삭제가 가능합니다.
 
-생성된 편성카드는 ‘증거자료 - 예비군 편성카드’에서 내려받습니다. ‘모두 다운로드’는 현재 생성된 고발장과 편성카드 Blob을 multipart 필드 `complaint`, `formation_card`로 `POST /prosecution-documents/download-bundle`에 보냅니다. 각 PDF는 10 MiB 이하여야 하며 초과하면 413, 비었거나 손상된 PDF는 422를 반환합니다. 고발장 API의 로그인·부대코드 확인을 거쳐 업로드한 원본 바이트를 `고발장.pdf`, `예비군 편성카드.pdf`로 묶은 ZIP을 반환합니다. 이 요청은 업무 데이터 조회·DB 저장·PDF 재생성을 수행하지 않으며, 응답은 `application/zip`, `Cache-Control: no-store`를 사용합니다.
+생성한 카드는 같은 작성 세션에서 인원별로 재사용합니다. 고발장 수정·재작성·원본 양식 전환·내부 탭 재진입으로 카드를 다시 생성하지 않으며, 삭제 후 같은 인원을 다시 선택해도 캐시를 사용합니다. 실패한 카드는 ‘편성카드 첨부’에서 다시 선택해 요청할 수 있습니다. 내부 탭을 벗어나면 고발장 미리보기 URL만 해제하고 첨부는 유지합니다. 새 문서·다른 대상자·저장 문서로 전환하거나 상위 페이지를 떠나 화면이 해제되면 이전 임시 자료와 요청을 정리합니다.
+
+고발장을 저장하면 첨부 원본 바이트·파일명·MIME 유형·종류·크기·순서를 `prosecution_attachment` 테이블에 보관합니다. 저장 문서를 열면 저장된 목록과 원본 바이트를 사용하며 편성카드를 현재 DB로 다시 생성하지 않습니다. 첨부 목록/저장은 `GET`/`PUT /prosecution-documents/{id}/attachments`, 개별 다운로드는 `GET /prosecution-documents/{id}/attachments/{attachment_id}`입니다. 저장은 같은 동대 권한과 문서 버전을 검사하며 첨부 집합을 한 트랜잭션으로 교체합니다. 최대 20개, 파일별 10 MiB, 전체 50 MiB이며 자세한 multipart 형식은 고발장 문서를 참고하세요.
+
+‘모두 다운로드’는 현재 고발장 PDF를 `complaint`, 첨부파일을 반복 `attachments` 필드로 `POST /prosecution-documents/download-bundle`에 보냅니다. 기존 `formation_card` PDF 필드도 선택 사항으로 지원하며 첨부 없는 문서는 고발장만 ZIP에 담습니다. 고발장 PDF는 별도 10 MiB·PDF 유효성 검사를, 첨부는 위 개수·크기 제한을 적용합니다. 초과하면 413, 빈 파일·잘못된 PDF는 422를 반환합니다. 로그인·부대코드 확인 후 원본 바이트를 `고발장.pdf`와 안전한 첨부파일명으로 묶고 중복명에는 순번을 붙입니다. ZIP 생성은 업무 데이터 조회·DB 저장·PDF 재생성을 수행하지 않으며, 응답은 `application/zip`, `Cache-Control: no-store`입니다.
 
 ## 원본과 구성
 
@@ -48,5 +52,5 @@ GET /reservists/{군번}/formation-card.pdf?download=true
 프로젝트 루트에서 실행합니다. 가상 인원·메모리 SQLite만 사용합니다.
 
 ```powershell
-.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_formation_card_data.py backend/tests/test_formation_card_pdf.py backend/tests/test_prosecution_bundle.py desktop/test_build.py -q -p no:cacheprovider
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_formation_card_data.py backend/tests/test_formation_card_pdf.py backend/tests/test_prosecution_attachments.py backend/tests/test_prosecution_bundle.py desktop/test_build.py -q -p no:cacheprovider
 ```

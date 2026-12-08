@@ -21,7 +21,8 @@ const complaintBytes = new Uint8Array([37, 80, 68, 70, 45, 49, 0, 255])
 const cardBytes = new Uint8Array([37, 80, 68, 70, 45, 50, 128, 0])
 const documents = () => [
   new Blob([complaintBytes], { type: 'application/pdf' }),
-  new Blob([cardBytes], { type: 'application/pdf' }),
+  [{ filename: '홍길동 편성카드.pdf', blob: new Blob([cardBytes], { type: 'application/pdf' }) },
+    { filename: '통지서 수령증.png', blob: new Blob([new Uint8Array([0, 255])], { type: 'image/png' }) }],
 ]
 
 test('bundle sends the existing PDFs once through authenticated multipart upload and preserves response bytes', async () => {
@@ -36,14 +37,14 @@ test('bundle sends the existing PDFs once through authenticated multipart upload
     assert.ok(init.body instanceof FormData)
     // The browser must supply the multipart boundary rather than a JSON header.
     assert.equal(new Headers(init.headers).get('Content-Type'), null)
-    assert.deepEqual([...init.body.keys()], ['complaint', 'formation_card'])
-    for (const [field, filename, expected] of [
-      ['complaint', 'prosecution.pdf', complaintBytes],
-      ['formation_card', 'formation-card.pdf', cardBytes],
+    assert.deepEqual([...init.body.keys()], ['complaint', 'attachments', 'attachments'])
+    for (const [file, filename, type, expected] of [
+      [init.body.get('complaint'), 'prosecution.pdf', 'application/pdf', complaintBytes],
+      [init.body.getAll('attachments')[0], '홍길동 편성카드.pdf', 'application/pdf', cardBytes],
+      [init.body.getAll('attachments')[1], '통지서 수령증.png', 'image/png', new Uint8Array([0, 255])],
     ]) {
-      const file = init.body.get(field)
       assert.equal(file.name, filename)
-      assert.equal(file.type, 'application/pdf')
+      assert.equal(file.type, type)
       assert.deepEqual(new Uint8Array(await file.arrayBuffer()), expected)
     }
     return new Response(zipBytes, { headers: { 'Content-Type': 'application/zip' } })
@@ -51,6 +52,14 @@ test('bundle sends the existing PDFs once through authenticated multipart upload
   const result = await api.prosecutionBundleRequest(...documents(), controller.signal)
   assert.deepEqual(requests, ['/api/prosecution-documents/download-bundle'])
   assert.deepEqual(new Uint8Array(await result.arrayBuffer()), zipBytes)
+})
+
+test('manual complaint without attachments can be downloaded alone', async () => {
+  const api = loadApi(async (_url, init) => {
+    assert.deepEqual([...init.body.keys()], ['complaint'])
+    return new Response('zip-bytes', { headers: { 'Content-Type': 'application/zip' } })
+  })
+  await api.prosecutionBundleRequest(documents()[0], [], new AbortController().signal)
 })
 
 test('bundle rejects a successful response that is not a ZIP download', async t => {

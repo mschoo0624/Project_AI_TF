@@ -27,8 +27,11 @@ def _timestamp() -> str:
 
 
 def _stored_repeat(db: Session, row: ProsecutionDocument, fields: dict[str, str]) -> str:
+    person_id = fields.get('military_number') if row.mode == 'manual' else row.person_id
+    if not person_id or not person_id.strip():
+        return ''
     value = fields.get('repeat')
-    return value if value in {'first', 'repeat'} else repeat_status(db, row.person_id, exclude_id=row.id)
+    return value if value in {'first', 'repeat'} else repeat_status(db, person_id, exclude_id=row.id)
 
 
 def _detail(db: Session, row: ProsecutionDocument) -> dict:
@@ -36,7 +39,7 @@ def _detail(db: Session, row: ProsecutionDocument) -> dict:
     fields = json.loads(row.fields_json)
     fields['repeat'] = _stored_repeat(db, row, fields)
     return {
-        'id': row.id, 'person_id': row.person_id, 'unit_code': row.unit_code,
+        'id': row.id, 'mode': row.mode, 'person_id': row.person_id, 'unit_code': row.unit_code,
         'fields': fields,
         'training_record_ids': [item['id'] for item in snapshot], 'training_snapshot': snapshot,
         'version': row.version, 'created_at': row.created_at, 'updated_at': row.updated_at,
@@ -64,7 +67,8 @@ def list_documents(db: Session, *, unit_code: str) -> list[dict]:
     for row in rows:
         fields = json.loads(row.fields_json)
         result.append({
-            'id': row.id, 'person_id': row.person_id, 'name': fields.get('name', ''),
+            'id': row.id, 'mode': row.mode, 'person_id': row.person_id, 'name': fields.get('name', ''),
+            'military_number': fields.get('military_number', row.person_id or ''),
             'document_number': fields.get('number', ''), 'created_at': row.created_at,
             'updated_at': row.updated_at, 'version': row.version,
         })
@@ -75,11 +79,13 @@ def get_document(db: Session, identifier: UUID, *, unit_code: str) -> dict:
     return _detail(db, _stored(db, identifier, unit_code=unit_code))
 
 
-def _existing_creation(db: Session, identifier: str, creation_hashes: set[str], unit_code: str) -> dict | None:
+def _existing_creation(db: Session, identifier: str, creation_hashes: set[str], unit_code: str,
+                       mode: str) -> dict | None:
     existing = db.get(ProsecutionDocument, identifier)
     if existing is None:
         return None
-    if existing.creation_hash not in creation_hashes or existing.unit_code not in (None, unit_code):
+    if (existing.creation_hash not in creation_hashes or existing.unit_code not in (None, unit_code)
+            or existing.mode != mode):
         raise HTTPException(409, '동일한 저장 요청에 다른 내용이 있습니다. 저장된 문서를 다시 불러오세요.')
     return _detail(db, existing)
 
@@ -88,13 +94,18 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
     if not unit_code or not unit_code.strip():
         raise HTTPException(422, '계정에 부대코드가 등록되어 있지 않습니다.')
     identifier = str(payload.id)
-    _check_identity(payload.fields, payload.person_id)
+    if payload.mode == 'linked':
+        _check_identity(payload.fields, payload.person_id)
     requested_snapshot = sorted((item.model_dump() for item in payload.training_snapshot), key=lambda item: item['id'])
     creation_content = {
         'person_id': payload.person_id, 'fields': payload.fields,
         'training_record_ids': payload.training_record_ids,
         'training_snapshot': requested_snapshot,
     }
+    # Keep linked hashes byte-for-byte compatible with saved requests. A manual
+    # document has its own explicit mode and cannot be retried as a linked one.
+    if payload.mode == 'manual':
+        creation_content['mode'] = payload.mode
     # Older documents used the complete request hash. Keep exact legacy retries
     # readable while excluding server-owned values from all new request hashes.
     legacy_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
@@ -111,26 +122,28 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
     creation_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
     creation_hashes = {creation_hash, unit_defaults_hash, previous_hash, legacy_hash}
     # Retry committed requests before checking eligibility, which may have changed.
-    if existing := _existing_creation(db, identifier, creation_hashes, unit_code):
+    if existing := _existing_creation(db, identifier, creation_hashes, unit_code, payload.mode):
         return existing
-    person = db.get(Person, payload.person_id)
-    if person is None:
-        raise HTTPException(404, '대상자를 찾을 수 없습니다.')
-    source = draft_sources(db, person, unit_code=unit_code)
-    eligible = {item['id']: item for item in source['records']}
-    if not source['is_target'] or not set(payload.training_record_ids) <= eligible.keys():
-        raise HTTPException(409, '선택한 훈련의 고발 검토 대상 여부가 변경되었습니다. 대상자 정보를 다시 불러오세요.')
-    current_snapshot = [eligible[key] for key in payload.training_record_ids]
-    if _encode(requested_snapshot) != _encode(current_snapshot):
-        raise HTTPException(409, '작성 근거가 변경되었습니다. 초안을 다시 작성하세요.')
+    current_snapshot = []
+    if payload.mode == 'linked':
+        person = db.get(Person, payload.person_id)
+        if person is None:
+            raise HTTPException(404, '대상자를 찾을 수 없습니다.')
+        source = draft_sources(db, person, unit_code=unit_code)
+        eligible = {item['id']: item for item in source['records']}
+        if not source['is_target'] or not set(payload.training_record_ids) <= eligible.keys():
+            raise HTTPException(409, '선택한 훈련의 고발 검토 대상 여부가 변경되었습니다. 대상자 정보를 다시 불러오세요.')
+        current_snapshot = [eligible[key] for key in payload.training_record_ids]
+        if _encode(requested_snapshot) != _encode(current_snapshot):
+            raise HTTPException(409, '작성 근거가 변경되었습니다. 초안을 다시 작성하세요.')
     now = _timestamp()
     try:
         fields = apply_document_defaults(db, payload.fields, number=allocate_document_number(db), unit_code=unit_code)
         # Number allocation holds the write lock, so simultaneous saves cannot
         # both treat the same person's first complaint as a first document.
-        fields['repeat'] = repeat_status(db, payload.person_id)
+        fields['repeat'] = repeat_status(db, payload.fields['military_number'])
         row = ProsecutionDocument(
-            id=identifier, person_id=payload.person_id, unit_code=unit_code, fields_json=_encode(fields),
+            id=identifier, mode=payload.mode, person_id=payload.person_id, unit_code=unit_code, fields_json=_encode(fields),
             training_snapshot_json=_encode(current_snapshot),
             creation_hash=creation_hash, version=1, created_at=now, updated_at=now,
             created_by=username[:100], updated_by=username[:100],
@@ -139,7 +152,7 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
         db.commit()
     except IntegrityError:
         db.rollback()
-        if existing := _existing_creation(db, identifier, creation_hashes, unit_code):
+        if existing := _existing_creation(db, identifier, creation_hashes, unit_code, payload.mode):
             return existing
         raise
     except Exception:
@@ -151,7 +164,8 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
 
 def update_document(db: Session, identifier: UUID, payload: DraftUpdate, username: str, *, unit_code: str) -> dict:
     row = _stored(db, identifier, unit_code=unit_code)
-    _check_identity(payload.fields, row.person_id)
+    if row.mode == 'linked':
+        _check_identity(payload.fields, row.person_id)
     stored_fields = json.loads(row.fields_json)
     if row.unit_code:
         fields = apply_document_defaults(db, payload.fields, number=stored_fields.get('number', ''), unit_code=row.unit_code)
@@ -160,7 +174,11 @@ def update_document(db: Session, identifier: UUID, payload: DraftUpdate, usernam
         # snapshot instead of assigning the editing account's unit to history.
         fields = {**payload.fields, 'number': stored_fields.get('number', ''),
                   **{key: stored_fields.get(key, '') for key in UNIT_FIELDS}}
-    fields['repeat'] = _stored_repeat(db, row, stored_fields)
+    if (row.mode == 'manual'
+            and payload.fields['military_number'].strip() != stored_fields.get('military_number', '').strip()):
+        fields['repeat'] = repeat_status(db, payload.fields['military_number'], exclude_id=row.id)
+    else:
+        fields['repeat'] = _stored_repeat(db, row, stored_fields)
     # Atomically reject stale edits instead of overwriting another screen.
     result = db.execute(update(ProsecutionDocument).where(
         ProsecutionDocument.id == str(identifier), ProsecutionDocument.version == payload.version,

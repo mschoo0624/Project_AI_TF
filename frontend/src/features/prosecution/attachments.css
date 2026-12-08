@@ -1,0 +1,19 @@
+.prosecution-attachments { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:12px 18px; color:#26364a; }
+.prosecution-attachments h3 { margin:8px 0 0; font-size:13px; font-weight:600; white-space:nowrap; }
+.prosecution-attachments-body { min-width:0; text-align:right; }
+.prosecution-attachment-list { display:flex; flex-direction:column; gap:7px; max-height:205px; overflow-y:auto; margin:0; padding:0; list-style:none; }
+.prosecution-attachment-list li { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; }
+.prosecution-attachment-name { min-width:0; overflow-wrap:anywhere; text-align:right; }
+.prosecution-attachment-list button { flex:none; }
+.prosecution-draft .prosecution-attachment-remove { padding:5px 7px; border-color:transparent; color:#697a90; font-size:16px; }
+.prosecution-attachment-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:7px; margin-top:12px; }
+.prosecution-attachments-empty { margin:8px 0; color:#697a90; }
+.prosecution-attachments-body>p[role='status'] { margin:5px 0 9px; color:#697a90; }
+.prosecution-card-picker { width:min(94vw,640px); max-height:78vh; }
+.prosecution-card-picker button { padding:8px 13px; border:1px solid #cbd7e8; border-radius:7px; background:#fff; color:#25476a; font:inherit; cursor:pointer; white-space:nowrap; }
+.prosecution-card-picker button:hover:not(:disabled) { border-color:#a6c2e3; background:#f0f5fc; }
+.prosecution-card-picker button:disabled { opacity:.48; cursor:default; }
+.prosecution-card-picker button:focus-visible,.prosecution-card-picker input:focus-visible { outline:2px solid #087af4; outline-offset:1px; }
+.prosecution-card-picker .prosecution-saved-table th:last-child,.prosecution-card-picker .prosecution-saved-table td:last-child { text-align:right; }
+.prosecution-picker-status { margin:0 16px 12px; color:#697a90; }
+@media(max-width:600px) { .prosecution-attachments { grid-template-columns:minmax(0,1fr); gap:7px; } .prosecution-attachments h3 { margin-top:0; } }

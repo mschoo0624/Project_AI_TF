@@ -29,7 +29,9 @@ export type DraftFields = Record<string, string>
 
 export type SavedDocumentSummary = {
   id: string
-  person_id: string
+  person_id: string | null
+  military_number?: string
+  mode?: 'linked' | 'manual'
   name: string
   document_number: string
   version: number
@@ -39,7 +41,8 @@ export type SavedDocumentSummary = {
 
 export type SavedDocument = {
   id: string
-  person_id: string
+  person_id: string | null
+  mode?: 'linked' | 'manual'
   fields: DraftFields
   training_record_ids: number[]
   training_snapshot: Training[]

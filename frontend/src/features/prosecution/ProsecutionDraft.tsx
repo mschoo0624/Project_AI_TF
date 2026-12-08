@@ -11,14 +11,14 @@ export default function ProsecutionDraft({ draft, active, onShowTargets }: { dra
 
   return <main className="prosecution-draft">
     <header>
-      <div><h1>고발장 작성</h1><p>고발대상자 목록에서 ‘고발장 작성’을 누르면 인원·훈련 정보를 자동 입력합니다.</p></div>
+      <div><h1>고발장 작성</h1><p>직접 내용을 작성하거나 고발대상자 목록에서 인원·훈련 정보를 불러올 수 있습니다.</p></div>
       <div className="prosecution-header-actions">
-        <button type="button" disabled={saving} onClick={onShowTargets}>고발대상자 목록</button>
+        <button type="button" disabled={saving || draft.opening} onClick={draft.newManual}>새로 작성</button>
         <button type="button" disabled={saving} onClick={() => draft.setSavedListOpen(true)}>저장된 고발장</button>
         <button type="button" onClick={draft.toggleTemplate}>{showTemplate ? '작성 미리보기' : '원본 양식 보기'}</button>
       </div>
     </header>
-    {!saved && draft.detailError && <div role="alert" className="rm-org-error">
+    {draft.detailError && <div role="alert" className="rm-org-error">
       <p>{draft.detailError}</p>
       <button type="button" disabled={loading} onClick={draft.reload}>다시 불러오기</button>
     </div>}
@@ -27,7 +27,8 @@ export default function ProsecutionDraft({ draft, active, onShowTargets }: { dra
     {draft.notice && <p role="status" className="prosecution-save-notice">{draft.notice}</p>}
     <div className="prosecution-draft-layout">
       <section className="prosecution-draft-editor" aria-label="고발장 입력">
-        {!saved && loading && <p role="status">선택한 대상자의 인원·훈련 정보를 불러오는 중…</p>}
+        <div className="prosecution-editor-actions"><button type="button" disabled={saving || draft.opening} onClick={onShowTargets}>고발대상자 목록</button></div>
+        {!saved && loading && <p role="status">{draft.mode === 'manual' ? '문서 공통 정보를 불러오는 중…' : '선택한 대상자의 인원·훈련 정보를 불러오는 중…'}</p>}
         {sources && !saved && <>
           <p>{sources.reasons.join(' / ') || '현재 고발 검토 대상으로 분류되지 않은 인원입니다.'}</p>
           <fieldset><legend>초안에 포함할 훈련</legend>
@@ -40,22 +41,22 @@ export default function ProsecutionDraft({ draft, active, onShowTargets }: { dra
           </fieldset>
           {!draft.selected.length && sources.records.length > 0 && <p>저장할 고발장에 포함할 훈련을 하나 이상 선택하세요.</p>}
         </>}
-        {saved && <fieldset>
-          <legend>저장된 작성 근거 · {saved.fields.name}</legend><p>{saved.person_id}</p>
+        {saved && draft.draftRecords.length > 0 && <fieldset>
+          <legend>저장된 작성 근거 · {saved.fields.name}</legend><p>{saved.fields.military_number}</p>
           {draft.draftRecords.map(record => <p key={record.id}>{formatTraining(record)}</p>)}
-          <p>저장 당시 선택한 훈련입니다. 새 고발장은 고발대상자 목록의 ‘고발장 작성’에서 시작하세요.</p>
+          <p>저장 당시 선택한 훈련입니다.</p>
         </fieldset>}
-        {fieldGroups.map(group => <fieldset key={group.title} disabled={!generated || saving || (!saved && loading)}>
+        {fieldGroups.map(group => <fieldset key={group.title} disabled={!generated || saving || draft.opening || (draft.mode === 'linked' && !saved && loading)}>
           <legend>{group.title}</legend>
           <div className="prosecution-fields">{group.fields.map(([key, label]) => <label key={key}>{label}
-            <input value={form[key] ?? ''} readOnly={isLinkedField(key, sources, Boolean(saved))} maxLength={fieldMaxLength(key)}
+            <input value={form[key] ?? ''} readOnly={isLinkedField(key, draft.mode === 'manual')} maxLength={fieldMaxLength(key)}
               placeholder="확인 후 입력" inputMode={key === 'birth_digits' ? 'numeric' : undefined}
               onChange={event => draft.changeField(key, event.target.value)} />
             {key === 'number' && generated && !saved && <small className="prosecution-field-hint">연도별 순번 · 저장 시 확정</small>}
           </label>)}</div>
         </fieldset>)}
         {textFields.map(([key, label]) => <label key={key}>{label}
-          <textarea disabled={!generated || saving || (!saved && loading)} readOnly={isLinkedField(key, sources, Boolean(saved))} rows={5} maxLength={fieldMaxLength(key)} value={form[key]}
+          <textarea disabled={!generated || saving || draft.opening || (draft.mode === 'linked' && !saved && loading)} rows={5} maxLength={fieldMaxLength(key)} value={form[key]}
             placeholder={key === 'evidence' ? '실제로 확보한 자료만 기재: 소집통지서 수령증, 예비군편성카드 사본 등' : ''}
             onChange={event => draft.changeField(key, event.target.value)} />
         </label>)}
@@ -70,7 +71,7 @@ export default function ProsecutionDraft({ draft, active, onShowTargets }: { dra
     </div>
     {draft.savedListOpen && <ProsecutionSavedDocuments onClose={() => draft.setSavedListOpen(false)} onOpen={draft.openSaved} onPrint={draft.printSaved} />}
     {printDocument && <ProsecutionPrintDialog key={`${printDocument.id}:${printDocument.version}`} documentId={printDocument.id}
-      documentNumber={printDocument.fields.number} title={printDocument.fields.name || printDocument.person_id}
+      documentNumber={printDocument.fields.number} title={printDocument.fields.name || printDocument.fields.military_number || '수동 작성'}
       savedAt={documentTime(printDocument.updated_at)} onClose={draft.closePrint} />}
   </main>
 }

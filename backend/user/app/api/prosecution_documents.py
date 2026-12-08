@@ -1,19 +1,21 @@
 from io import BytesIO
+from typing import Annotated
 from uuid import UUID
 from urllib.parse import quote
 from zipfile import ZIP_STORED, ZipFile
 
 import pymupdf
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from user.app.database import get_db
 from user.app.models.user import User
 from user.app.schemas.prosecution_document import DraftCreate, DraftFields, DraftUpdate
-from user.app.services import prosecution_documents
+from user.app.services import prosecution_attachments, prosecution_documents
 from user.app.services.prosecution_pdf import render_document
-from user.app.services.prosecution_defaults import require_document_actor
+from user.app.services.prosecution_defaults import document_defaults, require_document_actor
+from user.app.services.prosecution_draft import repeat_status
 
 
 router = APIRouter(prefix='/prosecution-documents', tags=['prosecution-documents'],
@@ -54,20 +56,54 @@ def preview_document(payload: DraftFields):
 
 
 @router.post('/download-bundle')
-async def download_bundle(complaint: UploadFile = File(...), formation_card: UploadFile = File(...)):
-    """Bundle two existing PDFs (at most 10 MiB each) without rendering or saving them."""
+async def download_bundle(complaint: UploadFile = File(...),
+                          formation_card: Annotated[UploadFile | None, File()] = None,
+                          attachments: Annotated[list[UploadFile] | None, File()] = None):
+    """Bundle the current complaint and original attachments without rendering or saving."""
+    uploads = attachments or []
+    all_uploads = [complaint, *([formation_card] if formation_card else []), *uploads]
+    entries = []
     try:
-        complaint_pdf = await _read_bundle_pdf(complaint, '고발장')
-        formation_card_pdf = await _read_bundle_pdf(formation_card, '예비군 편성카드')
+        if len(uploads) + bool(formation_card) > prosecution_attachments.MAX_ATTACHMENT_COUNT:
+            raise HTTPException(413, '첨부자료는 최대 20개까지 내려받을 수 있습니다.')
+        entries.append(('고발장.pdf', await _read_bundle_pdf(complaint, '고발장')))
+        total = 0
+        if formation_card:
+            content = await _read_bundle_pdf(formation_card, '예비군 편성카드')
+            total += len(content)
+            entries.append(('예비군 편성카드.pdf', content))
+        for upload in uploads:
+            content = await upload.read(prosecution_attachments.MAX_ATTACHMENT_BYTES + 1)
+            if len(content) > prosecution_attachments.MAX_ATTACHMENT_BYTES:
+                raise HTTPException(413, '첨부자료는 파일별 10 MiB 이하여야 합니다.')
+            if not content:
+                raise HTTPException(422, '비어 있는 첨부자료는 내려받을 수 없습니다.')
+            total += len(content)
+            if total > prosecution_attachments.MAX_TOTAL_ATTACHMENT_BYTES:
+                raise HTTPException(413, '첨부자료의 전체 크기는 50 MiB 이하여야 합니다.')
+            entries.append((prosecution_attachments.safe_filename(upload.filename), content))
+        if total > prosecution_attachments.MAX_TOTAL_ATTACHMENT_BYTES:
+            raise HTTPException(413, '첨부자료의 전체 크기는 50 MiB 이하여야 합니다.')
     finally:
-        try:
-            await complaint.close()
-        finally:
-            await formation_card.close()
+        for upload in all_uploads:
+            await upload.close()
     archive = BytesIO()
+    used_names: set[str] = set()
     with ZipFile(archive, 'w', compression=ZIP_STORED) as bundle:
-        bundle.writestr('고발장.pdf', complaint_pdf)
-        bundle.writestr('예비군 편성카드.pdf', formation_card_pdf)
+        for name, content in entries:
+            candidate = name
+            stem, dot, extension = name.rpartition('.')
+            if not dot or len(extension) > 20:
+                stem, extension = name, ''
+            else:
+                extension = '.' + extension
+            number = 2
+            while candidate.casefold() in used_names:
+                suffix = f' ({number})'
+                candidate = stem[:200 - len(suffix) - len(extension)] + suffix + extension
+                number += 1
+            used_names.add(candidate.casefold())
+            bundle.writestr(candidate, content)
     filename = quote('고발장_첨부자료.zip', safe='')
     return Response(archive.getvalue(), media_type='application/zip', headers={
         'Content-Disposition': f"attachment; filename=prosecution-documents.zip; filename*=UTF-8''{filename}",
@@ -78,6 +114,13 @@ async def download_bundle(complaint: UploadFile = File(...), formation_card: Upl
 @router.get('')
 def list_documents(db: Session = Depends(get_db), actor: User = Depends(require_document_actor)):
     return prosecution_documents.list_documents(db, unit_code=actor.unit_code)
+
+
+@router.get('/defaults')
+def get_defaults(military_number: str = Query(default='', max_length=200),
+                 db: Session = Depends(get_db), actor: User = Depends(require_document_actor)):
+    return {'fields': {**document_defaults(db, unit_code=actor.unit_code),
+                       'repeat': repeat_status(db, military_number)}}
 
 
 @router.get('/{identifier}')
