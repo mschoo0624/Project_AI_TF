@@ -84,6 +84,10 @@ def _fill_form(document, snapshot: dict, revision: int, preview: bool):
     state = '미리보기 · 저장 전' if preview else f'저장본 {revision}'
     summary = f"처리 {len(snapshot['events'])}건 · {state}\n"
     summary += ' / '.join(f'{CATEGORIES.get(key, key)} {count}건' for key, count in counts.items())
+    carried = Counter(event['occurred_at'][:10] for event in snapshot['events']
+                      if event.get('occurred_at') and event['occurred_at'][:10] < snapshot['date'])
+    if carried:
+        summary += '\n이월 업무 발생일: ' + ' / '.join(f'{day} ({count}건)' for day, count in sorted(carried.items()))
     if snapshot['notes']:
         summary += f"\n비고: {snapshot['notes']}"
     _cell(page, (165, 240, 895, 325), summary, 15)
