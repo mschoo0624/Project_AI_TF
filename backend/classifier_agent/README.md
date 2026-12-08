@@ -107,12 +107,13 @@ JSON 스키마로 출력을 제한하고, 형식·근거 검증이 실패한 항
 - `POST /submissions/{id}/cancel`, `/retry`: 분석 취소 및 실패 작업 재시도. 취소 상태는 즉시 저장하며, 이미 진행 중인 Qwen 요청은 응답 종료 후 결과를 버리고 후속 호출을 중단한다.
 - `POST /submissions/{id}/reanalyze`: 완료된 원본을 다시 분석한다. 검토함에는 기존 문서를 유지하되 작업 중 확인·결정은 차단하고, 완료 후 체크 항목을 다시 확인한다. 이미 저장된 최종 승인·반려는 자동 취소하지 않는다. 작업 식별자로 취소된 이전 응답이 새 작업 결과를 덮어쓰는 것을 막는다.
 - `BUSINESS_API_URL`(기본 `http://127.0.0.1:8002`)은 분석 후 성명으로 대상자를 연결하고 DB 본인 정보로 재검증할 업무 API 주소다. 연결 실패 시 완료 문서는 유지되며 화면에서 군번으로 연결할 수 있다.
-- `GET /submissions`, `GET /submissions/{id}`, `GET /submissions/{id}/pdf`: 목록·상세·원본 조회.
+- `GET /submissions?summary=true`: 목록용 메타데이터와 문서명·문서번호·발급일·관찰된 직업만 조회한다. PDF 본문·좌표·모델 응답·전체 검증 결과는 제외하며 선택한 문서는 `GET /submissions/{id}`로 조회한다. 기존 `GET /submissions` 응답은 유지한다. 원본은 `GET /submissions/{id}/pdf`로 조회한다.
 - `POST /submissions/{id}/verify`: 저장된 추출 결과를 검증하며 결과와 확인 정보를 저장한다.
   화면은 DB 본인 정보를 사용하는 업무 백엔드 `/postponements/verify`를 통해 호출한다.
 - 승인·반려는 업무 백엔드 `/postponements/{id}/approve|reject`에서 처리한다.
-  검증 결과가 부족/검토 필요여도 담당자가 최종 판단할 수 있지만, 승인하려면 해당 유형의 근거 체크 항목을 전부 확인해야 한다. 미연결 문서의 반려는 분류기 제출 기록에 저장한다.
+  검증 결과가 부족/검토 필요여도 담당자가 최종 판단할 수 있지만, 승인하려면 해당 유형의 근거 체크 항목을 전부 확인해야 한다. 승인 적용 기간과 최신 검토 revision을 전달하며, 신청·제출 상태는 같은 DB 트랜잭션으로 저장한다. 승인 취소도 함께 `revoked`로 반영한다. 분류기 `/decision`은 미연결 문서의 반려만 지원하며 직접 승인은 차단한다.
 - `PATCH /submissions/{id}/review-checks`: 근거 항목별 확인 상태를 저장한다. revision으로 오래된 화면의 덮어쓰기를 차단하며 본인 연결·재검증 후에는 체크를 초기화한다. 최종 승인 시 서버에서도 모든 항목을 검사한다.
+- 추출 명세·검증 규칙 JSON은 파일 수정 시각·크기를 기준으로 캐시를 갱신한다. 호출별 복사본을 사용하므로 한 요청의 변경이 다른 요청의 규칙에 반영되지 않는다.
 - `GET /submissions/{id}/pages/{page}/image`: 원본 페이지 PNG. pdfplumber의 기존 렌더링 의존성을 사용하며, 원본 PDF 좌표에 맞춰 프런트엔드에서 근거 영역을 표시한다.
 - 발병일·발급기관·의사 정보는 필드 명세의 `extraction: layout`에 따라 PDF 표/라벨에서 직접 읽는다. Qwen 요청 항목에는 포함하지 않는다. 명확하지 않은 값은 미확인으로 남긴다.
 - `POST /submissions/{id}/request-confirmation`: 확인요청 의견 저장. 외부 알림 발송은 하지 않는다.
@@ -127,13 +128,10 @@ JSON 스키마로 출력을 제한하고, 형식·근거 검증이 실패한 항
 ## 검증
 
 ```powershell
-backend/.venv/Scripts/python.exe -m pytest backend/tests/test_layout_extraction.py backend/tests/test_qwen_extraction.py backend/tests/test_pdf_extract.py backend/tests/test_verification.py backend/tests/test_qwen_submissions.py -q
+backend/.venv/Scripts/python.exe -m pytest backend/tests/test_layout_extraction.py backend/tests/test_qwen_extraction.py backend/tests/test_pdf_extract.py backend/tests/test_verification.py backend/tests/test_medical_verification.py backend/tests/test_qwen_submissions.py backend/tests/test_classifier_storage.py backend/classifier_agent/evaluation/test_scoring.py -q
 ```
 
 [Qwen 평가 실행기](evaluation/README.md)는 운영 구현과 분리된 고정 입력 평가용이다.
 
-2026-10-06 연동 확인: 기존 시연용 `medical.pdf`를 질병 유형 22개 항목으로
-6회 호출했다. 성명·군번·병명·치료기간 등을 추출했으며 원문에 없는 인용은
-`invalid`로 차단하고 전체 결과를 `needs_review`로 반환했다.
-이는 연결 및 방어 검증 확인이며 22개 항목 전체의 정확도 평가가 아니다.
-추출/API 자동 테스트 9개와 평가기 테스트 5개가 통과했다.
+자동 테스트는 모의 모델 응답과 임시 저장소를 사용한다. 실제 Ollama 추론이나
+업무 DB 변경 없이 PDF 좌표, 추출 근거, 검증 규칙, 제출·검토 상태 전이를 검사한다.

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "project_ai_tf.db"
@@ -21,6 +22,19 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 
+def ensure_person_detail_columns(connection: Connection) -> None:
+    """Add optional personnel fields without populating or replacing values."""
+    existing = {column["name"] for column in inspect(connection).get_columns("person")}
+    for name, column_type in {
+        "callup_unit": "VARCHAR(100)",
+        "assembly_time": "VARCHAR(100)",
+        "response_time": "VARCHAR(100)",
+        "address": "VARCHAR(255)",
+    }.items():
+        if name not in existing:
+            connection.execute(text(f"ALTER TABLE person ADD COLUMN {name} {column_type}"))
+
+
 def main_db_path() -> Path:
     """File behind the business engine; the worklog and classifier stores share it."""
     if engine.url.get_backend_name() != "sqlite" or not engine.url.database or engine.url.database == ":memory:":
@@ -28,11 +42,73 @@ def main_db_path() -> Path:
     return Path(engine.url.database)
 
 
+def ensure_prosecution_document_schema(bind: Engine) -> None:
+    """Allow unlinked drafts while preserving saved documents and child records.
+
+    SQLite needs a table rebuild to remove NOT NULL. Disable foreign keys only
+    on this migration connection, outside its transaction, so dropping the old
+    table cannot cascade into saved attachments. Preserve the original schema,
+    indexes and triggers, and roll back if rebuilding introduces an FK error.
+    """
+    with bind.connect() as connection:
+        columns = {column['name']: column for column in inspect(connection).get_columns('prosecution_document')}
+        if columns['person_id']['nullable'] and {'mode', 'unit_code'} <= columns.keys():
+            return
+        foreign_keys = connection.exec_driver_sql('PRAGMA foreign_keys').scalar_one()
+        connection.commit()
+        try:
+            connection.exec_driver_sql('PRAGMA foreign_keys=OFF')
+            connection.commit()
+            # Explicit BEGIN makes SQLite DDL transactional even with legacy
+            # sqlite3 transaction control, and serializes simultaneous startups.
+            connection.exec_driver_sql('BEGIN IMMEDIATE')
+            previous_violations = set(connection.exec_driver_sql('PRAGMA foreign_key_check').all())
+            columns = {column['name']: column for column in inspect(connection).get_columns('prosecution_document')}
+            if 'unit_code' not in columns:
+                connection.exec_driver_sql('ALTER TABLE prosecution_document ADD COLUMN unit_code VARCHAR(20)')
+            if 'mode' not in columns:
+                connection.exec_driver_sql("ALTER TABLE prosecution_document ADD COLUMN mode VARCHAR(20) NOT NULL DEFAULT 'linked'")
+            if not columns['person_id']['nullable']:
+                original_sql = connection.exec_driver_sql(
+                    "SELECT sql FROM sqlite_master WHERE type='table' AND name='prosecution_document'",
+                ).scalar_one()
+                auxiliaries = connection.exec_driver_sql(
+                    "SELECT sql FROM sqlite_master WHERE tbl_name='prosecution_document' "
+                    "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name",
+                ).scalars().all()
+                declaration, changes = re.subn(
+                    r'((?:\bperson_id\b|"person_id"|`person_id`|\[person_id\])\s+[^,]*?)\s+NOT\s+NULL\b',
+                    r'\1', original_sql[original_sql.index('('):], count=1, flags=re.IGNORECASE,
+                )
+                if changes != 1:
+                    raise RuntimeError('고발장 대상자 열의 기존 정의를 확인할 수 없습니다.')
+                connection.exec_driver_sql('CREATE TABLE prosecution_document_rebuild ' + declaration)
+                quote = connection.dialect.identifier_preparer.quote_identifier
+                names = ', '.join(quote(column['name']) for column in inspect(connection).get_columns('prosecution_document'))
+                connection.exec_driver_sql(
+                    f'INSERT INTO prosecution_document_rebuild ({names}) SELECT {names} FROM prosecution_document',
+                )
+                connection.exec_driver_sql('DROP TABLE prosecution_document')
+                connection.exec_driver_sql('ALTER TABLE prosecution_document_rebuild RENAME TO prosecution_document')
+                for statement in auxiliaries:
+                    connection.exec_driver_sql(statement)
+            if set(connection.exec_driver_sql('PRAGMA foreign_key_check').all()) - previous_violations:
+                raise RuntimeError('고발장 마이그레이션의 참조 무결성 검사에 실패했습니다.')
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.exec_driver_sql(f'PRAGMA foreign_keys={int(foreign_keys)}')
+            connection.commit()
+
+
 def init_db() -> None:
     """Import models and create any missing SQLite tables."""
     from user.app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    ensure_prosecution_document_schema(engine)
 
     person_columns = {column["name"] for column in inspect(engine).get_columns("person")}
     user_columns = {column["name"] for column in inspect(engine).get_columns("app_user")}
@@ -55,6 +131,9 @@ def init_db() -> None:
     }
     travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
     with engine.begin() as connection:
+        ensure_person_detail_columns(connection)
+        from user.app.services.prosecution_defaults import seed_unit_settings
+        seed_unit_settings(connection)
         if "departure_date" in travel_columns:
             for column, ddl in (
                 ("kind", "VARCHAR(10) NOT NULL DEFAULT 'stay'"),

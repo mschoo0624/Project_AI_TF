@@ -5,9 +5,11 @@ import {
   type Bootstrap, type Person, type QueueItem,
 } from './api'
 import './ReviewManagement.css'
+import '../../components/PersonnelDetailTheme.css'
 import PostponementModule from './PostponementModule'
 import EvidenceReviewPanel from './EvidenceReviewPanel'
 import EvidencePdf from './EvidencePdf'
+import useSubmissionDetail from './useSubmissionDetail'
 import type { Proof } from './classifierApi'
 import { formatApprovalTime } from './classifierApi'
 import WorkspaceTabs from '../../components/WorkspaceTabs'
@@ -53,7 +55,7 @@ function PersonDetail({ person, onClose }: { person: Person; onClose: () => void
       <section className="review-person-modal" role="dialog" aria-modal="true" aria-label={`${person.name} 상세 정보`}>
         <header className="review-person-modal-header">
           <div><p className="review-modal-eyebrow">RESERVIST</p><h2>{person.name}</h2>
-            <p className="review-muted">{person.person_id} · {person.occupation ?? '직업 미상'} · {person.branch}</p></div>
+            <p className="review-muted">{person.person_id} · {person.occupation ?? '—'} · {person.branch}</p></div>
           <button type="button" className="review-close" aria-label="상세창 닫기" onClick={onClose}>×</button>
         </header>
         <div className="review-person-modal-body">
@@ -150,19 +152,19 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   const [view, setView] = useState<'pending' | 'completed'>('pending')
   const source = view === 'pending' ? queue : completed
   const listTitle = view === 'pending' ? '검토 대상자 목록' : '처리 완료 문서'
-  const [items, setItems] = useState<QueuedRow[]>(() => queue.map(item => ({ ...item, done: null })))
-  const [selectedId, setSelectedId] = useState<string | null>(queue[0]?.id ?? null)
+  const [done, setDone] = useState<Record<string, string>>({})
+  const items = useMemo<QueuedRow[]>(() => source.map(item => ({ ...item, done: done[item.id] ?? null })), [source, done])
+  const [requestedId, setSelectedId] = useState<string | null>(queue[0]?.id ?? null)
+  const selectedId = source.some(item => item.id === requestedId && !done[item.id]) ? requestedId : source.find(item => !done[item.id])?.id ?? null
   const [search, setSearch] = useState('')
   const [checkedIds, setCheckedIds] = useState<string[]>([])
   const [page, setPage] = useState(1)
   const [showReview, setShowReview] = useState(false)
   const [highlights, setHighlights] = useState<Proof[]>([])
-  useEffect(() => {
-    setItems(previous => source.map(item => ({ ...item, done: previous.find(row => row.id === item.id)?.done ?? null })))
-    setSelectedId(current => source.some(item => item.id === current) ? current : source[0]?.id ?? null)
-  }, [source])
   const pageSize = 20
   const selected = items.find(item => item.id === selectedId) ?? null
+  const [detailRevision, setDetailRevision] = useState(0)
+  const detail = useSubmissionDetail(selected?.submission, detailRevision)
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     return term ? items.filter(item => item.person_name.toLowerCase().includes(term) || item.person_id.toLowerCase().includes(term)) : items
@@ -173,18 +175,17 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   const allChecked = pageRows.length > 0 && pageRows.every(item => checkedIds.includes(item.id))
   const left = items.filter(item => !item.done).length
   const onDone = (label: string, changed: boolean, message?: string) => {
-    if (!selectedId) return
-    setItems(prev => prev.map(item => item.id === selectedId ? { ...item, done: label } : item))
+    if (!selectedId || !changed) return
+    setDone(current => ({ ...current, [selectedId]: label }))
     const next = items.find(item => item.id !== selectedId && !item.done)
     setSelectedId(next?.id ?? null)
     void message
-    void changed
   }
   const chooseRow = (id: string) => { setSelectedId(id); setShowReview(true); setHighlights([]) }
   const changeView = (next: 'pending' | 'completed') => {
     if (next === view) return
     const rows = next === 'pending' ? queue : completed
-    setView(next); setItems(rows.map(item => ({ ...item, done: null })))
+    setView(next); setDone({})
     setSelectedId(rows[0]?.id ?? null); setCheckedIds([]); setPage(1); setHighlights([])
   }
 
@@ -225,7 +226,7 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
     </section>
     <section className="review-pdf-panel" aria-label="제출 서류 미리보기">
       <div className="review-pdf-cap" />
-      {selected?.file_path ? <EvidencePdf key={selected.id} item={selected.submission} highlights={highlights} /> :
+      {selected?.file_path && detail.item ? <EvidencePdf key={selected.id} item={detail.item} highlights={highlights} /> : detail.loading ? <p className="review-empty-state">문서를 불러오는 중…</p> : detail.error ? <p role="alert" className="review-empty-state">{detail.error}<button type="button" onClick={() => setDetailRevision(value => value + 1)}>다시 불러오기</button></p> :
         <div className="review-pdf-empty">{selected ? '이 서류에는 PDF 경로가 등록되어 있지 않습니다.' : '왼쪽에서 서류를 선택하세요.'}</div>}
     </section>
     <aside className="review-confirm-panel" aria-label={view === 'pending' ? '검토 대상자 확인' : '검토결과'}>
@@ -235,9 +236,13 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
       </button>
       {showReview && (selected ? view === 'completed' ? <div className="review-decision-result">
         <strong className={selected.submission.status}>{selected.status}</strong>
-        {selected.reviewed_at && <p>처리 일시: {formatApprovalTime(selected.reviewed_at)} (한국시간)</p>}
+        {selected.submission.status === 'revoked' ? <>
+          {selected.submission.approved_at && <p>기존 승인 일시: {formatApprovalTime(selected.submission.approved_at)} (한국시간)</p>}
+          {selected.submission.revoked_at && <p>승인 취소 일시: {formatApprovalTime(selected.submission.revoked_at)} (한국시간)</p>}
+        </> : selected.reviewed_at && <p>처리 일시: {formatApprovalTime(selected.reviewed_at)} (한국시간)</p>}
         {selected.submission.note && <p>{selected.submission.note}</p>}
-      </div> : <EvidenceReviewPanel key={selected.id} submission={selected.submission} onHighlight={setHighlights} onDone={onDone} onOpenAnalysis={onOpenAnalysis} /> :
+      </div> : detail.item ? <EvidenceReviewPanel key={selected.id} submission={detail.item} onHighlight={setHighlights} onDone={onDone} onOpenAnalysis={onOpenAnalysis} /> :
+        <p className="review-empty-state">{detail.error || '검토 정보를 불러오는 중…'}</p> :
         <p className="review-empty-state">서류를 선택하세요.</p>)}
     </aside>
     <span className="review-visually-hidden" aria-live="polite">{listTitle} {view === 'pending' ? left : items.length}건</span>

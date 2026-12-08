@@ -8,6 +8,14 @@ import sqlite3
 
 
 SCHEMA = 'CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);'
+SUMMARY_KEYS = (
+    'id', 'filename', 'military_number', 'applicant_name', 'application_type',
+    'reason_category', 'status', 'note', 'confirmation_requested', 'created_at',
+    'decided_at', 'approved_at', 'revoked_at', 'analysis_state', 'analysis_error',
+    'analysis_completed_at', 'reanalysis', 'review_revision',
+)
+SUMMARY_FIELDS = {'document_title': 'document_title', 'issued_on': 'issued_on',
+                  'document_number': 'document_number', 'occupation': 'job_title'}
 
 
 def root():
@@ -49,7 +57,17 @@ def list_all():
 
 def get(id):
     with connect() as db:
-        row = db.execute('SELECT payload FROM submissions WHERE id=?', (id,)).fetchone()
+        return get_in_transaction(db, id)
+
+
+def get_in_transaction(connection, id):
+    """Read using the caller's transaction without creating or committing a schema."""
+    try:
+        row = connection.execute('SELECT payload FROM submissions WHERE id=?', (id,)).fetchone()
+    except sqlite3.OperationalError as exc:
+        if 'no such table: submissions' in str(exc):
+            raise KeyError(id) from exc
+        raise
     if row is None: raise KeyError(id)
     return json.loads(row[0])
 
@@ -57,12 +75,37 @@ def get(id):
 def update(id, mutate):
     with connect() as db:
         db.execute('BEGIN IMMEDIATE')
-        row = db.execute('SELECT payload FROM submissions WHERE id=?', (id,)).fetchone()
-        if row is None: raise KeyError(id)
-        item = json.loads(row[0])
-        mutate(item)
-        db.execute('UPDATE submissions SET payload=? WHERE id=?', (json.dumps(item, ensure_ascii=False), id))
+        return update_in_transaction(db, id, mutate)
+
+
+def update_in_transaction(connection, id, mutate):
+    """Mutate a row within an existing transaction; never BEGIN or COMMIT here."""
+    item = get_in_transaction(connection, id)
+    mutate(item)
+    connection.execute('UPDATE submissions SET payload=? WHERE id=?', (json.dumps(item, ensure_ascii=False), id))
     return item
+
+
+def list_summaries():
+    paths = [f'$.{key}' for key in SUMMARY_KEYS]
+    for field in SUMMARY_FIELDS.values():
+        paths.extend((f'$.extraction.fields.{field}.status', f'$.extraction.fields.{field}.value'))
+    # SQLite projects only list metadata; Python does not deserialize full PDF/model payloads.
+    query = f"SELECT json_extract(payload, {','.join('?' for _ in paths)}) FROM submissions WHERE COALESCE(json_extract(payload, '$.archived'), 0)=0 ORDER BY rowid DESC"
+    with connect() as db:
+        result = []
+        for row in db.execute(query, paths):
+            values = json.loads(row[0])
+            item = dict(zip(SUMMARY_KEYS, values))
+            for index, name in enumerate(SUMMARY_FIELDS):
+                status, value = values[len(SUMMARY_KEYS)+index*2:len(SUMMARY_KEYS)+index*2+2]
+                item[name] = value if status == 'observed' else None
+            item['analysis_state'] = item['analysis_state'] or 'completed'
+            item['review_revision'] = item['review_revision'] or 0
+            item['confirmation_requested'] = bool(item['confirmation_requested'])
+            item['reanalysis'] = bool(item['reanalysis'])
+            result.append(item)
+        return result
 
 
 def now(): return datetime.now(timezone.utc).isoformat()

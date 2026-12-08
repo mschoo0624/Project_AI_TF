@@ -11,15 +11,20 @@ export type Verification = { result: string; result_label: string; checks: Check
 export type Submission = {
   id: string; filename: string; saved_path: string; military_number: string; applicant_name: string;
   application_type: string; reason_category: string; extraction: Extraction; verification: Verification | null;
-  context: Record<string, Fact>; status: 'pending' | 'approved' | 'declined'; note: string | null;
+  context: Record<string, Fact>; status: 'pending' | 'approved' | 'declined' | 'revoked'; note: string | null;
   confirmation_requested: boolean; created_at: string; decided_at: string | null; projectPostponementId?: number
   analysis_state?: 'queued' | 'analyzing' | 'completed' | 'failed' | 'cancelled'; analysis_error?: string | null;
   review_items: ReviewItem[]; review_checks: Record<string, boolean>; review_revision: number
   reanalysis?: boolean
   approved_at?: string | null
+  revoked_at?: string | null
 }
+export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' | 'context' | 'review_items' | 'review_checks' | 'saved_path'> & {
+  document_title?: string | null; issued_on?: string | null; document_number?: string | null; occupation?: string | null
+}
+export type ApprovalScope = { start_date: string; end_date: string; education_record_id: number | null }
 export type MatchedPerson = { military_number: string; name: string; branch: string; status: string; service_year: number; position?: string; mobilization_status?: string }
-export type Postponement = { id: number; person_id: string; classifier_submission_id: string | null; status: string; type: string; category: string | null; reason: string; approved_at?: string | null }
+export type Postponement = { id: number; person_id: string; classifier_submission_id: string | null; status: string; type: string; category: string | null; reason: string; approved_at?: string | null; start_date?: string | null; end_date?: string | null; training_year?: number | null }
 export type ApplicationType = { id: string; label: string }
 export type Rule = { op: string; label: string; fields?: string[]; value?: unknown; children?: Rule[] }
 export type RuleCatalog = { common: Rule[]; types: Record<string, { common?: Rule[]; checks: Rule[] }> }
@@ -39,9 +44,9 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
 export const jsonRequest = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 export const notifyReviewChanged = () => window.dispatchEvent(new Event('review-data-changed'))
 export const pdfUrl = (id: string) => `${CLASSIFIER_BASE}/submissions/${encodeURIComponent(id)}/pdf`
-export const analysisComplete = (item: Submission) => !item.analysis_state || item.analysis_state === 'completed'
-export const analysisLabel = (item: Submission) => analysisComplete(item) ? '분석 완료' : item.analysis_state === 'failed' ? '분석 실패' : item.analysis_state === 'cancelled' ? '취소됨' : '분석중'
-export const submissionTitle = (item: Submission) => `${item.applicant_name || '성명 확인 중'} · ${item.application_type.startsWith('postponement.') ? '연기자' : '보류자'} · ${item.reason_category}`
+export const analysisComplete = (item: SubmissionSummary) => !item.analysis_state || item.analysis_state === 'completed'
+export const analysisLabel = (item: SubmissionSummary) => analysisComplete(item) ? '분석 완료' : item.analysis_state === 'failed' ? '분석 실패' : item.analysis_state === 'cancelled' ? '취소됨' : '분석중'
+export const submissionTitle = (item: SubmissionSummary) => `${item.applicant_name || '성명 확인 중'} · ${item.application_type.startsWith('postponement.') ? '연기자' : '보류자'} · ${item.reason_category}`
 export function formatApprovalTime(value?: string | null): string {
   if (!value) return '기록 없음'
   // The business DB stores UTC without an offset; classifier timestamps include it.
@@ -53,20 +58,33 @@ export function fieldValue(submission: Submission, key: string): string {
   const value = submission.extraction.fields[key]?.value
   return value == null ? '—' : typeof value === 'boolean' ? value ? '예' : '아니오' : String(value)
 }
-export async function loadSubmissionData(signal?: AbortSignal): Promise<{ submissions: Submission[]; postponements: Postponement[] }> {
+export async function loadSubmissionData(signal?: AbortSignal): Promise<{ submissions: SubmissionSummary[]; postponements: Postponement[] }> {
   const [submissions, links] = await Promise.all([
-    request<Submission[]>(`${CLASSIFIER_BASE}/submissions`, { signal }), request<Postponement[]>(`${API_BASE}/postponements`, { signal }),
+    request<SubmissionSummary[]>(`${CLASSIFIER_BASE}/submissions?summary=true`, { signal }), request<Postponement[]>(`${API_BASE}/postponements`, { signal }),
   ])
-  const linkedSubmissions = submissions.map<Submission>(item => {
-    const link = links.find(link => link.classifier_submission_id === item.id)
+  const linksBySubmission = new Map(links.filter(link => link.classifier_submission_id).map(link => [link.classifier_submission_id, link]))
+  const linkedSubmissions = submissions.map<SubmissionSummary>(item => {
+    const link = linksBySubmission.get(item.id)
     return { ...item, projectPostponementId: link?.id,
       approved_at: link?.approved_at ?? (item.status === 'approved' ? item.decided_at : null),
-      status: link?.status === 'approved' ? 'approved' : link?.status === 'rejected' ? 'declined' : link?.status === 'pending' ? 'pending' : item.status }
+      status: link?.status === 'approved' ? 'approved' : link?.status === 'rejected' ? 'declined' : link?.status === 'revoked' ? 'revoked' : link?.status === 'pending' ? 'pending' : item.status }
   })
   return { submissions: linkedSubmissions, postponements: links }
 }
-export async function loadSubmissions(signal?: AbortSignal): Promise<Submission[]> {
+export async function loadSubmissions(signal?: AbortSignal): Promise<SubmissionSummary[]> {
   return (await loadSubmissionData(signal)).submissions
+}
+export async function loadSubmission(id: string, signal?: AbortSignal): Promise<Submission> {
+  return request<Submission>(`${CLASSIFIER_BASE}/submissions/${encodeURIComponent(id)}`, { signal })
+}
+const catalogCache = new Map<string, Promise<unknown>>()
+export function loadCatalog<T>(name: 'application-types' | 'verification-rules' | 'field-definitions'): Promise<T> {
+  let cached = catalogCache.get(name)
+  if (!cached) {
+    cached = request<T>(`${CLASSIFIER_BASE}/${name}`).catch(error => { catalogCache.delete(name); throw error })
+    catalogCache.set(name, cached)
+  }
+  return cached as Promise<T>
 }
 export async function linkSubmission(item: Submission): Promise<number> {
   if (!item.military_number) throw new Error('먼저 대상자를 연결하세요.')
@@ -77,13 +95,18 @@ export async function linkSubmission(item: Submission): Promise<number> {
   notifyReviewChanged()
   return linked.id
 }
-export async function decide(item: Submission, decision: 'approved' | 'declined', note?: string) {
+export async function decide(item: Submission, decision: 'approved' | 'declined', note?: string, scope?: ApprovalScope) {
+  if (decision === 'approved') {
+    if (!item.military_number) throw new Error('먼저 대상자를 연결하세요.')
+    if (!scope?.start_date || !scope.end_date || scope.start_date > scope.end_date) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
+  }
   if (!item.military_number && decision === 'declined') {
     await request(`${CLASSIFIER_BASE}/submissions/${item.id}/decision`, jsonRequest('POST', { decision, note }))
     notifyReviewChanged(); return
   }
   const id = item.projectPostponementId ?? await linkSubmission(item)
-  await request(`${API_BASE}/postponements/${id}/${decision === 'approved' ? 'approve' : 'reject'}`, jsonRequest('PATCH', { note }))
+  await request(`${API_BASE}/postponements/${id}/${decision === 'approved' ? 'approve' : 'reject'}`, jsonRequest('PATCH', decision === 'approved'
+    ? { note, ...scope, review_revision: item.review_revision } : { note }))
   notifyReviewChanged()
 }
 export async function verifySubmission(item: Submission, context: Record<string, Fact>): Promise<Verification> {

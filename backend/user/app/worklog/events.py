@@ -103,11 +103,13 @@ def match_operation(method: str, path: str) -> Operation | None:
 
 PERSON_FIELDS = ('military_number', 'name', 'branch', 'rank', 'unit', 'squad_id', 'position')
 PERSON_STATE = PERSON_FIELDS + ('specialty', 'origin_type', 'service_year', 'status', 'mobilization_status',
-                                 'discharge_date', 'callup_release_date', 'registration_type')
+                                 'discharge_date', 'callup_release_date', 'registration_type',
+                                 'callup_unit', 'assembly_time', 'response_time', 'address')
 LABELS = {
     'military_number': '군번', 'name': '성명', 'branch': '군별', 'rank': '계급', 'unit': '소속 부대',
     'squad_id': '편성 분대', 'position': '직책', 'specialty': '주특기', 'service_year': '연차',
     'status': '상태', 'mobilization_status': '동원 상태', 'discharge_date': '전역일',
+    'callup_unit': '소집부대', 'assembly_time': '집결일시', 'response_time': '응소시간', 'address': '주소',
     'callup_release_date': '소집 해제일', 'registration_type': '등록 구분', 'semester_completed': '학기 이수',
     'type': '신청 구분', 'reason': '사유', 'category': '신청 유형', 'start_date': '시작일', 'end_date': '종료일',
     'credited_hours': '인정 시간', 'source_file': '제출 서류', 'title': '훈련명', 'training_type': '훈련 종류',

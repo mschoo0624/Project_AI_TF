@@ -19,7 +19,7 @@
 }
 .training-hours-bar--full {
   display: grid;
-  grid-template-columns: minmax(160px, .65fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 3fr) minmax(200px, 1fr) auto;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -76,7 +76,6 @@
 }
 .training-hours-track--full.is-progress-scale {
   overflow: visible;
-  background: linear-gradient(90deg, #ef3828 0%, #ff8516 25%, #f3d21b 50%, #91cf28 75%, #30bd4b 100%);
   box-shadow: inset 0 1px 2px rgba(36, 52, 75, .13), 0 0 0 1px rgba(204, 211, 221, .8);
 }
 .training-hours-progress-marker {
@@ -191,6 +190,11 @@
   overflow-wrap: anywhere;
 }
 .training-hours-bar--full .training-hours-copy strong { font-size: 16px; }
+.training-hours-bar--full .training-hours-copy strong,
+.training-hours-bar--full .training-hours-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .training-hours-status {
   display: inline-flex;
   width: fit-content;
@@ -366,7 +370,7 @@
 }
 .training-hours-bar--full {
   display: grid;
-  grid-template-columns: minmax(160px, .65fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 3fr) minmax(200px, 1fr) auto;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -444,7 +448,6 @@
 }
 .training-hours-track--full.is-progress-scale {
   overflow: visible;
-  background: linear-gradient(90deg, #ef3828 0%, #ff8516 25%, #f3d21b 50%, #91cf28 75%, #30bd4b 100%);
   box-shadow: inset 0 1px 2px rgba(36, 52, 75, .13), 0 0 0 1px rgba(204, 211, 221, .8);
 }
 .training-hours-progress-marker {
@@ -559,6 +562,11 @@
   overflow-wrap: anywhere;
 }
 .training-hours-bar--full .training-hours-copy strong { font-size: 16px; }
+.training-hours-bar--full .training-hours-copy strong,
+.training-hours-bar--full .training-hours-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .training-hours-status {
   display: inline-flex;
   width: fit-content;
@@ -734,7 +742,7 @@
 }
 .training-hours-bar--full {
   display: grid;
-  grid-template-columns: minmax(160px, .65fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 3fr) minmax(200px, 1fr) auto;
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -808,7 +816,6 @@
 }
 .training-hours-track--full.is-progress-scale {
   overflow: visible;
-  background: linear-gradient(90deg, #ef3828 0%, #ff8516 25%, #f3d21b 50%, #91cf28 75%, #30bd4b 100%);
   box-shadow: inset 0 1px 2px rgba(36, 52, 75, .13), 0 0 0 1px rgba(204, 211, 221, .8);
 }
 .training-hours-progress-marker {
@@ -923,6 +930,11 @@
   overflow-wrap: anywhere;
 }
 .training-hours-bar--full .training-hours-copy strong { font-size: 16px; }
+.training-hours-bar--full .training-hours-copy strong,
+.training-hours-bar--full .training-hours-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .training-hours-status {
   display: inline-flex;
   width: fit-content;
