@@ -21,7 +21,7 @@
 .review-inbox-grid {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.05fr);
   gap: 26px; min-width: 0;
-  height: calc(var(--screen-height) - var(--topbar-height, 48px) - var(--workspace-tabs-height, 31px) - 45px - 23px);
+  height: calc(var(--screen-height) - var(--topbar-height, 48px) - var(--workspace-tabs-height, 31px) - 38px - 23px);
   min-height: 530px;
   align-items: stretch;
 }

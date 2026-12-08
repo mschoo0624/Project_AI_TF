@@ -1,5 +1,5 @@
 @import "tailwindcss";
 
-.num { font-variant-numeric: tabular-nums; font-family: 'Space Mono', monospace; }
-:root { font-family: 'IBM Plex Sans KR', sans-serif; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+.num { font-variant-numeric: tabular-nums; }
+:root { font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
 body { margin: 0; min-width: 320px; }
