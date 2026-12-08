@@ -13,6 +13,7 @@
 
 from typing import Literal
 from collections import defaultdict
+from types import SimpleNamespace
 import json
 from datetime import date, datetime, timedelta, timezone
 
@@ -52,6 +53,7 @@ from user.app.services.person_search import PersonSearch, search_people
 from user.app.services.person_status import operational_statuses
 from user.app.services.specialties import specialty_metadata
 from user.app.services.training import (
+	TrainingInputs,
 	OVERDUE_GRACE_DAYS,
 	ROUND_SCHEDULED,
 	training_last_session_days,
@@ -64,19 +66,22 @@ from user.app.services.training import (
 	apply_mobilization_status_change,
 )
 from user.app.services.auth import require_scheduler, require_viewer
+from user.app.services.prosecution_defaults import require_document_actor
+from user.app.services.prosecution_draft import reserve_unit_names
 from user.app.services.training_recalculation import recalculate_person
 
 router = APIRouter(prefix="/reservists", tags=["reservists"])
 persons_router = APIRouter(prefix="/persons", tags=["persons"])
 
 
-@router.get("/{military_number}/prosecution-draft", dependencies=[Depends(require_viewer)])
-def prosecution_draft_sources(military_number: str, db: Session = Depends(get_db)):
+@router.get("/{military_number}/prosecution-draft")
+def prosecution_draft_sources(military_number: str, db: Session = Depends(get_db),
+		actor: User = Depends(require_document_actor)):
 	from user.app.services.prosecution_draft import draft_sources
 	person = db.get(Person, military_number)
 	if person is None:
 		raise HTTPException(404, '대상자를 찾을 수 없습니다.')
-	return draft_sources(db, person)
+	return draft_sources(db, person, unit_code=actor.unit_code)
 
 
 @router.get("/prosecution-targets", dependencies=[Depends(require_viewer)])
@@ -91,9 +96,11 @@ def list_prosecution_targets(db: Session = Depends(get_db)) -> list[dict[str, ob
 	people = db.scalars(select(Person).where(
 		Person.military_number.in_(confirmed_absence_people),
 	).order_by(Person.military_number)).all()
+	inputs = load_training_inputs(db, people)
+	unit_names = reserve_unit_names(db, people)
 	result: list[dict[str, object]] = []
 	for person in people:
-		progress = all_training_progress(db, person)
+		progress = all_training_progress(db, person, inputs=inputs[person.military_number])
 		targets = [item for item in progress if item.get("prosecution_status") == "고발대상자"]
 		if not targets:
 			continue
@@ -105,8 +112,10 @@ def list_prosecution_targets(db: Session = Depends(get_db)) -> list[dict[str, ob
 			"rank": person.rank,
 			"service_year": person.service_year,
 			"squad_id": person.squad_id,
+			"reserve_unit": unit_names.get(person.squad_id, ""),
 			"mobilization_status": person.mobilization_status,
 			"prosecution_reason": latest.get("prosecution_reason"),
+			"prosecution_absence_count": latest.get("prosecution_absence_count", 0),
 			"consecutive_unexcused_absences": max(
 				int(item.get("consecutive_unexcused_absences", 0)) for item in targets
 			),
@@ -115,25 +124,44 @@ def list_prosecution_targets(db: Session = Depends(get_db)) -> list[dict[str, ob
 	return result
 
 
+def _unpersisted_review_results(db: Session, person: Person, inputs: TrainingInputs):
+	"""Project missing aggregates for this response without changing training or assignments."""
+	years, debts = [], []
+	for row in all_training_progress(db, person, inputs=inputs):
+		year = row["service_year"]
+		if not 1 <= year <= person.service_year:
+			continue
+		years.append(SimpleNamespace(service_year=year, unmet_hours=row["unmet_required_hours"],
+			needs_review_reason=row["needs_review_reason"]))
+		if row["needs_review_reason"]:
+			debts.clear()
+			continue
+		paid = max(0, row["completed_hours"] - row["target_hours"])
+		for debt in debts:
+			used = min(paid, debt.remaining_hours)
+			debt.remaining_hours -= used
+			paid -= used
+		if year < person.service_year and row["unmet_required_hours"] > 0:
+			debts.append(SimpleNamespace(origin_year=year, training_type="훈련 미이수",
+				current_round=None, remaining_hours=row["unmet_required_hours"],
+				status="open", reason_code=None))
+	return years, [row for row in debts if row.remaining_hours > 0]
+
+
 @router.get("/training-review-targets", dependencies=[Depends(require_viewer)])
 def list_training_review_targets(db: Session = Depends(get_db)) -> list[dict[str, object]]:
 	"""List incomplete training obligations for review, not as legal prosecution findings."""
 	people = db.scalars(select(Person).order_by(Person.military_number)).all()
 	today = date.today()
 	result: list[dict[str, object]] = []
-	backfilled = False
 	people = [person for person in people if person.service_year is not None and person.service_year >= 1]
 	if not people:
 		return result
 	person_ids = [person.military_number for person in people]
 	year_rows = db.scalars(select(TrainingYearResult).where(TrainingYearResult.person_id.in_(person_ids))).all()
 	derived_people = {row.person_id for row in year_rows}
-	for person in people:
-		if person.military_number not in derived_people:
-			recalculate_person(db, person.military_number, 1, "initial_backfill", "system")
-			backfilled = True
-	if backfilled:
-		year_rows = db.scalars(select(TrainingYearResult).where(TrainingYearResult.person_id.in_(person_ids))).all()
+	missing_inputs = load_training_inputs(db, [person for person in people
+		if person.military_number not in derived_people])
 	years_by_person = defaultdict(list)
 	for row in year_rows:
 		years_by_person[row.person_id].append(row)
@@ -164,6 +192,10 @@ def list_training_review_targets(db: Session = Depends(get_db)) -> list[dict[str
 	for person in people:
 		carryovers = carryovers_by_person[person.military_number]
 		year_results = years_by_person[person.military_number]
+		if not year_results:
+			year_results, carryovers = _unpersisted_review_results(
+				db, person, missing_inputs[person.military_number],
+			)
 		records = scheduled_by_person[person.military_number]
 		absence_records = absences_by_person[person.military_number]
 		excused_absence_ids = _matching_excusal_record_ids(absence_records, excusals_by_person[person.military_number])
@@ -248,8 +280,6 @@ def list_training_review_targets(db: Session = Depends(get_db)) -> list[dict[str
 				"remaining_hours": remaining_hours,
 				"review_rows": review_rows,
 			})
-	if backfilled:
-		db.commit()
 	return result
 
 @persons_router.get("/assignment-candidates", dependencies=[Depends(require_viewer)])
@@ -316,6 +346,13 @@ def _current_roster_hours(
 	if not people_with_year:
 		return {}
 	person_ids = [person.military_number for person in people_with_year]
+	scheduled = list(db.scalars(select(Education).where(
+		Education.person_id.in_(person_ids), Education.attendance_status.in_(ROUND_SCHEDULED),
+	)))
+	last_days = training_last_session_days(db, scheduled)
+	today = date.today()
+	planned = {(record.person_id, record.education_year) for record in scheduled
+		if last_days.get(record.id) is not None and last_days[record.id] >= today}
 	results = db.scalars(
 		select(TrainingYearResult).where(TrainingYearResult.person_id.in_(person_ids))
 	).all()
@@ -398,7 +435,8 @@ def _current_roster_hours(
 				remaining = unmet + carryover_hours
 				review_reason = None
 				training_status = (
-					"훈련 미이수" if required > 0 and remaining > 0
+					"훈련 예정" if (person.military_number, service_year) in planned
+					else "훈련 미이수" if required > 0 and remaining > 0
 					else "훈련 이수" if required > 0
 					else "훈련 대상 아님"
 				)

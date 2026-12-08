@@ -44,7 +44,7 @@ cd .\backend
 문서 분석은 수 분 걸릴 수 있으므로 프록시의 처리 시간을 충분히 허용하세요.
 설치·저장 경로는 [문서 API 안내](../backend/classifier_agent/README.md)를 참고하세요.
 
-데이터 연결 회귀 테스트: `node --test tests/review-api.test.mjs`.
+`npm test`는 훈련시간 계산·표시, 인원 운영상태, 고발장 생성·첨부자료 다운로드, 보류·연기 데이터 연결·명부 상태 회귀 테스트 7개 파일을 함께 실행합니다. 명부 검증에는 PDF 없는 수동 신청과 현재 인원 상태에 따른 분류도 포함합니다. API 응답은 테스트 자료로 대체하며 실행 중인 서버나 실제 DB를 사용하지 않습니다.
 
 다음 명령은 모두 `frontend` 폴더에서 실행합니다.
 
@@ -52,6 +52,7 @@ cd .\backend
 | --- | --- |
 | `npm run dev` | Vite 개발 서버 실행 |
 | `npm run build` | TypeScript 검사 후 배포용 파일 생성 (`dist/`) |
+| `npm test` | 프론트엔드 회귀 테스트 실행 |
 | `npm run lint` | ESLint 검사 |
 | `npm run preview` | 빌드된 결과를 로컬에서 미리보기 (`npm run build` 후 실행) |
 

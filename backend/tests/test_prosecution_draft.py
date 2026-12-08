@@ -12,12 +12,14 @@ from user.app import models
 from user.app.api.reservists import router
 from user.app.database import get_db
 from user.app.models.education import Education
+from user.app.models.annual_status import AnnualStatus
 from user.app.models.person import Person
 from user.app.models.organization import OrganizationNode
 from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
 from user.app.models.training_schedule import TrainingSchedule, TrainingSession
 from user.app.services.prosecution_draft import draft_sources
+from user.app.services.auth import get_current_user
 
 
 @pytest.fixture
@@ -49,10 +51,11 @@ def test_sources_use_confirmed_records_without_inventing_private_details(db):
     person, records = target(db)
     result = draft_sources(db, person, today=date(2026, 11, 23))
     assert result['is_target'] is True
+    assert result['repeat'] == 'first'
     assert [row['id'] for row in result['records']] == [row.id for row in records]
     assert result['records'][0]['dates'] == ['2026-01-01']
     assert result['person']['reserve_unit'] == ''
-    assert 'address' not in result['person']
+    assert result['person']['address'] == ''
     assert 'birth_digits' not in result['person']
     assert result['records'][0]['schedule_title'] == ''
     assert result['records'][0]['training_year'] == 2026
@@ -81,9 +84,31 @@ def test_person_unit_uses_organization_path_and_squad_fallback(db):
     result = draft_sources(db, person)
     assert result['person'] == {
         'military_number': person.military_number, 'name': person.name,
-        'rank': '병장', 'reserve_unit': '가상동대 > 2소대 > 1분대',
+        'rank': '병장', 'address': '', 'reserve_unit': '가상동대 > 2소대 > 1분대',
     }
     assert not db.new and not db.dirty and not db.deleted
+
+
+def test_sources_use_registered_address_and_only_causative_training_types(db):
+    person, records = target(db)
+    person.address = '서울시 시험주소 123'
+    unrelated = Education(person_id=person.military_number, education_year=3,
+                          training_year=2026, scheduled_date=date(2026, 2, 2),
+                          training_type='작계훈련', training_round=1,
+                          attendance_status='무단불참', confirmed_by='reviewer')
+    db.add(unrelated)
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['person']['address'] == person.address
+    assert [row['id'] for row in result['records']] == [row.id for row in records]
+    db.add(Education(person_id=person.military_number, education_year=3,
+                     training_year=2026, scheduled_date=date(2026, 3, 2),
+                     training_type='작계훈련', training_round=3,
+                     attendance_status='무단불참', confirmed_by='reviewer'))
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert {row['training_type'] for row in result['records']} == {'동원훈련Ⅱ형', '작계훈련'}
+    assert unrelated.id in {row['id'] for row in result['records']}
 
 
 def test_excludes_unconfirmed_excused_future_and_other_people(db):
@@ -136,8 +161,105 @@ def test_endpoint_handles_missing_person(db):
     app = FastAPI()
     app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: models.User(
+        id=1, username='tester', unit_code='1234', is_active=True,
+    )
     with TestClient(app) as client:
         assert client.get('/reservists/missing/prosecution-draft').status_code == 404
         response = client.get(f'/reservists/{person.military_number}/prosecution-draft')
         assert response.status_code == 200
         assert response.json()['person']['name'] == '가상대상자'
+
+
+def test_future_third_absence_cannot_make_first_two_absences_complaint_facts(db):
+    person, records = target(db)
+    records[-1].scheduled_date = date(2027, 1, 1)
+    db.commit()
+    assert draft_sources(db, person, today=date(2026, 11, 23))['records'] == []
+
+
+def test_type_two_complaint_includes_absences_across_years_not_round_number(db):
+    person, records = target(db)
+    for row, day, year, round_number in zip(records,
+            [date(2025, 5, 1), date(2025, 10, 1), date(2026, 2, 1)], [2, 2, 3], [1, 2, 1]):
+        row.scheduled_date, row.training_year = day, day.year
+        row.education_year, row.training_round = year, round_number
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is True
+    assert [row['id'] for row in result['records']] == [row.id for row in records]
+    assert [row['training_year'] for row in result['records']] == [2025, 2025, 2026]
+    assert any('3회' in reason for reason in result['reasons'])
+    assert not db.new and not db.dirty and not db.deleted
+
+
+def test_completion_resets_two_absences_and_only_new_three_become_evidence(db):
+    person, old = target(db)
+    db.add_all([Education(person_id=person.military_number, education_year=year,
+                          training_year=2023 + year, scheduled_date=date(2023 + year, 1, 1),
+                          training_type='동원훈련Ⅱ형', training_round=1, attendance_status='이수',
+                          training_hours=32, confirmed_by='reviewer') for year in (1, 2)])
+    old[-1].attendance_status = '이수'
+    old[-1].training_hours = 32
+    new = [Education(person_id=person.military_number, education_year=3, training_year=2026,
+                     scheduled_date=date(2026, month, 1), training_type='동원훈련Ⅱ형',
+                     training_round=round_number, attendance_status='무단불참', confirmed_by='reviewer')
+           for month, round_number in [(4, 1), (5, 2), (6, 3)]]
+    db.add_all(new[:2])
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert not result['is_target'] and result['records'] == []
+    db.add(new[-1])
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is True
+    assert [row['id'] for row in result['records']] == [row.id for row in new]
+
+
+def test_later_completion_does_not_remove_already_triggered_complaint_evidence(db):
+    person, records = target(db)
+    db.add(Education(person_id=person.military_number, education_year=3, training_year=2026,
+                     scheduled_date=date(2026, 4, 1), training_type='동원훈련Ⅱ형',
+                     training_round=3, attendance_status='이수', training_hours=32,
+                     confirmed_by='reviewer'))
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is True
+    assert [row['id'] for row in result['records']] == [row.id for row in records]
+
+
+def test_excusing_one_of_three_absences_removes_the_type_two_trigger(db):
+    person, records = target(db)
+    db.add(Postponement(person_id=person.military_number, type='delay', reason='승인된 신청',
+                        status='approved', education_record_id=records[0].id))
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is False and result['records'] == []
+
+
+def test_converted_type_one_debt_prevents_premature_type_two_absence_reset(db):
+    person = Person(military_number='converted', name='전환이월', branch='육군', rank='병장',
+                    service_year=2, mobilization_status='동원미지정')
+    db.add(person)
+    db.flush()
+    db.add_all([AnnualStatus(person_id=person.military_number, service_year=year, mobilization_status=status)
+                for year, status in [(1, '동원지정'), (2, '동원미지정')]])
+    old = Education(person_id=person.military_number, education_year=1, training_year=2025,
+                    scheduled_date=date(2025, 5, 1), training_type='동원훈련Ⅰ형', training_round=1,
+                    attendance_status='연기', training_hours=0)
+    db.add(old)
+    db.flush()
+    db.add(Postponement(person_id=person.military_number, type='delay', reason='승인 연기',
+                        status='approved', education_record_id=old.id))
+    absences = [Education(person_id=person.military_number, education_year=2, training_year=2026,
+                           scheduled_date=date(2026, month, 1), training_type='동원훈련Ⅱ형',
+                           training_round=number, attendance_status='무단불참', confirmed_by='reviewer')
+                for month, number in [(1, 1), (2, 2), (4, 3)]]
+    db.add_all(absences)
+    db.add(Education(person_id=person.military_number, education_year=2, training_year=2026,
+                     scheduled_date=date(2026, 3, 1), training_type='동원훈련Ⅱ형', training_round=2,
+                     attendance_status='이수', training_hours=32, confirmed_by='reviewer'))
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is True
+    assert [row['id'] for row in result['records']] == [row.id for row in absences]

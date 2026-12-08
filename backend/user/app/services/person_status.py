@@ -42,16 +42,6 @@ def _mobilization_classifications(person: Person, source: TrainingInputs) -> set
     return {person.mobilization_status, _current_mobilization(person, source)}
 
 
-def _has_mobilization_conflict(person: Person, source: TrainingInputs) -> bool:
-    annual = source.annual.get(person.service_year)
-    stored = person.mobilization_status
-    current = annual.mobilization_status if annual else None
-    return bool(
-        stored and stored.strip() and current and current.strip()
-        and _mobilization_kind(stored) != _mobilization_kind(current)
-    )
-
-
 def current_review_statuses(person: Person, source: TrainingInputs, today: date) -> list[OperationalStatus]:
     labels: list[OperationalStatus] = []
     if (_mobilization_classifications(person, source) & PARTIAL_HOLD
@@ -102,8 +92,6 @@ def resolve_person_status(person: Person, source: TrainingInputs, today: date) -
         labels.append("직책 미등록")
     if _mobilization_classifications(person, source) & STUDENT:
         labels.append("학생예비군")
-    if _has_mobilization_conflict(person, source):
-        labels.append("동원 상태 확인 필요")
     return PersonStatus(tuple(labels), " · ".join(labels) if labels else None)
 
 
@@ -126,7 +114,7 @@ def assignment_exclusion_reason(blocker: str | None) -> str | None:
     if blocker is None:
         return None
     labels = set(blocker.split(" · "))
-    for reason in ("보류", "연기", "비활성", "0년차", "학생예비군", "동원 상태 확인 필요"):
+    for reason in ("보류", "연기", "비활성", "0년차", "학생예비군"):
         if reason in labels:
             return reason
     return "편성 확인 필요"
@@ -193,6 +181,12 @@ def operational_statuses(
         mobilization = _current_mobilization(person, source)
         if mobilization in NON_DESIGNATED:
             labels.append("동원미지정")
+        annual = source.annual.get(person.service_year)
+        stored = person.mobilization_status
+        if (annual and annual.mobilization_status and annual.mobilization_status.strip()
+                and stored and stored.strip()
+                and _mobilization_kind(annual.mobilization_status) != _mobilization_kind(stored)):
+            labels.append("동원 상태 확인 필요")
         if person.military_number in review_people:
             labels.append("고발대상자")
         if person.squad_id is not None:

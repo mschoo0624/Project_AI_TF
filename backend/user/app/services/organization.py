@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import unicodedata
 from collections import Counter, defaultdict
 from datetime import date
 from datetime import datetime, timezone
@@ -19,7 +18,7 @@ from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.assignment import (
     POSITION_SPECIALTIES, _audit_assignment, begin_assignment_write_lock, classify_person_specialty,
-    formation_group, personnel_category, rank_candidates_for_position,
+    eligible_assignment_people, formation_group, personnel_category, rank_candidates_for_position,
 )
 from user.app.services.audit import record_change
 from user.app.services.formation_designation import designate_for_assignment, restore_on_release
@@ -79,54 +78,6 @@ def _get(nodes: dict[int, OrganizationNode], node_id: int) -> OrganizationNode:
     if node is None:
         raise ValueError("선택한 편제 단위가 없습니다.")
     return node
-
-
-def _root_node(nodes: dict[int, OrganizationNode], node_id: int) -> OrganizationNode:
-    current = _get(nodes, node_id)
-    visited: set[int] = set()
-    while current.kind != "root":
-        if current.id in visited or current.parent_id is None:
-            raise ValueError("선택한 편제에 동대 최상위 편제가 없습니다.")
-        visited.add(current.id)
-        parent = nodes.get(current.parent_id)
-        if parent is None:
-            raise ValueError("선택한 편제의 상위 단위를 찾을 수 없습니다.")
-        current = parent
-    return current
-
-
-def _normalized_unit(value: str | None) -> str:
-    return unicodedata.normalize("NFC", value.strip()) if value else ""
-
-
-def _candidate_pool(
-    root_name: str,
-    people: list[Person],
-    blockers: dict[str, str],
-) -> tuple[list[Person], dict[str, str], dict[str, int]]:
-    from user.app.services.person_status import assignment_exclusion_reason
-
-    normalized_root = _normalized_unit(root_name)
-    if not normalized_root:
-        raise ValueError("동대 최상위 편제 이름을 확인할 수 없습니다.")
-
-    eligible: list[Person] = []
-    reasons: dict[str, str] = {}
-    reason_counts: Counter[str] = Counter()
-    for person in people:
-        if person.squad_id is not None:
-            continue
-        if _normalized_unit(person.unit) != normalized_root:
-            reason = "소속 불일치"
-        else:
-            blocker = blockers.get(person.military_number)
-            if blocker is None:
-                eligible.append(person)
-                continue
-            reason = assignment_exclusion_reason(blocker) or "편성 확인 필요"
-        reasons[person.military_number] = reason
-        reason_counts[reason] += 1
-    return eligible, reasons, dict(reason_counts)
 
 
 def release_members(db: Session, selected_id: int, person_id: str | None = None,
@@ -347,13 +298,12 @@ def plan_vacancies(db: Session, selected_id: int,
     """
     nodes = _nodes(db)
     selected = _get(nodes, selected_id)
-    root = _root_node(nodes, selected_id)
     target_squads = [node for node in [selected, *_descendants(nodes, selected_id)]
                      if node.kind == "squad" and node.squad_id is not None]
     if not target_squads:
         raise ValueError("선택한 단위에 분대가 없습니다. 분대를 추가하세요.")
 
-    members = list(db.scalars(select(Person).order_by(Person.military_number)))
+    members = db.scalars(select(Person)).all()
     squad_members: dict[int, list[Person]] = {}
     for person in members:
         if person.squad_id is not None:
@@ -362,14 +312,7 @@ def plan_vacancies(db: Session, selected_id: int,
     position_order = {position: index for index, position in enumerate(POSITION_SPECIALTIES)}
     pool = members if people is None else people
     unassigned = [person for person in pool if person.squad_id is None]
-    from user.app.services.person_status import assignment_blockers
-
-    in_unit = [
-        person for person in unassigned
-        if _normalized_unit(person.unit) == _normalized_unit(root.name)
-    ]
-    blockers = assignment_blockers(db, in_unit)
-    available, _, excluded_by_reason = _candidate_pool(root.name, unassigned, blockers)
+    available = eligible_assignment_people(db, unassigned)
     ordered: list[Person] = []
     for position in sorted({person.position or "" for person in available},
                            key=lambda p: (position_order.get(p, len(position_order)), p)):
@@ -396,36 +339,27 @@ def plan_vacancies(db: Session, selected_id: int,
         squad_members[squad_id] = current
     shortfall = sum(max(0, (node.planned_strength or DEFAULT_SQUAD_CAPACITY) - len(squad_members[node.squad_id]))
                     for node in target_squads)
-    remaining_eligible = len(available) - len(planned)
-    unplaced_reason = (
-        "선택한 단위에 남은 빈자리가 없습니다." if shortfall == 0
-        else "군별·인원구분·직책이 호환되는 빈자리가 없습니다."
-    )
     return {"planned": planned, "shortfall": shortfall,
-            "eligible_candidates": len(available),
-            "excluded_candidates": sum(excluded_by_reason.values()),
-            "excluded_by_reason": excluded_by_reason,
-            "remaining_eligible": remaining_eligible,
-            "unplaced_by_reason": ({unplaced_reason: remaining_eligible}
-                                   if remaining_eligible else {})}
+            "eligible_candidates": len(available), "excluded_candidates": len(unassigned) - len(available),
+            "remaining_eligible": len(available) - len(planned)}
 
 
 def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
     from user.app.services.person_status import (
-        assignment_blockers, operational_statuses,
+        assignment_blockers, assignment_exclusion_reason, operational_statuses,
     )
 
     nodes = _nodes(db)
     selected = _get(nodes, selected_id)
-    root = _root_node(nodes, selected_id)
     target_nodes = [node for node in [selected, *_descendants(nodes, selected_id)]
                     if node.kind == "squad" and node.squad_id is not None]
     people = list(db.scalars(select(Person).order_by(Person.military_number)))
     blockers = assignment_blockers(db, people)
     statuses = operational_statuses(db, people)
     unassigned = [person for person in people if person.squad_id is None]
-    eligible, exclusion_reasons, excluded_by_reason = _candidate_pool(root.name, unassigned, blockers)
-    excluded = [person for person in unassigned if person.military_number in exclusion_reasons]
+    eligible = eligible_assignment_people(db, unassigned)
+    eligible_ids = {person.military_number for person in eligible}
+    excluded = [person for person in unassigned if person.military_number not in eligible_ids]
     squads = {
         squad.id: squad for squad in db.scalars(
             select(Squad).where(Squad.id.in_([node.squad_id for node in target_nodes]))
@@ -511,10 +445,14 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
             "group": {"branch": group[0], "category": group[1], "position": group[2]},
         })
 
+    excluded_by_reason: Counter[str] = Counter()
     rows = []
     for person in people:
         is_assigned = person.squad_id is not None
-        exclusion_reason = exclusion_reasons.get(person.military_number) if not is_assigned else None
+        exclusion_reason = assignment_exclusion_reason(blockers.get(person.military_number)) \
+            if not is_assigned else None
+        if exclusion_reason:
+            excluded_by_reason[exclusion_reason] += 1
         rows.append({
             "military_number": person.military_number,
             "name": person.name,
@@ -567,8 +505,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
             "excluded_candidates": len(excluded),
             "remaining_eligible": len(eligible) - len(planned),
         },
-        "excluded_by_reason": excluded_by_reason,
-        "unplaced_by_reason": plan["unplaced_by_reason"],
+        "excluded_by_reason": dict(excluded_by_reason),
         "people": rows,
         "gap_analysis": gaps,
         "assignments": assignment_rows,
@@ -645,8 +582,6 @@ def confirm_formation_preview(
             "assigned": current["assignments"],
             "remaining_eligible": current["counts"]["remaining_eligible"],
             "excluded_candidates": current["counts"]["excluded_candidates"],
-            "excluded_by_reason": current["excluded_by_reason"],
-            "unplaced_by_reason": current["unplaced_by_reason"],
         }
     except Exception:
         db.rollback()
@@ -798,9 +733,7 @@ def assign_vacancies(
                 "assigned": assignments, "scope_id": selected_id,
                 "eligible_candidates": plan["eligible_candidates"],
                 "excluded_candidates": plan["excluded_candidates"],
-                "remaining_eligible": plan["remaining_eligible"],
-                "excluded_by_reason": plan["excluded_by_reason"],
-                "unplaced_by_reason": plan["unplaced_by_reason"]}
+                "remaining_eligible": plan["remaining_eligible"]}
     except Exception:
         db.rollback()
         raise

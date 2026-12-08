@@ -1,14 +1,6 @@
 __pycache__/
 *.py[cod]
 /project_ai_tf.db
-/tests/*
-!/tests/test_prosecution_draft.py
-!/tests/test_prosecution_documents.py
-!/tests/test_prosecution_target_queries.py
-!/tests/test_training_query_reuse.py
-!/tests/test_training_list_queries.py
-!/tests/test_page_query_reuse.py
-!/tests/test_worklog*.py
 /worklogs.sqlite3*
 /db_backups/
 /travel_files/
@@ -16,7 +8,5 @@ __pycache__/
 !/tests/test_travel_records.py
 !/tests/test_unit_schedules.py
 !/tests/test_demo_reset.py
-!/tests/test_organization_auto_fill.py
 /unit_schedules.db
 /dev.db
-/project_ai_tf.db

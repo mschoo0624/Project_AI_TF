@@ -14,6 +14,7 @@ from concurrent.futures import CancelledError
 
 from .pdf_extract import extract_pdf
 from .layout import compact, dates, sources_for
+from .specification_cache import load_json
 
 BASE = Path(__file__).parent / 'specifications'
 MAX_INPUT_BYTES = 10000
@@ -38,10 +39,10 @@ class ModelError(RuntimeError):
 
 
 def catalog():
-    common = json.loads((BASE / 'common_fields.json').read_text(encoding='utf-8'))
+    common = load_json(BASE / 'common_fields.json')
     types = {}
     for name in ('statutory_hold', 'policy_hold', 'postponement'):
-        for item in json.loads((BASE / f'{name}.json').read_text(encoding='utf-8'))['types']:
+        for item in load_json(BASE / f'{name}.json')['types']:
             types[item['id']] = item
     return common, types
 
@@ -51,7 +52,7 @@ def selected_fields(application_type):
     if application_type not in types:
         raise ValueError('알 수 없는 신청 유형입니다. /application-types 목록을 확인하세요.')
     item = types[application_type]
-    rules = json.loads((BASE / 'verification_rules.json').read_text(encoding='utf-8'))
+    rules = load_json(BASE / 'verification_rules.json')
     entry = rules['types'][application_type]
     needed = rule_fields(entry.get('common', rules['common'])) | rule_fields(entry['checks']) | rule_fields(entry.get('review_items', []))
     needed = extraction_dependencies(needed, common)

@@ -288,7 +288,7 @@ def _approved_for_record(
             and item.start_date <= record.scheduled_date <= item.end_date
         )
         same_training_year = item.training_year is None or item.training_year == record.training_year
-        if linked or (in_period and same_training_year):
+        if (linked if item.education_record_id is not None else (in_period and same_training_year)):
             selected.append(item)
     return selected
 
@@ -547,13 +547,19 @@ def recalculate_person(
                     available_by_record.append((record, record.training_hours))
             owed_list = [debt for debt in pending_demands if debt.training_type == training_type and debt.remaining_hours > 0]
             owed_list.sort(key=lambda debt: (debt.origin_year, debt.origin_round))
+            current_hours_needed = max(0, target - credited)
+            actual_allocated = 0
             estimated_allocated = 0
             for record, hours in available_by_record:
                 if preserve_history:
                     if record.source_kind == "estimated":
                         estimated_allocated += historical_allocations.get(record.id, 0)
+                    else:
+                        actual_allocated += historical_allocations.get(record.id, 0)
                     continue
-                remaining_hours = hours
+                current_hours = min(hours, current_hours_needed)
+                current_hours_needed -= current_hours
+                remaining_hours = hours - current_hours
                 for debt in owed_list:
                     if remaining_hours <= 0:
                         break
@@ -562,11 +568,14 @@ def recalculate_person(
                     remaining_hours -= amount
                     if record.source_kind == "estimated":
                         estimated_allocated += amount
+                    else:
+                        actual_allocated += amount
                     allocations.append(_Allocation(
                         (debt.origin_year, debt.training_type, debt.origin_round), record.id, amount
                     ))
             estimated_to_current = max(0, estimated_counted - estimated_allocated)
-            unmet = max(target - actual_counted - estimated_to_current - credited, 0)
+            actual_to_current = max(0, actual_counted - actual_allocated)
+            unmet = max(target - actual_to_current - estimated_to_current - credited, 0)
             calendar_year = obligation_calendar_year(service_year, base_date, current_year, today)
             closed = obligation_year_is_closed(service_year, base_date, current_year, today)
             carry_status = "none"
@@ -612,7 +621,7 @@ def recalculate_person(
                 break
             result_values[(service_year, training_type)] = {
                 "required_hours": targets.get(training_type, 0),
-                "counted_hours": actual_counted,
+                "counted_hours": actual_to_current,
                 "credited_hours": credited,
                 "unmet_hours": unmet,
                 "carryover_status": carry_status,
@@ -890,7 +899,7 @@ def overlay_progress_with_recalculation(
             {"name": row.training_type, "hours": row.required_hours}
             for row in year_results if row.required_hours > 0
         ]
-        if service_year > (person.service_year or 0):
+        if service_year > (person.service_year or 0) or item.get("training_status") == "훈련 예정":
             training_status = "훈련 예정"
         elif required > 0 and remaining > 0:
             training_status = "훈련 미이수"

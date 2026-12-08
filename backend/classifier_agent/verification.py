@@ -1,11 +1,11 @@
 """Deterministic, evidence-aware stage 3. Never writes an approval decision."""
 from datetime import date, timedelta
 import hashlib
-import json
 from pathlib import Path
 import re
 
 from .extraction import BASE, catalog, validate_field
+from .specification_cache import load_json
 
 RULES = BASE / 'verification_rules.json'
 LABELS = {'sufficient': '근거 충족', 'insufficient': '근거 부족',
@@ -13,7 +13,7 @@ LABELS = {'sufficient': '근거 충족', 'insufficient': '근거 부족',
 
 
 def rules_catalog():
-    return json.loads(RULES.read_text(encoding='utf-8'))
+    return load_json(RULES)
 
 
 def _date(value):

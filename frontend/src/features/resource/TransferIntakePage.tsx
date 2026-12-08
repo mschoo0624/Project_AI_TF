@@ -144,7 +144,8 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
 }) {
   const [transfers, setTransfers] = useState<TransferItem[]>([])
   const [filter, setFilter] = useState<TransferStatus>('pending')
-  const [loading, setLoading] = useState(true)
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(null)
+  const loading = loadedRevision !== revision
   const [workingId, setWorkingId] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [formOpen, setFormOpen] = useState(false)
@@ -163,7 +164,6 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true)
     fetch(`${API_BASE}/transfers?status=all`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error(await responseError(response, '전입자 목록을 불러오지 못했습니다.'))
@@ -178,7 +178,7 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
       .catch(cause => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '전입자 목록을 불러오지 못했습니다.')
       })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+      .finally(() => { if (!controller.signal.aborted) setLoadedRevision(revision) })
     return () => controller.abort()
   }, [revision, onPendingCountChange])
 

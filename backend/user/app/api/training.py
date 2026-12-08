@@ -58,6 +58,8 @@ from user.app.services.training import (
 	ROUND_POSTPONED,
 	ROUND_SCHEDULED,
 	UNEXCUSED_ABSENCE,
+    load_training_inputs,
+    training_absence_assessment,
     mobilization_status_for_year,
     training_record_required_hours,
 	training_round_sequence_error,
@@ -292,13 +294,9 @@ def get_training_hours(
 	db: Session = Depends(get_db),
 ) -> dict[str, object]:
 	person = _get_person_or_404(military_number, db)
-	derived_exists = db.scalar(select(TrainingYearResult.id).where(
-		TrainingYearResult.person_id == military_number
-	).limit(1))
-	if derived_exists is None:
-		recalculate_person(db, military_number, 1, "initial_backfill", "system")
-		db.commit()
-	progress = all_training_progress(db, person)
+	inputs = load_training_inputs(db, [person])[military_number]
+	progress = all_training_progress(db, person, inputs=inputs)
+	trigger_ids = {item['record_id'] for item in training_absence_assessment(db, person, inputs=inputs).triggers}
 	year_results = db.scalars(
 		select(TrainingYearResult).where(TrainingYearResult.person_id == military_number)
 		.order_by(TrainingYearResult.service_year, TrainingYearResult.training_type)
@@ -387,23 +385,20 @@ def get_training_hours(
 				),
 				"schedule_id": record.schedule_id,
 				"attendance_status": record.attendance_status,
+				"prosecution_trigger": record.id in trigger_ids,
 				"training_hours": record.training_hours,
 				"source_kind": record.source_kind,
 				"confirmed_by": record.confirmed_by,
 				"version": record.version,
 				"required_hours": training_record_required_hours(
 					record.training_type, record.education_year,
-					mobilization_status_for_year(db, person, record.education_year),
+					mobilization_status_for_year(db, person, record.education_year, inputs=inputs),
 					person.branch, person.rank, person.position,
 					bool(progress[record.education_year]["officer_type_ii_makeup"]),
 				),
 				"notes": record.notes,
 			}
-			for record in db.scalars(
-				select(Education)
-				.where(Education.person_id == military_number)
-				.order_by(Education.education_year, Education.training_year, Education.id)
-			).all()
+			for record in sorted(inputs.records, key=lambda row: (row.education_year, row.training_year or 0, row.id))
 		],
 	}
 

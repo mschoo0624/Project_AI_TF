@@ -53,7 +53,6 @@ type FormationOverview = {
     remaining_eligible: number
   }
   excluded_by_reason: Record<string, number>
-  unplaced_by_reason: Record<string, number>
   people: FormationPerson[]
   gap_analysis: {
     branch: string
@@ -552,7 +551,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
           {!showDetail && <button type="button" onClick={() => setShowDetail(true)}>상세 열기</button>}
           <details className="rm-org-rule-popover">
             <summary aria-label="편성 안내 보기"><span aria-hidden="true">i</span> 편성 안내</summary>
-            <div role="note">후보는 최상위 동대 이름과 인원 소속이 양끝 공백 제거·NFC 정규화 후 정확히 일치해야 합니다. 다른 소속과 동원 상태 충돌은 제외하며, 동원미지정은 그 자체로 편성을 막지 않습니다.</div>
+            <div role="note">편성 가능 여부와 제외 사유는 서버 판정을 따릅니다. 동원미지정은 정보 표시이며, 경고 라벨은 편성 자격과 별도로 표시됩니다.</div>
           </details>
           {selected?.kind === 'root' && <button type="button" className="rm-org-secondary-action" disabled={working}
             onClick={() => void expandFormation()}>소대·분대 확장</button>}

@@ -65,7 +65,7 @@ def collect_status(db: Session) -> StatusSnapshot:
 	people = list(db.scalars(select(Person)).all())
 	active = [person for person in people if person.status == "active"]
 	hours = current_year_hours(db, people)
-	targets = [number for number, item in hours.items() if item.required > 0]
+	targets = [number for number, item in hours.items() if item.required > 0 or item.remaining > 0]
 	short = [number for number in targets if hours[number].remaining > 0]
 	blocked = assignment_blockers(db, people)
 	unassigned = [person for person in people if person.squad_id is None and person.military_number not in blocked]
@@ -157,10 +157,13 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 		f"동원 상태: {person.mobilization_status or '미등록'}",
 	]
 	hours = current_year_hours(db, [person]).get(person.military_number)
-	if hours is not None and hours.required > 0:
-		carry = f", 이월 {hours.carryover}시간 포함" if hours.carryover else ""
+	if hours is not None and hours.needs_review_reason:
+		lines.append("올해 교육: 훈련 부과 정보 확인 필요")
+	elif hours is not None and (hours.required > 0 or hours.remaining > 0):
+		carry = f", 이월 {hours.carryover}시간" if hours.carryover else ""
+		credit = f", 인정 {hours.credited}시간" if hours.credited else ""
 		lines.append(f"올해 교육({hours.service_year}년차): 필요 {hours.required}시간{carry} 중 {hours.completed}시간 이수"
-			+ (f", {hours.remaining}시간 남음" if hours.remaining else " (완료)"))
+			+ credit + (f", {hours.remaining}시간 남음" if hours.remaining else " (완료)"))
 		reason = prosecution_reasons(db, [person], {person.military_number: hours}).get(person.military_number)
 		if reason:
 			lines.append(f"고발 검토 대상: {reason}")
