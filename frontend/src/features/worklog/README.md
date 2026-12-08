@@ -1,16 +1,61 @@
 # 일일 업무일지
 
-- 프로그램 시작 시 한국 시간(Asia/Seoul) 기준 오늘 일지를 생성합니다. 업무일지 화면에서 날짜별 처리 내역과 당시 대상자 인적사항을 확인하고 비고를 작성할 수 있습니다.
-- **PDF 미리보기**는 업무 내역 오른쪽의 기본 창에 표시됩니다. 업무 내역과 입력 중인 비고가 바뀌면 자동 갱신하며, **확인**을 눌러야 비고와 PDF를 저장합니다. 저장본과 원본 양식도 같은 창에서 열람합니다.
-- 인원·편성·편제·훈련·전입·출국/귀국·보류/연기·고발장 업무의 성공한 변경을 자동 기록합니다. 단순 조회나 실패·변경 없는 요청은 기록하지 않으며, 적용 전 과거 작업은 소급 생성하지 않습니다. 전출은 현재 처리 API가 없어 양식의 해당 칸을 비워 둡니다.
-- **확인**을 누르면 원본 양식 한 장의 날짜·대상자·내용 칸을 채운 PDF를 저장합니다. 보류자/연기자 구역의 여덟 번째 칸에는 신청 구분에 따라 `보류` 또는 `연기`를 기입합니다(구분 정보가 없는 과거 기록은 `보류/연기`). 원본의 연락망 확인·서류 발송 등 실제 처리 여부를 알 수 없는 칸은 비워 둡니다. 같은 내용의 재확인은 중복 저장하지 않고, 추가 업무나 비고 변경 후 확인하면 새 버전을 보존합니다. 저장본은 날짜·버전별로 열람하고 다운로드할 수 있습니다.
-- 원본 양식은 [일일 업무일지 양식.pdf](<../../../public/pdfs/양식/일일 업무일지 양식.pdf>) 하나입니다. PDF 생성에는 [backend/requirements.txt](../../../../backend/requirements.txt)의 PyMuPDF가 필요합니다: 프로젝트의 `backend` 폴더에서 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
-- 처리 내역과 확정 PDF는 업무 DB(`backend/project_ai_tf.db`)의 `worklog_*` 테이블에 저장합니다(`WORKLOG_DB_PATH`로 별도 파일 지정 가능). 데스크톱 시연판은 시연 DB가 실행마다 초기화되므로 `%APPDATA%/OnbitnuriDemo/archives/worklogs.sqlite3`를 따로 사용하여 기록을 유지합니다.
+한국 시간(Asia/Seoul) 기준 날짜별 **디지털 표와 원본 양식 PDF**를 함께 저장합니다. 중앙에서 디지털 기록을 작성하고 오른쪽 기본 창에서 PDF를 미리 보거나 다운로드합니다.
 
-코드는 [현재 화면 폴더](.)와 [백엔드 업무일지 폴더](../../../../backend/user/app/worklog)에 있습니다. API는 `/worklogs/today`, `/worklogs`, `/worklogs/{date}`, `/worklogs/{date}/preview`, `/worklogs/{date}/confirm`, `/worklogs/{date}/revisions/{revision}/pdf`, `/worklogs/template`입니다. 데스크톱 빌드 시 양식을 자동 포함하며 `WORKLOG_TEMPLATE_PATH`로 양식 경로를 지정할 수도 있습니다.
+## 디지털 기록
 
-자동 기록은 업무 API의 성공 응답 후 별도 저장 트랜잭션으로 남깁니다. 업무 저장 직후 강제 종료 또는 기록 DB 장애가 발생하면 누락될 수 있으며, 기록 실패는 서버 로그에 표시됩니다. 서버 내부 정기 재계산·외부 DB 직접 수정은 사용자 업무 요청 기록에 포함하지 않습니다.
+각 구역은 `항목 / 내용` 표이며 행을 추가·수정·삭제할 수 있습니다. 업무 데이터는 자동 입력의 근거로만 사용하고, 표를 수정해도 인원·훈련 등 원본 DB는 변경하지 않습니다.
 
-서류 처리에서는 제출·분석 취소/재요청·대상자 연결·재검증·승인/반려를 기록합니다. 비동기 AI 분석 완료 시점은 별도 업무 행으로 추가하지 않습니다. 검증은 `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/test_worklog.py tests/test_worklog_events.py tests/test_worklog_integration.py -q`, `frontend`에서 `npm run build`로 실행합니다.
+| 구역 | 자동으로 가져오는 내용 |
+| --- | --- |
+| 자원현황 | 군별·계급별 등록 인원 수 |
+| 자원증감내역 | 기록된 인원 등록·삭제와 전입 승인 |
+| 예비군 불용자원현황 | 군별 보류·연기·국외 체류·비활성·휴가 중 인원 수 |
+| 교육훈련실시사항 | 훈련 결과 확정·일정 완료 처리 |
+| 주요참고사항 | 보류·연기 승인/취소, 출입국 처리, 훈련 기록 수정, 편성·고발장 등 기록된 업무 |
 
-오늘 업무일지는 `/today` 응답을 상세 화면에도 재사용합니다.
+불용 상태는 기존 공통 상태 판정을 재사용하며 한 사람이 여러 상태에 해당하면 각 상태에 포함됩니다. 상태별 수의 합을 고유 인원 수로 간주하지 않습니다. 훈련 기록 등록·수정만으로 실제 실시를 확정하지 않습니다. 동원·전투결산, 군수, 정보자료 보관, 민원, 통지서 발행·교부는 대응하는 업무 자료가 없어 자동 생성하지 않습니다. 인원 삭제를 전출로 간주하지 않습니다.
+
+현재 날짜의 인원 집계는 업무 DB에서 읽어 수집 시점과 함께 보관합니다. 과거 날짜에 현재 인원 수를 소급해서 넣지 않으며, 당시 집계가 없으면 빈 표로 남깁니다. 새 업무가 들어오면 손대지 않은 자동 행만 갱신하고, 사용자가 수정·삭제·추가한 행은 보존합니다. 편집 도중 다른 화면이나 자동 자료가 바뀌면 현재 입력을 유지한 채 충돌을 알립니다.
+
+## 저장과 결재
+
+- **저장:** 디지털 내용·업무 근거·비고와 PDF를 동일 버전으로 한 트랜잭션에 저장합니다. PDF 생성에 실패하면 해당 저장을 취소합니다. 같은 내용의 재저장은 새 버전을 만들지 않고, 변경 내용은 이전 버전과 PDF를 보존하며 추가 저장합니다.
+- **저장본:** 날짜와 버전을 선택하면 해당 버전의 디지털 표와 PDF를 함께 읽기 전용으로 표시합니다. 이전 기능에서 저장한 PDF도 유지하며, 당시 디지털 표가 없던 버전에는 새 내용을 소급 생성하지 않습니다.
+- **결재 완료:** 실제 로그인한 동대장 권한(`approver`)만 최종 결재합니다. 최신 내용을 먼저 저장해야 하며, 결재된 날짜의 디지털 기록·비고·PDF는 화면과 API 모두에서 수정할 수 없습니다. 결재자·시각·확정 버전을 보관합니다. 결재 취소 기능은 제공하지 않습니다.
+- **결재 이후 업무:** 원래 발생 시각과 대상자 정보를 유지해 다음 날 일지에 반영합니다. 그 날짜도 이미 결재되었다면 다음 미결재 날짜로 이동합니다. 디지털 행과 PDF 요약에 원래 발생일을 표시합니다. 이월로 미리 생성된 미래 날짜는 저장·열람할 수 있으나 결재할 수 없습니다.
+
+작성·저장은 실제 로그인한 작성자(`scheduler`)와 동대장(`approver`)에게 허용합니다. 개발용 익명 권한 우회를 결재 권한으로 사용하지 않습니다. 저장 시 일지 버전과 마지막 업무 ID를 함께 검사하므로 다른 화면의 수정이나 새 업무를 덮어쓰지 않습니다.
+
+디지털 표는 구역당 300행, 항목 200자, 내용 6,000자, 전체 500 KiB까지 저장합니다. 비고는 20,000자까지입니다. 날짜별 일지는 현재 공용 기록이며, 동대별 분리를 추정하여 적용하지 않습니다.
+
+## 종이 양식과 저장 위치
+
+원본은 [일일 업무일지 양식.pdf](<../../../public/pdfs/양식/일일 업무일지 양식.pdf>) 하나입니다. PDF는 원본 한 쪽의 날짜·업무 요약·전입/전출·출입국·보류/연기 칸을 유지합니다. 보류/연기 구역의 여덟 번째 칸에는 `보류` 또는 `연기`를 기입합니다. 실제 처리 여부를 알 수 없는 칸은 비우며 별도 세부 내역 페이지를 덧붙이지 않습니다. 종이 양식에 없는 디지털 구역은 디지털 저장본에서 열람합니다.
+
+처리 내역과 디지털 내용·PDF는 업무 DB(`backend/project_ai_tf.db`)의 `worklog_day`, `worklog_event`, `worklog_revision`에 보관합니다. 서버가 처음 접근할 때 기존 데이터를 보존하며 필요한 열을 추가합니다. `WORKLOG_DB_PATH`로 기록 DB를 분리할 수 있습니다. 데스크톱 시연판은 실행마다 업무 DB를 초기화하므로 `%APPDATA%/OnbitnuriDemo/archives/worklogs.sqlite3`에 일지를 따로 보관합니다. 인원 집계는 기록 DB가 아닌 현재 업무 DB에서 읽습니다.
+
+PyMuPDF는 기존 [backend/requirements.txt](../../../../backend/requirements.txt)를 사용합니다. 데스크톱 빌드는 원본 양식을 포함하며 `WORKLOG_TEMPLATE_PATH`로 위치를 지정할 수 있습니다.
+
+## 코드와 API
+
+화면 코드는 [현재 폴더](.), 저장·집계·PDF 코드는 [백엔드 업무일지 폴더](../../../../backend/user/app/worklog)에 있습니다.
+
+- `GET /worklogs/today`, `/worklogs`, `/worklogs/{date}`: 오늘 일지·날짜 목록·상세
+- `POST /worklogs/{date}/preview`: 저장 전 PDF 미리보기
+- `POST /worklogs/{date}/confirm`: 디지털 내용과 PDF 저장 (`notes`, `digital`, `expected_version`, `expected_event_id`)
+- `POST /worklogs/{date}/approve`: 최종 결재 (`expected_version`, `expected_event_id`)
+- `GET /worklogs/{date}/revisions/{revision}`: 저장 당시 디지털 내용과 업무 근거
+- `GET /worklogs/{date}/revisions/{revision}/pdf`, `/worklogs/template`: 저장 PDF·원본 양식
+
+`digital.py`는 지원 항목·입력 검증·업무 데이터의 표 변환을, `repository.py`는 날짜별 저장·결재·이월을 담당합니다. 자동 업무 기록은 성공 응답 후 별도 트랜잭션으로 저장하므로 업무 저장 직후 강제 종료나 기록 DB 장애 시 누락될 수 있으며, 실패는 서버 로그에 남습니다. 조회·실패·변경 없는 요청, 서버 내부 정기 재계산, 외부 DB 직접 수정은 업무 이벤트를 만들지 않습니다. 비동기 AI 분석 완료 시점도 별도 업무 행으로 추가하지 않습니다.
+
+검증은 실제 업무 DB 대신 임시 DB와 가상 인원을 사용합니다.
+
+```powershell
+# 프로젝트 루트
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_worklog.py backend/tests/test_worklog_events.py backend/tests/test_worklog_integration.py backend/tests/test_worklog_digital_sources.py backend/tests/test_worklog_digital_storage.py -q
+npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run build
+```
