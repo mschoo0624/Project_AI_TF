@@ -30,6 +30,8 @@ from user.app.copilot.filters import PersonFilter, resolve_people
 from user.app.copilot.insights import KST, collect_status
 from user.app.copilot.schemas import Download
 from user.app.models.person import Person
+from user.app.models.user import User
+from user.app.services.prosecution_defaults import require_document_actor
 from user.app.services.assignment import personnel_category
 from user.app.services.person_status import operational_status_labels, operational_statuses
 
@@ -243,19 +245,20 @@ def _work_log(db: Session, args: ExportArgs) -> ToolResult:
 	return _done(f"{period} 처리한 업무", ["업무", "건수", "마지막 처리", "처리한 사람"], rows, [period, "처리한 업무"])
 
 
-def _prosecution_documents(db: Session) -> ToolResult:
+def _prosecution_documents(db: Session, actor: User | None) -> ToolResult:
 	"""저장된 고발장 현황. 고발장 본문(범죄사실·주민번호 앞자리 등)은 담지 않고 목록 정보만 넣는다."""
-	items = prosecution_documents.list_documents(db)
+	actor = require_document_actor(actor)
+	items = prosecution_documents.list_documents(db, unit_code=actor.unit_code)
 	if not items:
 		return ToolResult("저장된 고발장이 없어서 파일을 만들지 않았어요.", conditions=["고발장"])
-	rows = [[item["person_id"], item["name"], item["document_number"], item["version"], item["created_at"][:10], item["updated_at"][:10]]
+	rows = [[item["military_number"], item["name"], item["document_number"], item["version"], item["created_at"][:10], item["updated_at"][:10]]
 		for item in items]
 	return _done("저장된 고발장 현황", ["군번", "이름", "문서번호", "저장 횟수", "만든 날", "수정한 날"], rows, ["고발장", "저장됨"])
 
 
-def export_list(db: Session, args: ExportArgs) -> ToolResult:
+def export_list(db: Session, args: ExportArgs, *, actor: User | None = None) -> ToolResult:
 	if args.subject == "prosecution_documents":
-		return _prosecution_documents(db)
+		return _prosecution_documents(db, actor)
 	if args.subject == "work_log":
 		return _work_log(db, args)
 	if args.subject == "status":

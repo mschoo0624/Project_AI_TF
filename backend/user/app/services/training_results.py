@@ -39,6 +39,9 @@ from user.app.services.training import (
     ROUND_SCHEDULED,
     SMALL_REMAINDER_REVIEW_HOURS,
     TYPE_II_TRAINING_NAMES,
+    TYPE_I_TRAINING_NAMES,
+    _approved_excusal_record_ids,
+    _normalized_training_type,
     TrainingInputs,
     UNEXCUSED_ABSENCE,
     OVERDUE_GRACE_DAYS,
@@ -152,10 +155,10 @@ def _validated_sessions(sessions) -> list:
 
 def _validate_schedule_round(training_type: str, training_round: int) -> None:
     normalized_type = "".join(training_type.split())
-    if normalized_type not in TYPE_II_TRAINING_NAMES and training_round != 1:
+    if normalized_type in TYPE_I_TRAINING_NAMES and training_round != 1:
         raise HTTPException(
             status_code=422,
-            detail="Only 동원훈련Ⅱ형 supports rounds 2 and 3",
+            detail="동원훈련Ⅰ형은 1차 일정만 등록할 수 있습니다.",
         )
 
 
@@ -495,14 +498,15 @@ def _advance_schedule_version(
 def _schedule_person_training_round(
     db: Session, schedule: TrainingSchedule, person: Person
 ) -> int:
-    if "".join(schedule.training_type.split()) not in TYPE_II_TRAINING_NAMES:
+    training_type = _normalized_training_type(schedule.training_type)
+    if training_type in TYPE_I_TRAINING_NAMES:
         return 1
 
     saved_round: int | None = None
     if schedule.service_year == person.service_year:
         saved_round = db.scalar(select(TrainingRoundState.current_round).where(
             TrainingRoundState.person_id == person.military_number,
-            TrainingRoundState.training_type == "동원훈련Ⅱ형",
+            TrainingRoundState.training_type == training_type,
         ))
         if saved_round is not None:
             saved_round = max(1, min(3, saved_round))
@@ -526,23 +530,18 @@ def _schedule_person_training_round(
         person.position,
         bool(year_progress and year_progress.get("officer_type_ii_makeup")),
     )
-    approved_deferral_ids = {
-        record_id for record_id in db.scalars(select(Postponement.education_record_id).where(
-            Postponement.person_id == person.military_number,
-            Postponement.status == "approved",
-            Postponement.type.in_(DELAY_TYPES),
-            Postponement.education_record_id.is_not(None),
-        )).all() if record_id is not None
-    }
+    approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
     current_round = 1
     for record in year_records:
-        if "".join(record.training_type.split()) not in TYPE_II_TRAINING_NAMES:
+        if record.source_kind == "estimated" or _normalized_training_type(record.training_type) != training_type:
             continue
         advances_round = (
             record.attendance_status in UNEXCUSED_ABSENCE and bool(record.confirmed_by)
-        ) or record.id in approved_deferral_ids
+            and record.id not in approved_excusal_ids
+        )
         advances_round = advances_round or (
             EARLY_DISMISSAL_ADVANCES_ROUND
+            and record.id not in approved_excusal_ids
             and record.attendance_status == "조기퇴소"
             and required_hours is not None
             and 0 < record.training_hours < required_hours
@@ -557,18 +556,12 @@ def _unassigned_pending_round_record(
     training_type: str,
     training_round: int,
 ) -> Education | None:
-    normalized_type = "".join(training_type.split())
-    if normalized_type not in TYPE_II_TRAINING_NAMES:
+    normalized_type = _normalized_training_type(training_type)
+    if normalized_type in TYPE_I_TRAINING_NAMES:
         return None
     matching = [
         record for record in year_records
-        if (
-            "".join(record.training_type.split()) == normalized_type
-            or (
-                normalized_type in TYPE_II_TRAINING_NAMES
-                and "".join(record.training_type.split()) in TYPE_II_TRAINING_NAMES
-            )
-        )
+        if _normalized_training_type(record.training_type) == normalized_type
         and record.training_round == training_round
     ]
     if len(matching) != 1:
@@ -662,19 +655,12 @@ def _schedule_roster_person_error(
         person.position,
         bool(year_progress.get("officer_type_ii_makeup")),
     )
-    approved_deferral_ids = {
-        record_id for record_id in db.scalars(select(Postponement.education_record_id).where(
-            Postponement.person_id == person.military_number,
-            Postponement.status == "approved",
-            Postponement.type.in_(DELAY_TYPES),
-            Postponement.education_record_id.is_not(None),
-        )).all() if record_id is not None
-    }
+    approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
     expected_round = _schedule_person_training_round(
         db, schedule, person
     )
     assigned_round = training_round if training_round is not None else schedule.training_round
-    if "".join(schedule.training_type.split()) in TYPE_II_TRAINING_NAMES:
+    if _normalized_training_type(schedule.training_type) not in TYPE_I_TRAINING_NAMES:
         if assigned_round != expected_round:
             if assigned_round < expected_round:
                 prior_attempt = next((
@@ -709,7 +695,8 @@ def _schedule_roster_person_error(
     )
     sequence_records = [
         record for record in year_records
-        if pending_record is None or record.id != pending_record.id
+        if record.source_kind != "estimated"
+        and (pending_record is None or record.id != pending_record.id)
     ]
     return training_round_sequence_error(
         sequence_records,
@@ -718,7 +705,7 @@ def _schedule_roster_person_error(
         "scheduled",
         0,
         required_hours,
-        approved_deferral_record_ids=approved_deferral_ids,
+        approved_deferral_record_ids=approved_excusal_ids,
     )
 
 
@@ -752,11 +739,7 @@ def assign_schedule_roster(
         if person is None:
             errors.append({"person_id": person_id, "error": "Reservist not found"})
             continue
-        training_round = (
-            schedule.training_round
-            if "".join(schedule.training_type.split()) in TYPE_II_TRAINING_NAMES
-            else 1
-        )
+        training_round = schedule.training_round
         eligibility_error = _schedule_roster_person_error(
             db, schedule, person, training_round, actor.role
         )
@@ -821,6 +804,9 @@ def assign_schedule_roster(
         else:
             notification.status = "pending"
             notification.issued_at = None
+            notification.delivered_at = None
+            notification.recipient = None
+            notification.deliverer = None
             notification.last_attempt_at = None
             notification.retries = 0
             notification.updated_at = _now()
@@ -886,11 +872,7 @@ def schedule_assignment_targets(
         ):
             continue
         training_round = _schedule_person_training_round(db, schedule, person)
-        scheduled_round = (
-            schedule.training_round
-            if "".join(schedule.training_type.split()) in TYPE_II_TRAINING_NAMES
-            else 1
-        )
+        scheduled_round = schedule.training_round
         if schedule.status != "scheduled":
             error = "Schedule is not open for roster assignment"
         elif schedule.demo_early_save_enabled or schedule.demo_early_save_used:

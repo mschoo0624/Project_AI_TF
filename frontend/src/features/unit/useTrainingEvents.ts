@@ -2,6 +2,7 @@
 // 복사해 두지 않으므로 등록·수정·취소는 교육훈련 화면에서만 합니다. 훈련일정은 동대 구분이 없는 전체 공용입니다.
 import { useEffect, useState } from 'react'
 import { apiBase, authenticatedFetch } from '../training/auth'
+import { hasTrainingRounds } from '../training/trainingRounds'
 
 type ScheduleResponse = {
   id: number
@@ -23,13 +24,11 @@ export type TrainingEvent = {
   dates: string[]
 }
 
-const isTypeII = (type: string) => ['동원훈련Ⅱ형', '동원훈련II형', '동원훈련2형'].includes(type.replace(/\s/g, ''))
-
 function toEvent(item: ScheduleResponse): TrainingEvent {
   return {
     scheduleId: item.id,
     title: item.title,
-    typeLabel: `${item.training_type} · ${item.service_year}년차${isTypeII(item.training_type) ? ` · ${item.training_round}차` : ''}`,
+    typeLabel: `${item.training_type} · ${item.service_year}년차${hasTrainingRounds(item.training_type) ? ` · ${item.training_round}차` : ''}`,
     completed: item.status === 'completed',
     dates: item.sessions.map(session => session.session_date.slice(0, 10)).sort(),
   }

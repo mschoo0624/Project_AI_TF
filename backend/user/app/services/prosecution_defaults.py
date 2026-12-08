@@ -23,7 +23,7 @@ KOREA_TIMEZONE = timezone(timedelta(hours=9))
 
 def require_document_actor(actor: User = Depends(get_current_user)) -> User:
     """Require a real account only for complaint routes; other auth stays unchanged."""
-    if actor.id is None:
+    if not isinstance(actor, User) or actor.id is None:
         raise HTTPException(401, '고발장 작성 기능은 로그인 후 이용하세요.')
     if not actor.unit_code or not actor.unit_code.strip():
         raise HTTPException(422, '계정에 부대코드가 등록되어 있지 않습니다.')

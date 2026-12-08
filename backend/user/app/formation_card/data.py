@@ -124,6 +124,7 @@ def _training_record(record: Education) -> TrainingRecord:
         completed_hours=str(completed),
         remaining_hours=str(max(0, planned - completed)) if planned > 0 else '',
         result=result,
+        location=(record.schedule.location or '') if record.schedule is not None else '',
     )
 
 

@@ -270,7 +270,7 @@ def test_officer_type_ii_target_stays_at_28_after_deferral() -> None:
     assert progress["target_hours"] == 28
     assert progress["required_hours"] == 28
     assert progress["training_plan"] == [{"name": "동원훈련Ⅱ형", "hours": 28}]
-    assert progress["round_escalated"] is True
+    assert progress["round_escalated"] is False
 
     db.close()
 
@@ -743,7 +743,7 @@ def test_round_sequence_requires_unique_rounds_and_missed_predecessor() -> None:
     ) == "1차 훈련이 이미 충족되어 2차 기록은 등록할 수 없습니다."
 
 
-def test_round_advancement_requires_confirmed_absence_or_approved_deferral() -> None:
+def test_round_advancement_requires_confirmed_absence_and_keeps_approved_deferral() -> None:
     unconfirmed = Education(
         id=10, person_id="sequence-test", education_year=2, training_type="기본훈련",
         training_round=1, attendance_status="무단불참", training_hours=0,
@@ -767,7 +767,7 @@ def test_round_advancement_requires_confirmed_absence_or_approved_deferral() -> 
     assert training_round_sequence_error(
         [scheduled], "기본훈련", 2, "scheduled", 0, 8,
         approved_deferral_record_ids={12},
-    ) is None
+    ) is not None
 
 
 def test_round_ladder_resets_for_each_obligation_year() -> None:
@@ -1087,7 +1087,7 @@ def test_prosecution_reason_and_absence_count_use_the_same_incident(type_i_first
                          training_hours=0, confirmed_by='reviewer'))
     db.flush()
     progress = training_progress(db, person, 1)
-    assert progress['prosecution_reason'] == ('동원훈련Ⅰ형 무단불참' if type_i_first else '동원훈련Ⅱ형 무단불참 3회')
+    assert progress['prosecution_reason'] == ('동원훈련Ⅰ형 무단불참' if type_i_first else '동원훈련Ⅱ형 3차 무단불참')
     assert progress['prosecution_absence_count'] == (1 if type_i_first else 3)
     db.close()
 
@@ -1223,7 +1223,7 @@ def test_type_ii_three_consecutive_round_absences_trigger_prosecution() -> None:
     progress = training_progress(db, person, 3)
 
     assert progress["prosecution_status"] == "고발대상자"
-    assert progress["prosecution_reason"] == "동원훈련Ⅱ형 무단불참 3회"
+    assert progress["prosecution_reason"] == "동원훈련Ⅱ형 3차 무단불참"
     db.close()
 
 

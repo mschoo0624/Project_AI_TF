@@ -58,6 +58,18 @@ def manual_payload(**fields):
     return {'id': str(uuid4()), 'mode': 'manual', 'fields': fields}
 
 
+def test_manual_repeat_decision_does_not_require_registered_identity(manual_environment):
+    client, _, _ = manual_environment
+    response = client.post('/prosecution-documents', json=manual_payload(
+        name='직접 작성', repeat='repeat', repeat_source='manual', repeat_note='담당자 확인 이력',
+    ))
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    reopened = client.get('/prosecution-documents/' + saved['id']).json()['fields']
+    assert reopened['repeat'] == 'repeat' and reopened['repeat_source'] == 'manual'
+    assert reopened['repeat_note'] == '담당자 확인 이력'
+
+
 def test_manual_document_attachments_and_body_edits_share_versions(manual_environment):
     client, engine, _ = manual_environment
     saved = client.post('/prosecution-documents', json=manual_payload(name='직접 작성')).json()

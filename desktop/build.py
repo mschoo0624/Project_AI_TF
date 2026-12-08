@@ -15,6 +15,21 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'desktop'
 
 
+def check_npm_dependencies():
+    """Catch omitted development dependencies before preparing the legal index."""
+    required = {'desktop': ('@electron/packager', 'electron'),
+                'frontend': ('typescript', 'vite')}
+    errors = []
+    for folder, packages in required.items():
+        missing = [name for name in packages
+                   if not (ROOT / folder / 'node_modules' / name / 'package.json').is_file()]
+        if missing:
+            errors.append(f"{folder}: missing {', '.join(missing)}. "
+                          f"Run from the repository root: npm --prefix {folder} ci --include=dev")
+    if errors:
+        raise RuntimeError('\n'.join(errors))
+
+
 def run(args, cwd):
     subprocess.run([str(x) for x in args], cwd=cwd, check=True,
                    env={**os.environ, 'PYTHONUTF8': '1',
@@ -75,9 +90,56 @@ def copy_formation_card_template(target):
     shutil.copy2(source, destination)
 
 
+def copy_backend_files(backend, target):
+    # Package allowlist: no legacy agent, evaluation runs, source DBs, venvs or caches.
+    patterns = {
+        'user': ['**/*.py', 'app/copilot/report_template.txt'],
+        'classifier_agent': ['*.py', 'specifications/*.json'],
+        'prediction_agent': ['*.py', 'data/*.csv', 'data/*.jsonl', 'dataset/*.csv'],
+        'RAG': ['legalrag/*.py', 'ui/**/*', 'data/raw/*',
+                'data/processed/laws.jsonl', 'data/index/embeddings.npy', 'data/index/index_info.json'],
+    }
+    for folder, globs in patterns.items():
+        for pattern in globs:
+            for source in (backend / folder).glob(pattern):
+                if source.is_file() and '__pycache__' not in source.parts:
+                    dest = target / source.relative_to(backend)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, dest)
+
+
+def copy_seed_attachments(backend, seed):
+    """Copy only files referenced by the completed business database snapshot."""
+    sources = (
+        ('submissions', 'id', backend / 'classifier_agent/data', 'classifier', '.pdf', 'Submission original PDF'),
+        ('travel_attachment', 'stored_name',
+         Path(os.getenv('TRAVEL_FILES_DIR', str(backend / 'travel_files'))),
+         'travel_files', '', 'Travel attachment'),
+    )
+    with closing(sqlite3.connect((seed / 'business.sqlite3').resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        for table, column, source_dir, folder, suffix, label in sources:
+            destination = seed / folder
+            destination.mkdir(parents=True, exist_ok=True)
+            names = [row[0] for row in db.execute(f'SELECT {column} FROM {table}')] if table in tables else []
+            source_dir = source_dir.expanduser().resolve()
+            for name in names:
+                if (not isinstance(name, str) or not name or name in {'.', '..'}
+                        or any(char in name for char in ('/', '\\', ':')) or Path(name).name != name):
+                    raise RuntimeError(f'Unsafe {label.lower()} filename')
+                filename = name + suffix
+                source = (source_dir / filename).resolve()
+                if not source.is_relative_to(source_dir):
+                    raise RuntimeError(f'Unsafe {label.lower()} path')
+                if not source.is_file():
+                    raise RuntimeError(f'{label} missing: {name}')
+                shutil.copy2(source, destination / filename)
+
+
 def main():
     if sys.platform != 'win32':
         raise SystemExit('This build targets the existing Windows development PC.')
+    check_npm_dependencies()
     backend = ROOT / 'backend'
     # Fail before packaging if legal data cannot be generated. Unchanged vectors are reused.
     run([sys.executable, '-m', 'scripts.preprocess'], backend / 'RAG')
@@ -107,21 +169,7 @@ def main():
     copy_worklog_template(target)
     copy_prosecution_template(target)
     copy_formation_card_template(target)
-    # Package allowlist: no legacy agent, evaluation runs, source DBs, venvs or caches.
-    patterns = {
-        'user': ['**/*.py'],
-        'classifier_agent': ['*.py', 'specifications/*.json'],
-        'prediction_agent': ['*.py', 'data/*.csv', 'data/*.jsonl', 'dataset/*.csv'],
-        'RAG': ['legalrag/*.py', 'ui/**/*', 'data/raw/*',
-                'data/processed/laws.jsonl', 'data/index/embeddings.npy', 'data/index/index_info.json'],
-    }
-    for folder, globs in patterns.items():
-        for pattern in globs:
-            for source in (backend / folder).glob(pattern):
-                if source.is_file() and '__pycache__' not in source.parts:
-                    dest = target / source.relative_to(backend)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, dest)
+    copy_backend_files(backend, target)
     # PDF provisions are referenced by the rule catalog, not by the frontend bundle.
     spec = backend / 'classifier_agent/specifications'
     rules = json.loads((spec / 'verification_rules.json').read_text(encoding='utf-8'))
@@ -144,19 +192,7 @@ def main():
         shutil.copy2(source, dest)
     seed = resources / 'seed'
     snapshot(backend / 'project_ai_tf.db', seed / 'business.sqlite3')
-    classifier = backend / 'classifier_agent/data'
-    (seed / 'classifier').mkdir(parents=True)
-    # Submission rows live in the business DB; only their original PDFs are separate files.
-    with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
-        has_submissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='submissions'").fetchone()
-        identifiers = [row[0] for row in db.execute('SELECT id FROM submissions')] if has_submissions else []
-    for identifier in identifiers:
-        if Path(identifier).name != identifier:
-            raise RuntimeError('Unsafe submission ID')
-        pdf = classifier / (identifier + '.pdf')
-        if not pdf.exists():
-            raise RuntimeError(f'Submission original PDF missing: {identifier}')
-        shutil.copy2(pdf, seed / 'classifier' / pdf.name)
+    copy_seed_attachments(backend, seed)
     config = {'python': str(backend / '.venv/Scripts/python.exe'), 'ollama': shutil.which('ollama'),
               'classifierModel': 'qwen3:4b-instruct', 'chatModel': 'qwen2.5:7b'}
     local = DESKTOP / 'runtime.local.json'

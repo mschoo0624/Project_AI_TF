@@ -165,9 +165,9 @@ def test_roster_hours_summary_uses_backend_progress_and_keeps_carryover_separate
 
 def test_later_attendance_resolves_oldest_carryover_and_links_record(db: Session) -> None:
     person = make_person(db, 3)
-    later_record = add_attendance(db, person, 3, 20)
+    later_record = add_attendance(db, person, 3, 56)
     add_attendance(db, person, 1, 20)
-    second_year_record = add_attendance(db, person, 2, 20)
+    add_attendance(db, person, 2, 20)
 
     recalculate_person(db, person.military_number, today=date(2027, 1, 2))
 
@@ -178,7 +178,7 @@ def test_later_attendance_resolves_oldest_carryover_and_links_record(db: Session
     ]
     links = db.scalars(select(TrainingCarryoverResolution).order_by(TrainingCarryoverResolution.carryover_id)).all()
     assert [(link.carryover_id, link.education_id, link.hours) for link in links] == [
-        (rows[0].id, second_year_record.id, 12),
+        (rows[0].id, later_record.id, 12),
         (rows[1].id, later_record.id, 12),
     ]
     current_progress = all_training_progress(db, person)[3]
@@ -187,9 +187,9 @@ def test_later_attendance_resolves_oldest_carryover_and_links_record(db: Session
         TrainingYearResult.service_year == 3,
     )).all()
     assert current_progress["required_hours"] == 32
-    assert current_progress["completed_hours"] == 20
+    assert current_progress["completed_hours"] == 32
     assert current_progress["carryover_hours"] == 0
-    assert current_progress["remaining_hours"] == 12
+    assert current_progress["remaining_hours"] == 0
     assert current_progress["remaining_hours"] == sum(result.unmet_hours for result in current_results)
 
 
@@ -302,7 +302,7 @@ def test_status_policy_table_can_credit_a_configured_complete_status(db: Session
     assert result.unmet_hours == 24
 
 
-def test_recalculation_is_idempotent_and_estimates_only_offset_carryover(db: Session) -> None:
+def test_recalculation_is_idempotent_and_ignores_estimated_hours(db: Session) -> None:
     person = make_person(db, 3)
     add_attendance(db, person, 1, 20)
     estimate = add_attendance(db, person, 3, 20, source_kind="estimated")
@@ -315,13 +315,18 @@ def test_recalculation_is_idempotent_and_estimates_only_offset_carryover(db: Ses
     links = db.scalars(select(TrainingCarryoverResolution).where(
         TrainingCarryoverResolution.education_id == estimate.id,
     ).order_by(TrainingCarryoverResolution.hours)).all()
-    assert [link.hours for link in links] == [8, 12]
+    assert links == []
+    rows = db.scalars(select(TrainingCarryover).order_by(TrainingCarryover.origin_year)).all()
+    assert [(row.origin_year, row.remaining_hours, row.status) for row in rows] == [
+        (1, 12, "open"), (2, 32, "open"),
+    ]
     current_result = db.scalars(select(TrainingYearResult).where(
         TrainingYearResult.person_id == person.military_number,
         TrainingYearResult.service_year == 3,
         TrainingYearResult.training_type == "동원훈련Ⅱ형",
     )).one()
     assert current_result.counted_hours == 0
+    assert current_result.unmet_hours == 32
 
 
 def test_recalculation_is_stable_when_year_requests_arrive_in_different_orders(db: Session) -> None:
@@ -621,7 +626,7 @@ def test_completed_prior_year_ladder_does_not_carry_round_into_next_year(db: Ses
     assert state.current_round == 2
 
 
-def test_partial_type_ii_early_dismissal_advances_current_round(db: Session) -> None:
+def test_unclassified_early_dismissal_keeps_current_round(db: Session) -> None:
     person = make_person(db, 1)
     db.add(Education(
         person_id=person.military_number,
@@ -644,11 +649,11 @@ def test_partial_type_ii_early_dismissal_advances_current_round(db: Session) -> 
         TrainingYearResult.service_year == 1,
         TrainingYearResult.training_type == "동원훈련Ⅱ형",
     )).one()
-    assert state.current_round == 2
+    assert state.current_round == 1
     assert result.unmet_hours == 16
 
 
-def test_partial_early_dismissal_uses_officer_makeup_requirement(db: Session) -> None:
+def test_officer_early_dismissal_without_evidence_does_not_advance_round(db: Session) -> None:
     person = make_person(db, 1)
     person.rank = "하사"
     record = Education(
@@ -672,7 +677,7 @@ def test_partial_early_dismissal_uses_officer_makeup_requirement(db: Session) ->
         [{"service_year": 0}, {"service_year": 1, "officer_type_ii_makeup": True}],
     )
 
-    assert rounds[(1, "동원훈련Ⅱ형")] == 2
+    assert rounds[(1, "동원훈련Ⅱ형")] == 1
 
 
 def test_deferral_warnings_count_only_approved_delays_at_configured_limits(db: Session) -> None:

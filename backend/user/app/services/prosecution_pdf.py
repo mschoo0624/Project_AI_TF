@@ -38,6 +38,8 @@ class _Field:
     size: float = 9.5
     multiline: bool = False
     align: int = pymupdf.TEXT_ALIGN_LEFT
+    min_size: float = _MIN_FONT_SIZE
+    extra_height: float = 0.0
 
 
 # Coordinates are points on the supplied 595 x 841 page. Rectangles only occupy
@@ -64,14 +66,16 @@ _FIELDS = (
     _Field('deliverer', '전달자', (334, 450, 410, 473)),
     _Field('recipient', '수령자', (475, 450, 551, 473)),
     _Field('summary', '범죄사실요약', (133, 476, 551, 497), multiline=True),
-    _Field('reason', '고발이유', (71, 533, 551, 568), multiline=True),
+    _Field('reason', '고발이유', (71, 533, 551, 568), multiline=True,
+           min_size=9.5, extra_height=20),
     _Field('evidence', '증거자료', (71, 614, 551, 638), multiline=True),
+    _Field('repeat_note', '초범·재범 비고', (71, 664, 551, 693), multiline=True),
 )
 
 # Original row ends, including the two unruled narrative areas. Extra space is
 # inserted just above these boundaries so labels and horizontal rules stay intact.
 _ROW_ENDS = (175.368, 194.547, 242.495, 259.996, 274.740, 289.483,
-             425.894, 448.669, 474.441, 498.774, 568.0, 638.0)
+             425.894, 448.669, 474.441, 498.774, 568.0, 638.0, 694.0)
 _PAGE_WIDTH, _PAGE_HEIGHT = 595.0, 841.0
 _MARGIN = 42.0
 _BOTTOM_MARGIN = 28.0
@@ -130,7 +134,7 @@ def _fit(field: _Field, text: str) -> tuple[float, list[str]] | None:
         return None
     rect = pymupdf.Rect(field.bounds)
     size = field.size
-    while size >= _MIN_FONT_SIZE:
+    while size >= field.min_size:
         lines = _wrap(text, rect.width, size) if field.multiline else [text]
         if _height(lines, size) <= rect.height and all(_font().text_length(line, fontsize=size) <= rect.width for line in lines):
             return size, lines
@@ -150,7 +154,11 @@ def _write(page: pymupdf.Page, field: _Field, text: str, *, top_align: bool = Fa
     top = rect.y0 if top_align else rect.y0 + (rect.height - _height(lines, size)) / 2
     for index, line in enumerate(lines):
         width = _font().text_length(line, fontsize=size)
-        left = rect.x1 - width if field.align == pymupdf.TEXT_ALIGN_RIGHT else rect.x0
+        left = rect.x0
+        if field.align == pymupdf.TEXT_ALIGN_RIGHT:
+            left = rect.x1 - width
+        elif field.align == pymupdf.TEXT_ALIGN_CENTER:
+            left += (rect.width - width) / 2
         page.insert_text((left, top + _font().ascender * size + index * (_line_height(size) + .3)), line,
                          fontsize=size, fontname=_FONT_NAME, color=(0, 0, 0), overlay=True)
 
@@ -162,11 +170,13 @@ def _expansions(fields: dict[str, str]) -> list[_Expansion]:
         rows.setdefault(bottom, []).append(field)
     result = []
     for bottom, row in rows.items():
-        extra = 0.0
+        # Reserved space is identical for blank, short and full default text.
+        extra = max(field.extra_height for field in row)
         for field in row:
             text = _text(_value(fields, field.key), field.label)
-            if text and _fit(field, text) is None:
-                rect = pymupdf.Rect(field.bounds)
+            rect = pymupdf.Rect(field.bounds)
+            reserved = replace(field, bounds=(rect.x0, rect.y0, rect.x1, rect.y1 + extra))
+            if text and _fit(reserved, text) is None:
                 lines = _wrap(text, rect.width, field.size)
                 extra = max(extra, _height(lines, field.size) + 1 - rect.height)
         if extra > 0:
@@ -272,6 +282,8 @@ def _flow(source: pymupdf.Document, fields: dict[str, str], expansions: list[_Ex
 
 def _value(fields: dict[str, str], key: str) -> str:
     value = fields.get(key, '').strip()
+    if key == 'repeat_note':
+        return f'비고: {value}' if value else ''
     # Older saved fields may include these printed labels. Use the form's own
     # labels instead of duplicating them, without modifying stored documents.
     if key == 'commander':
@@ -281,6 +293,17 @@ def _value(fields: dict[str, str], key: str) -> str:
     if key in labels:
         return re.sub(r'^\s*\(?\s*' + labels[key] + r'\s*\)?\s*', '', value)
     return value
+
+
+def _legal_heading(fields: dict[str, str]) -> tuple[str, str] | None:
+    law = _value(fields, 'law') or _value(fields, 'offense')
+    if '병역법' not in law:
+        return None
+    laws = [name for name in ('예비군법', '병역법') if name in law]
+    return (
+        f"{'·'.join(laws)} 위반자 고발장",
+        f"고발인은 피고발인을 {' 및 '.join(laws)} 위반죄로 고발하니 처벌하여 주시기 바랍니다.",
+    )
 
 
 def _write_date(page: pymupdf.Page, value: str) -> None:
@@ -309,8 +332,8 @@ def render_document(fields: dict[str, str]) -> bytes:
         if len(document) != 1 or tuple(document[0].rect) != (0, 0, 595, 841):
             raise HTTPException(503, '원본 고발장 PDF 양식의 규격이 올바르지 않습니다.')
         page = document[0]
-        # These are example values in the original, not labels. Only these two
-        # placeholders are removed; all table lines and fixed text are retained.
+        # Remove sample values, and adapt the reserve-law form's heading only
+        # when the complaint also concerns the Military Service Act.
         number_placeholder = page.search_for('[0000-00호]')
         police_placeholder = page.search_for('○○')
         if not number_placeholder or len(police_placeholder) != 1:
@@ -320,8 +343,18 @@ def render_document(fields: dict[str, str]) -> bytes:
             number_bounds.include_rect(rect)
         for rect in (number_bounds, police_placeholder[0]):
             page.add_redact_annot(rect, fill=None, cross_out=False)
+        heading = _legal_heading(fields)
+        if heading:
+            # This is an adapted complaint, not the official reserve-law form.
+            for bounds in ((56, 54, 540, 70), (56, 80, 540, 103), (70, 325, 540, 367)):
+                page.add_redact_annot(pymupdf.Rect(bounds), fill=None, cross_out=False)
         page.apply_redactions(images=0, graphics=0)
         page.insert_font(fontname=_FONT_NAME, fontbuffer=_font().buffer)
+        if heading:
+            _write(page, _Field('title', '고발장 제목', (56, 78, 540, 106), 20,
+                               align=pymupdf.TEXT_ALIGN_CENTER), heading[0])
+            _write(page, _Field('intent', '고발취지', (71, 325, 551, 368), 14,
+                               multiline=True), heading[1])
         expansions = _expansions(fields)
         expanded_keys = {key for item in expansions for key in item.keys}
         for field in _FIELDS:

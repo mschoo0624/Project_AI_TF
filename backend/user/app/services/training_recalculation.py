@@ -310,10 +310,15 @@ def _rounds_for_person(
     }
     ordered = sorted(records, key=lambda row: (row.education_year, row.training_year or 0, row.id))
     for record in ordered:
+        if record.source_kind == "estimated":
+            continue
         training_type = _training_type_key(record.training_type)
         is_approved_deferral = (
             record.id in approved_deferrals
             or bool(_approved_for_record(postponements, record, "delay"))
+        )
+        is_approved_excusal = is_approved_deferral or bool(
+            _approved_for_record(postponements, record, "hold")
         )
         if (
             training_type == "동원훈련Ⅰ형"
@@ -328,10 +333,10 @@ def _rounds_for_person(
         if policy is None:
             continue
         confirmed = bool(record.confirmed_by)
-        advances_round = bool(policy["advances_round"]) and confirmed
-        advances_round = advances_round or is_approved_deferral
+        advances_round = bool(policy["advances_round"]) and confirmed and not is_approved_excusal
         if (
             EARLY_DISMISSAL_ADVANCES_ROUND
+            and not is_approved_excusal
             and training_type == "동원훈련Ⅱ형"
             and record.attendance_status == "조기퇴소"
         ):
@@ -357,7 +362,7 @@ def _rounds_for_person(
         if advances_round:
             advances[round_key] = min(3, max(advances.get(round_key, 1), record.training_round + 1))
         else:
-            advances.setdefault(round_key, max(1, record.training_round))
+            advances[round_key] = max(advances.get(round_key, 1), record.training_round)
     return advances
 
 
@@ -508,9 +513,11 @@ def recalculate_person(
         )
         for training_type in sorted(type_keys):
             target = targets.get(training_type, 0)
-            current_records = records_by_year_type.get((service_year, training_type), [])
+            current_records = [
+                record for record in records_by_year_type.get((service_year, training_type), [])
+                if record.source_kind != "estimated"
+            ]
             actual_counted = 0
-            estimated_counted = 0
             credited = 0
             current_deferred_type = None
             for record in current_records:
@@ -519,10 +526,7 @@ def recalculate_person(
                     review_reason = "unknown_attendance_status"
                     continue
                 if policy["counts_hours"]:
-                    if record.source_kind == "estimated":
-                        estimated_counted += record.training_hours
-                    else:
-                        actual_counted += record.training_hours
+                    actual_counted += record.training_hours
                 approved_holds = _approved_for_record(postponements, record, "hold")
                 if approved_holds:
                     hold_credit = sum(
@@ -549,13 +553,9 @@ def recalculate_person(
             owed_list.sort(key=lambda debt: (debt.origin_year, debt.origin_round))
             current_hours_needed = max(0, target - credited)
             actual_allocated = 0
-            estimated_allocated = 0
             for record, hours in available_by_record:
                 if preserve_history:
-                    if record.source_kind == "estimated":
-                        estimated_allocated += historical_allocations.get(record.id, 0)
-                    else:
-                        actual_allocated += historical_allocations.get(record.id, 0)
+                    actual_allocated += historical_allocations.get(record.id, 0)
                     continue
                 current_hours = min(hours, current_hours_needed)
                 current_hours_needed -= current_hours
@@ -566,16 +566,12 @@ def recalculate_person(
                     amount = min(debt.remaining_hours, remaining_hours)
                     debt.remaining_hours -= amount
                     remaining_hours -= amount
-                    if record.source_kind == "estimated":
-                        estimated_allocated += amount
-                    else:
-                        actual_allocated += amount
+                    actual_allocated += amount
                     allocations.append(_Allocation(
                         (debt.origin_year, debt.training_type, debt.origin_round), record.id, amount
                     ))
-            estimated_to_current = max(0, estimated_counted - estimated_allocated)
             actual_to_current = max(0, actual_counted - actual_allocated)
-            unmet = max(target - actual_to_current - estimated_to_current - credited, 0)
+            unmet = max(target - actual_to_current - credited, 0)
             calendar_year = obligation_calendar_year(service_year, base_date, current_year, today)
             closed = obligation_year_is_closed(service_year, base_date, current_year, today)
             carry_status = "none"
@@ -745,13 +741,13 @@ def recalculate_person(
         if service_year == current_year
     }
     for debt in debt_by_key.values():
-        if debt.remaining_hours > 0 and debt.current_round >= 3:
+        if debt.remaining_hours > 0 and debt.current_round >= 2:
             current_year_rounds[debt.training_type] = max(
                 current_year_rounds.get(debt.training_type, 1), debt.current_round
             )
     if preserve_history:
         for debt in existing_carryovers.values():
-            if debt.remaining_hours > 0 and debt.current_round >= 3:
+            if debt.remaining_hours > 0 and debt.current_round >= 2:
                 current_year_rounds[debt.training_type] = max(
                     current_year_rounds.get(debt.training_type, 1), debt.current_round
                 )
