@@ -25,6 +25,10 @@ class Person(Base):
     branch: Mapped[str] = mapped_column(String(50), default="육군", nullable=False)
     rank: Mapped[str | None] = mapped_column(String(50), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    callup_unit: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    assembly_time: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    response_time: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     specialty: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Populate from verified personnel records; this task does not infer origin.
     origin_type: Mapped[str | None] = mapped_column(String(50), nullable=True)

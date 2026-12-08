@@ -1,6 +1,7 @@
 """Page aggregates stay current while query counts remain independent of roster size."""
 
 from contextlib import contextmanager
+from datetime import date
 
 import pytest
 from sqlalchemy import create_engine, event
@@ -115,12 +116,55 @@ def test_batched_derived_records_preserve_allocations_and_review_states(db):
     assert review[1]["completed"] is False
 
 
-def test_review_initial_backfill_is_still_persisted(db):
-    add_person(db, "new")
+def test_review_without_aggregates_never_changes_assignment_or_persists_results(db):
+    person = add_person(db, "new")
+    squad = models.Squad(name='1분대')
+    db.add(squad)
+    db.flush()
+    person.squad_id = squad.id
+    assignment = models.Assignment(person_id=person.military_number, squad_id=squad.id,
+                                   assigned_date=date(2026, 1, 1), status='assigned')
+    db.add(assignment)
     db.commit()
-    result = list_training_review_targets(db)
+    writes = []
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith(('INSERT', 'UPDATE', 'DELETE')):
+            writes.append(statement)
+    event.listen(db.bind, 'before_cursor_execute', capture)
+    try:
+        result = list_training_review_targets(db)
+        assert list_training_review_targets(db) == result
+    finally:
+        event.remove(db.bind, 'before_cursor_execute', capture)
     assert result[0]["military_number"] == "new"
     assert result[0]["remaining_hours"] == 32
-    with select_queries(db) as queries:
-        assert list_training_review_targets(db) == result
-    assert len(queries) <= 8
+    assert writes == []
+    assert db.query(TrainingYearResult).count() == 0
+    db.refresh(person)
+    db.refresh(assignment)
+    assert person.squad_id == squad.id
+    assert assignment.status == 'assigned'
+    assert not db.new and not db.dirty and not db.deleted
+
+
+def test_read_only_fallback_offsets_old_unmet_hours_with_later_extra_hours(db):
+    owner = add_person(db, 'later-completion', year=2)
+    db.add(Education(person_id=owner.military_number, education_year=2,
+                     training_type='동원훈련Ⅱ형', attendance_status='completed', training_hours=64))
+    db.commit()
+    assert list_training_review_targets(db) == []
+
+
+def test_review_fallback_queries_stay_constant_without_persisting_aggregates(db):
+    observed = []
+    for size in (1, 25):
+        for index in range(0 if size == 1 else 1, size):
+            add_person(db, f'new-{index}')
+        db.commit()
+        with select_queries(db) as queries:
+            result = list_training_review_targets(db)
+        observed.append(len(queries))
+        assert len(result) == size
+        assert all(row['remaining_hours'] == 32 for row in result)
+    assert observed[0] == observed[1]
+    assert db.query(TrainingYearResult).count() == 0

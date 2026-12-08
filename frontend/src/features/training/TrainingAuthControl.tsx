@@ -1,4 +1,4 @@
-import { requestLogout } from './LogoutGuard'
+import { requestLogout } from './logout'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { apiBase, authenticatedFetch, readAuth, storeAuth } from './auth'

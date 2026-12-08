@@ -1,0 +1,240 @@
+"""Approval scope and cross-store decisions against a disposable shared SQLite DB."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+
+import pytest
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from classifier_agent import submissions
+from classifier_agent.verification import rules_catalog
+from user.app import models
+from user.app.api import postponements as api
+from user.app.database import Base, get_db
+from user.app.models.education import Education
+from user.app.models.person import Person
+from user.app.models.postpoment import Postponement
+from user.app.models.training_schedule import TrainingSchedule, TrainingSession
+from user.app.services import postponement_decisions as decisions
+from user.app.services.person_status import current_review_statuses
+from user.app.services.training import TrainingInputs, _matching_excusal_record_ids
+from user.app.services.training_recalculation import _approved_for_record
+
+
+SUBMISSION_ID = 'qwen_' + 'a' * 32
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    path = tmp_path / 'shared.sqlite3'
+    monkeypatch.setenv('CLASSIFIER_DB_PATH', str(path))
+    engine = create_engine(f'sqlite:///{path}', connect_args={'check_same_thread': False, 'timeout': 15})
+    Base.metadata.create_all(engine)
+    rules = rules_catalog()
+    kind = 'postponement.illness'
+    submissions.save({
+        'id': SUBMISSION_ID, 'status': 'pending', 'military_number': '22-1',
+        'filename': 'diagnosis.pdf', 'application_type': kind, 'reason_category': '질병',
+        'analysis_state': 'completed', 'review_revision': 3, 'review_rules_version': rules['version'],
+        'review_checks': {row['id']: True for row in rules['types'][kind]['review_items']},
+    })
+    with Session(engine) as db:
+        db.add(Person(military_number='22-1', name='테스트', branch='육군', rank='병장',
+                      service_year=1, mobilization_status='동원미지정', position='행정병'))
+        db.commit()
+    service = FastAPI()
+    service.include_router(api.router)
+    def session():
+        with Session(engine, autoflush=False) as db:
+            yield db
+    service.dependency_overrides[get_db] = session
+    with TestClient(service) as client:
+        yield client, engine
+    engine.dispose()
+
+
+def create(client):
+    response = client.post('/postponements', json={
+        'person_id': '22-1', 'reason': 'caller', 'category': 'caller',
+        'classifier_submission_id': SUBMISSION_ID,
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()['category'] == 'postponement.illness'
+    assert response.json()['reason'] == '질병'
+    return response.json()['id']
+
+
+def scope(**changes):
+    return {'start_date': '2026-05-11', 'end_date': '2026-05-13',
+            'education_record_id': None, 'review_revision': 3, **changes}
+
+
+def test_approval_requires_bounded_scope_and_current_checked_revision(setup):
+    client, engine = setup
+    item_id = create(client)
+    for body, expected in [({}, 422), (scope(end_date=None), 422),
+                           (scope(end_date='2026-05-10'), 422),
+                           (scope(review_revision=None), 422), (scope(review_revision=2), 409)]:
+        response = client.patch(f'/postponements/{item_id}/approve', json=body)
+        assert response.status_code == expected, response.text
+        assert submissions.get(SUBMISSION_ID)['status'] == 'pending'
+    submissions.update(SUBMISSION_ID, lambda item: item.update(review_checks={}))
+    assert client.patch(f'/postponements/{item_id}/approve', json=scope()).status_code == 409
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        assert item.status == 'pending' and item.start_date is None
+
+
+def test_approval_and_revocation_update_both_stores_and_expire(setup):
+    client, engine = setup
+    item_id = create(client)
+    response = client.patch(f'/postponements/{item_id}/approve', json=scope(note='원본 확인'))
+    assert response.status_code == 200, response.text
+    approved = submissions.get(SUBMISSION_ID)
+    assert approved['status'] == 'approved' and approved['note'] == '원본 확인'
+    assert client.patch(f'/postponements/{item_id}/approve', json={}).status_code == 200
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        person = db.get(Person, '22-1')
+        assert current_review_statuses(person, TrainingInputs(approved=[item]), date(2026, 5, 12)) == ['연기']
+        assert current_review_statuses(person, TrainingInputs(approved=[item]), date(2026, 5, 14)) == []
+    assert client.patch(f'/postponements/{item_id}/revoke').status_code == 200
+    revoked = submissions.get(SUBMISSION_ID)
+    assert revoked['status'] == 'revoked' and revoked['revoked_at']
+    assert revoked['approved_at'] == approved['approved_at']
+    assert revoked['review_revision'] > approved['review_revision']
+    with Session(engine) as db:
+        assert db.get(Postponement, item_id).status == 'revoked'
+
+
+@pytest.mark.parametrize('operation', ['approve', 'reject', 'revoke'])
+def test_recalculation_failure_rolls_back_document_and_business_status(setup, monkeypatch, operation):
+    client, engine = setup
+    item_id = create(client)
+    if operation == 'revoke':
+        assert client.patch(f'/postponements/{item_id}/approve', json=scope()).status_code == 200
+    before = submissions.get(SUBMISSION_ID)
+    def fail(*args, **kwargs):
+        raise RuntimeError('injected recalculation failure')
+    monkeypatch.setattr(decisions, 'recalculate_person', fail)
+    with pytest.raises(RuntimeError, match='injected'):
+        client.patch(f'/postponements/{item_id}/{operation}', json=scope())
+    assert submissions.get(SUBMISSION_ID) == before
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        assert item.status == ('approved' if operation == 'revoke' else 'pending')
+
+
+def test_rejection_is_atomic_and_does_not_require_approval_scope(setup):
+    client, engine = setup
+    item_id = create(client)
+    response = client.patch(f'/postponements/{item_id}/reject', json={'note': '서류 보완 필요'})
+    assert response.status_code == 200, response.text
+    assert response.json()['status'] == 'rejected'
+    assert submissions.get(SUBMISSION_ID)['status'] == 'declined'
+    assert client.patch(f'/postponements/{item_id}/approve', json=scope()).status_code == 409
+
+
+def test_foreign_training_cannot_be_selected_and_linked_training_does_not_expand_scope(setup):
+    client, engine = setup
+    item_id = create(client)
+    with Session(engine) as db:
+        db.add(Person(military_number='other', name='다른 대상자'))
+        db.flush()
+        records = [Education(person_id=owner, education_year=1, training_year=2026,
+                             scheduled_date=date(2026, 5, 12), training_type=kind)
+                   for owner, kind in [('22-1', '기본훈련'), ('22-1', '작계훈련'), ('other', '기본훈련')]]
+        db.add_all(records)
+        db.commit()
+        selected_id, other_id, foreign_id = [row.id for row in records]
+    assert client.patch(f'/postponements/{item_id}/approve', json=scope(education_record_id=foreign_id)).status_code == 422
+    assert client.patch(f'/postponements/{item_id}/approve', json=scope(
+        education_record_id=selected_id, start_date='2026-06-01', end_date='2026-06-03',
+    )).status_code == 422
+    response = client.patch(f'/postponements/{item_id}/approve', json=scope(education_record_id=selected_id))
+    assert response.status_code == 200, response.text
+    assert response.json()['training_year'] == 2026
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        records = list(db.scalars(select(Education).where(Education.person_id == '22-1')))
+        assert _matching_excusal_record_ids(records, [item]) == {selected_id}
+        assert _approved_for_record([item], db.get(Education, other_id), 'delay') == []
+        item.education_record_id = None
+        assert _matching_excusal_record_ids(records, [item]) == {selected_id, other_id}
+
+
+def test_review_context_returns_actual_training_period_and_application(setup):
+    client, engine = setup
+    item_id = create(client)
+    with Session(engine) as db:
+        schedule = TrainingSchedule(title='훈련', training_type='동원훈련Ⅰ형', training_round=1, service_year=1)
+        db.add(schedule)
+        db.flush()
+        db.add_all([TrainingSession(schedule_id=schedule.id, day_number=i, session_date=date(2026, 10, day))
+                    for i, day in enumerate([3, 4, 5, 6], 1)])
+        db.add(Education(person_id='22-1', education_year=1, training_year=2026,
+                         schedule_id=schedule.id, scheduled_date=date(2026, 10, 3)))
+        db.commit()
+    response = client.get(f'/postponements/submissions/{SUBMISSION_ID}/review-context')
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data['trainings'][0]['start_date'] == '2026-10-03'
+    assert data['trainings'][0]['end_date'] == '2026-10-06'
+    assert data['application']['id'] == item_id
+    assert data['application']['start_date'] is None
+
+
+def test_opposite_concurrent_decisions_cannot_split_status(setup):
+    client, engine = setup
+    item_id = create(client)
+    def decide(decision):
+        with Session(engine, autoflush=False) as db:
+            item = db.get(Postponement, item_id)
+            try:
+                decisions.decide_postponement(
+                    db, item, decision, 'reviewer', expected_revision=3,
+                    scope={'start_date': date(2026, 5, 11), 'end_date': date(2026, 5, 13)},
+                )
+                return 200
+            except HTTPException as exc:
+                return exc.status_code
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(decide, ['approved', 'declined']))
+    assert sorted(results) == [200, 409]
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        assert submissions.get(SUBMISSION_ID)['status'] == ('approved' if item.status == 'approved' else 'declined')
+
+
+def test_missing_source_never_creates_or_approves_orphan_record(setup):
+    client, engine = setup
+    assert client.post('/postponements', json={
+        'person_id': '22-1', 'reason': 'test', 'classifier_submission_id': 'qwen_' + 'b' * 32,
+    }).status_code == 404
+    with Session(engine) as db:
+        assert db.scalar(select(Postponement)) is None
+
+
+def test_legacy_split_decision_is_not_silently_approved_with_new_scope(setup):
+    client, engine = setup
+    item_id = create(client)
+    submissions.update(SUBMISSION_ID, lambda item: item.update(status='approved'))
+    response = client.patch(f'/postponements/{item_id}/approve', json=scope())
+    assert response.status_code == 409
+    with Session(engine) as db:
+        assert db.get(Postponement, item_id).status == 'pending'
+
+
+def test_linked_application_cannot_change_document_category(setup):
+    client, engine = setup
+    item_id = create(client)
+    assert client.patch(f'/postponements/{item_id}', json={'type': 'hold'}).status_code == 422
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        item.type = 'hold'
+        db.commit()
+    assert client.patch(f'/postponements/{item_id}/approve', json=scope()).status_code == 409
+    assert submissions.get(SUBMISSION_ID)['status'] == 'pending'

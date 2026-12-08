@@ -56,10 +56,14 @@ def transfer_payload() -> TransferIntakeCreate:
 	)
 
 
-@pytest.mark.parametrize(("training_type", "round_number"), [
-	("동원훈련Ⅰ형", 1), ("기본훈련", 3), ("동원훈련Ⅱ형", 3),
+@pytest.mark.parametrize(("training_type", "round_numbers", "expected_flag"), [
+	("동원훈련Ⅰ형", [1], True),
+	("기본훈련", [3], True),
+	("동원훈련Ⅱ형", [1, 2, 3], True),
+	("동원훈련Ⅱ형", [3], False),
+	("동원훈련Ⅱ형", [1, 2], False),
 ])
-def test_pending_review_warning_is_readonly_and_matches_assignment_audit(training_type, round_number):
+def test_pending_review_warning_is_readonly_and_matches_assignment_audit(training_type, round_numbers, expected_flag):
 	import json
 	from user.app.models.audit_log import AuditLog
 
@@ -70,15 +74,15 @@ def test_pending_review_warning_is_readonly_and_matches_assignment_audit(trainin
 		payload.training_records = [TransferTrainingRecord(
 			service_year=1, training_year=date.today().year - 1, training_type=training_type,
 			training_round=round_number, training_hours=0, attendance_status="무단불참", confirmed_by="unit-test",
-		)] * 2
+		) for round_number in round_numbers]
 		transfer = submit_transfer_intake(payload, db)
-		assert pending_assignment_review_warning(transfer.id, db) == {"flagged": True}
+		assert pending_assignment_review_warning(transfer.id, db) == {"flagged": expected_flag}
 		assert db.get(Person, transfer.military_number) is None
 		assert list(db.scalars(select(Education))) == []
 		confirmed = confirm_transfer_intake(transfer.id, db)
 		assert confirmed.assigned_squad_id == 1
-		assert "고발대상자" in confirmed.operational_statuses
-		assert any(json.loads(row.after_data).get("review_only") for row in db.scalars(select(AuditLog)) if row.after_data)
+		assert ("고발대상자" in confirmed.operational_statuses) == expected_flag
+		assert any(json.loads(row.after_data).get("review_only") for row in db.scalars(select(AuditLog)) if row.after_data) == expected_flag
 
 
 def test_transfer_stays_out_of_roster_until_confirmed() -> None:

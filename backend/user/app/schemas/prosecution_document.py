@@ -1,7 +1,8 @@
 import re
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator, model_validator
 
 
 FIELDS = {
@@ -14,6 +15,7 @@ FIELDS = {
 FIELD_LIMITS = {
     'summary': 6000, 'reason': 6000, 'evidence': 6000,
     'period': 1500, 'reserve_unit': 1500,
+    'address': 255,
 }
 
 
@@ -55,9 +57,19 @@ class TrainingSnapshot(BaseModel):
 
 class DraftCreate(DraftFields):
     id: UUID
-    person_id: str = Field(min_length=1, max_length=50)
-    training_record_ids: list[StrictInt] = Field(min_length=1, max_length=100)
-    training_snapshot: list[TrainingSnapshot] = Field(min_length=1, max_length=100)
+    mode: Literal['linked', 'manual'] = 'linked'
+    person_id: str | None = Field(default=None, min_length=1, max_length=50)
+    training_record_ids: list[StrictInt] = Field(default_factory=list, max_length=100)
+    training_snapshot: list[TrainingSnapshot] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='after')
+    def validate_mode(self) -> 'DraftCreate':
+        if self.mode == 'manual':
+            if self.person_id is not None or self.training_record_ids or self.training_snapshot:
+                raise ValueError('직접 작성 문서에는 대상자나 훈련 기록을 연결할 수 없습니다.')
+        elif not self.person_id or not self.training_record_ids or not self.training_snapshot:
+            raise ValueError('대상자와 작성 근거 훈련을 선택하세요.')
+        return self
 
     @field_validator('training_record_ids')
     @classmethod

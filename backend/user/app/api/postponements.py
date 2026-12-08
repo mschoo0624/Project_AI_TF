@@ -4,23 +4,30 @@ from datetime import date, datetime
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
 from user.app.database import get_db
 from user.app.models.person import Person
 from user.app.models.education import Education
+from user.app.models.training_schedule import TrainingSession
 from user.app.models.postpoment import Postponement
 from user.app.models.user import User
 from user.app.schemas.postponement import PostponementCreate, PostponementRead, PostponementUpdate
 from user.app.services.classifier_client import (
     validate_submission_id,
-    decide_submission,
     get_submission,
     verify_documents,
 )
 from user.app.services.auth import require_approver, require_scheduler, require_viewer
+from user.app.services.postponement_decisions import (
+    decide_postponement,
+    lock_review_transaction,
+    revoke_postponement as revoke_decision,
+    submission_in_session,
+    validate_scope,
+)
 from user.app.services.training_recalculation import (
     HOLD_RESOLUTION_GRACE_DAYS,
     recalculate_person,
@@ -76,14 +83,26 @@ class VerificationInput(BaseModel):
 
 @router.get('/submissions/{submission_id}/review-context')
 def review_context(submission_id: str, db: Session = Depends(get_db), _viewer: User = Depends(require_viewer)):
-    try:
-        item = get_submission(submission_id)
-    except httpx.HTTPError as exc:
-        raise HTTPException(502, '제출 정보를 불러오지 못했습니다.') from exc
+    item = submission_in_session(db, submission_id)
     person = db.get(Person, item.get('military_number')) if item.get('military_number') else None
-    training = list(db.scalars(select(Education).where(Education.person_id == person.military_number)).all()) if person else []
+    training = list(db.scalars(select(Education).where(Education.person_id == person.military_number)
+                              .order_by(Education.scheduled_date.desc(), Education.id.desc())).all()) if person else []
+    schedule_ids = {row.schedule_id for row in training if row.schedule_id is not None}
+    periods = {row[0]: (row[1], row[2]) for row in db.execute(
+        select(TrainingSession.schedule_id, func.min(TrainingSession.session_date), func.max(TrainingSession.session_date))
+        .where(TrainingSession.schedule_id.in_(schedule_ids)).group_by(TrainingSession.schedule_id)
+    )} if schedule_ids else {}
+    application = db.scalar(select(Postponement).where(Postponement.classifier_submission_id == submission_id))
     return {'person': {'name': person.name, 'military_number': person.military_number, 'branch': person.branch} if person else None,
-            'trainings': [{'id': row.id, 'scheduled_date': row.scheduled_date.isoformat() if row.scheduled_date else None} for row in training]}
+            'trainings': [{
+                'id': row.id, 'training_type': row.training_type, 'training_round': row.training_round,
+                'training_year': row.training_year, 'scheduled_date': row.scheduled_date,
+                'start_date': periods.get(row.schedule_id, (row.scheduled_date, row.scheduled_date))[0],
+                'end_date': periods.get(row.schedule_id, (row.scheduled_date, row.scheduled_date))[1],
+            } for row in training],
+            'application': {'id': application.id, 'status': application.status,
+                            'start_date': application.start_date, 'end_date': application.end_date,
+                            'education_record_id': application.education_record_id} if application else None}
 
 
 @router.post('/verify')
@@ -135,23 +154,21 @@ def create_postponement(
 
     if payload.classifier_submission_id:
         validate_submission_id(payload.classifier_submission_id)
+        lock_review_transaction(db)
         existing = db.scalar(select(Postponement).where(Postponement.classifier_submission_id == payload.classifier_submission_id))
         if existing:
             if existing.person_id != payload.person_id: raise HTTPException(409, '다른 대상자에게 연결된 신청입니다.')
             return existing
 
-        if payload.classifier_submission_id.startswith('qwen_'):
-            import re
-            if not re.fullmatch(r'qwen_[0-9a-f]{32}', payload.classifier_submission_id): raise HTTPException(422, '잘못된 제출 ID입니다.')
-            try:
-                submission = get_submission(payload.classifier_submission_id)
-            except (httpx.HTTPError, ValueError) as exc:
-                raise HTTPException(502, '제출 원본을 확인하지 못했습니다.') from exc
-            if submission['military_number'] != payload.person_id: raise HTTPException(409, '제출 대상자가 일치하지 않습니다.')
-            payload.category = submission['application_type']
-            payload.reason = submission['reason_category']
-            payload.source_file = submission['filename']
-            payload.type = 'delay' if submission['application_type'].startswith('postponement.') else 'hold'
+        submission = submission_in_session(db, payload.classifier_submission_id)
+        if submission['military_number'] != payload.person_id:
+            raise HTTPException(409, '제출 대상자가 일치하지 않습니다.')
+        if submission.get('status') != 'pending':
+            raise HTTPException(409, '이미 처리된 문서는 새 신청에 연결할 수 없습니다.')
+        payload.category = submission['application_type']
+        payload.reason = submission['reason_category']
+        payload.source_file = submission['filename']
+        payload.type = 'delay' if submission['application_type'].startswith('postponement.') else 'hold'
 
     category = (payload.category or '').strip()
     if not category:
@@ -170,6 +187,7 @@ def create_postponement(
         source_file=payload.source_file,
         classifier_submission_id=payload.classifier_submission_id,
     )
+    validate_scope(db, postponement)
     db.add(postponement)
     db.flush()
     recalculate_person(
@@ -181,58 +199,34 @@ def create_postponement(
     return postponement
 
 
-def _decide_postponement(
-    postponement: Postponement,
-    decision: str,
-    db: Session,
-    actor: User,
-    note: str | None = None,
-) -> Postponement:
-    target = 'approved' if decision == 'approved' else 'rejected'
-    if postponement.status == target:
-        return postponement
-    if postponement.status != "pending":
-        raise HTTPException(status_code=409, detail="Postponement has already been decided")
-    if postponement.classifier_submission_id:
-        try:
-            decide_submission(postponement.classifier_submission_id, decision, note)
-        except httpx.HTTPError as error:
-            if isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (409, 422):
-                raise HTTPException(error.response.status_code, error.response.json().get('detail', '근거 항목 확인 상태를 확인하세요.')) from error
-            raise HTTPException(status_code=502, detail="Classifier decision synchronization failed") from error
-    postponement.status = "approved" if decision == "approved" else "rejected"
-    postponement.approved_at = datetime.utcnow() if decision == "approved" else None
-    postponement.decided_by = _actor_value(actor)
-    reason = (
-        "deferral_approved" if decision == "approved" and postponement.type in {"delay", "연기"}
-        else "hold_approved" if decision == "approved"
-        else "postponement_rejected"
-    )
-    recalculate_person(
-        db, postponement.person_id, 1, reason, _actor_value(actor),
-        actor_user_id=actor.id,
-    )
-    db.commit()
-    db.refresh(postponement)
-    return postponement
-
-
 class DecisionNote(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
+
+
+class ApprovalDecision(DecisionNote):
+    start_date: date | None = None
+    end_date: date | None = None
+    education_record_id: int | None = Field(default=None, gt=0)
+    review_revision: int | None = Field(default=None, ge=0)
 
 
 @router.patch("/{postponement_id}/approve", response_model=PostponementRead)
 def approve_postponement(
     postponement_id: int,
-    payload: DecisionNote | None = None,
+    payload: ApprovalDecision | None = None,
     db: Session = Depends(get_db),
     actor: User = Depends(require_approver),
 ) -> Postponement:
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:
         raise HTTPException(status_code=404, detail="Postponement not found")
-    return _decide_postponement(
-        postponement, "approved", db, actor, payload.note if payload else None
+    scope = payload.model_dump(exclude_unset=True, include={'start_date', 'end_date', 'education_record_id'}) if payload else {}
+    if 'education_record_id' in scope and scope['education_record_id'] is None:
+        scope['training_year'] = None
+    return decide_postponement(
+        db, postponement, "approved", _actor_value(actor), actor_user_id=actor.id,
+        note=payload.note if payload else None, scope=scope,
+        expected_revision=payload.review_revision if payload else None,
     )
 
 
@@ -246,8 +240,9 @@ def reject_postponement(
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:
         raise HTTPException(status_code=404, detail="Postponement not found")
-    return _decide_postponement(
-        postponement, "declined", db, actor, payload.note if payload else None
+    return decide_postponement(
+        db, postponement, "declined", _actor_value(actor), actor_user_id=actor.id,
+        note=payload.note if payload else None,
     )
 
 
@@ -261,12 +256,17 @@ def update_postponement(
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:
         raise HTTPException(status_code=404, detail="Postponement not found")
+    lock_review_transaction(db)
+    db.refresh(postponement)
     if postponement.status != "pending":
         raise HTTPException(status_code=409, detail="Only pending postponements can be edited")
+    if postponement.classifier_submission_id:
+        for key in ('type', 'category', 'reason'):
+            if key in payload.model_fields_set and getattr(payload, key) != getattr(postponement, key):
+                raise HTTPException(422, '제출 문서와 연결된 신청 유형·사유는 변경할 수 없습니다.')
     for key, value in payload.model_dump(exclude_unset=True).items():
         setattr(postponement, key, value)
-    if postponement.start_date and postponement.end_date and postponement.end_date < postponement.start_date:
-        raise HTTPException(status_code=422, detail="end_date must be on or after start_date")
+    validate_scope(db, postponement)
     recalculate_person(
         db, postponement.person_id, 1, "postponement_edited", _actor_value(actor),
         actor_user_id=actor.id,
@@ -285,17 +285,7 @@ def revoke_postponement(
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:
         raise HTTPException(status_code=404, detail="Postponement not found")
-    if postponement.status != "approved":
-        raise HTTPException(status_code=409, detail="Only approved postponements can be revoked")
-    postponement.status = "revoked"
-    postponement.decided_by = _actor_value(actor)
-    recalculate_person(
-        db, postponement.person_id, 1, "postponement_revoked", _actor_value(actor),
-        actor_user_id=actor.id,
-    )
-    db.commit()
-    db.refresh(postponement)
-    return postponement
+    return revoke_decision(db, postponement, _actor_value(actor), actor_user_id=actor.id)
 
 
 @router.patch("/{postponement_id}/resolve", response_model=PostponementRead)

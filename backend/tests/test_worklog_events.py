@@ -74,6 +74,33 @@ def test_success_failure_noop_and_deleted_identity(environment):
         assert captured[1]['action'] == 'personnel.delete'
 
 
+def test_additional_person_fields_each_trigger_worklog_and_noop_does_not(environment):
+    app, captured, factory = environment
+    @app.patch('/persons/{number}')
+    def edit(number: str, values: dict):
+        with factory() as db:
+            row = db.get(Person, number)
+            for field, value in values.items():
+                setattr(row, field, value)
+            db.commit()
+            return {'military_number': number}
+    fields = {
+        'callup_unit': ('소집부대', '가상소집부대'),
+        'assembly_time': ('집결일시', 'M+1일 14시'),
+        'response_time': ('응소시간', '6H 이내'),
+        'address': ('주소', '가상주소'),
+    }
+    with TestClient(app) as client:
+        for count, (field, (label, value)) in enumerate(fields.items(), start=1):
+            assert client.patch('/persons/test-001', json={field: value}).status_code == 200
+            assert client.patch('/persons/test-001', json={field: value}).status_code == 200
+            assert len(captured) == count
+            assert captured[-1]['category'] == 'personnel'
+            assert captured[-1]['details']['변경 항목'] == [
+                {'대상': '인원 test-001', '항목': label, '이전': None, '이후': value},
+            ]
+
+
 def test_full_assignment_release_records_every_person_and_excludes_noop(environment):
     app, captured, factory = environment
     @app.post('/squads/assignments/reset')
@@ -96,8 +123,12 @@ def test_full_assignment_release_records_every_person_and_excludes_noop(environm
 def test_real_prosecution_router_retries_do_not_duplicate_entry(environment):
     from user.app.api.prosecution_documents import router
     from user.app.services.prosecution_draft import draft_sources
+    from user.app.services.auth import get_current_user
     app, captured, factory = environment
     app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: models.User(
+        id=1, username='tester', unit_code='1234', is_active=True,
+    )
     with factory() as db:
         db.add_all([Education(person_id='test-001', education_year=3, training_year=2020,
                               scheduled_date=date(2020, month, 1), training_type='동원훈련Ⅱ형',
@@ -201,7 +232,8 @@ def test_supported_business_write_routes_use_actual_prefixes():
     routers = [organization.router, postponements.router, prosecution_documents.router, reservists.router,
                reservists.persons_router, squads.router, training.router, training.persons_training_router,
                training_results.router, transfers.router]
-    excluded = {'/postponements/resolve-applicant', '/postponements/verify',
+    excluded = {'/postponements/resolve-applicant', '/postponements/verify', '/prosecution-documents/preview',
+                '/prosecution-documents/download-bundle',
                 '/reservists/training-schedules/{schedule_id}/enable-demo-early-save',
                 '/organization/{node_id}/auto-fill/preview',
                 '/squads/assignments/review-warning'}

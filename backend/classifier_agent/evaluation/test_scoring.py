@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from evaluation_common import score, build_messages
+from backend.classifier_agent.evaluation.evaluation_common import score, build_messages
 
 
 class ScoringTests(unittest.TestCase):

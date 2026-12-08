@@ -4,24 +4,26 @@ import { errorText, workLogPdf } from './api'
 type Props = { date: string; notes: string; eventId: number; refreshKey: number }
 
 export default function WorkLogPreview({ date, notes, eventId, refreshKey }: Props) {
-  const [url, setUrl] = useState('')
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
+  const requestKey = JSON.stringify([date, notes, eventId, refreshKey])
+  const [result, setResult] = useState({ key: '', url: '', error: '' })
+  const { url } = result
+  const loading = result.key !== requestKey
+  const error = loading ? '' : result.error
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true); setError('')
     const timer = window.setTimeout(() => {
       workLogPdf(`/${date}/preview`, controller.signal, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ notes, expected_event_id: eventId }),
       }).then(blob => {
-        if (!controller.signal.aborted) setUrl(URL.createObjectURL(blob))
-      }).catch(cause => { if (!controller.signal.aborted) setError(errorText(cause)) })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+        if (!controller.signal.aborted) setResult({ key: requestKey, url: URL.createObjectURL(blob), error: '' })
+      }).catch(cause => {
+        if (!controller.signal.aborted) setResult(previous => ({ ...previous, key: requestKey, error: errorText(cause) }))
+      })
     }, 500)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [date, notes, eventId, refreshKey])
+  }, [date, notes, eventId, requestKey])
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
 

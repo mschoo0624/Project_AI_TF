@@ -7,6 +7,8 @@ import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
 import { assignmentReviewWarning, confirmProsecutionReview, operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
 import OperationalStatusBadges from './OperationalStatusBadges'
+import FormationCardDownloadButton from './FormationCardDownloadButton'
+import '../../components/PersonnelDetailTheme.css'
 
 type Squad = {
   id: number
@@ -21,6 +23,10 @@ type ResourcePerson = {
   branch: string
   rank: string | null
   unit: string | null
+  callup_unit: string | null
+  assembly_time: string | null
+  response_time: string | null
+  address: string | null
   specialty: string | null
   specialty_name: string | null
   specialty_category: string | null
@@ -44,6 +50,7 @@ type TrainingRecord = {
   training_type: string
   training_round: number
   attendance_status: string
+  prosecution_trigger?: boolean
   training_hours: number
   schedule_id?: number | null
   required_hours?: number | null
@@ -96,6 +103,10 @@ type CreatePersonForm = {
   branch: string
   rank: string
   unit: string
+  callup_unit: string
+  assembly_time: string
+  response_time: string
+  address: string
   specialty: string
   service_year: number
   position: string
@@ -112,6 +123,7 @@ const initialCreatePersonForm: CreatePersonForm = {
   military_number: '', name: '', branch: '육군', rank: '병장', unit: '', specialty: '',
   service_year: 1, position: '소총수', mobilization_status: '동원미지정', status: 'active',
   previous_training_hours: '',
+  callup_unit: '', assembly_time: '', response_time: '', address: '',
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
@@ -339,7 +351,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       && (!appliedFilters.status || operationalStatusKeys(person.operational_statuses).includes(appliedFilters.status))
       && (!appliedFilters.position || person.position === appliedFilters.position)
       && (!appliedFilters.year || String(person.service_year) === appliedFilters.year)
-      && (!appliedFilters.training || (person.training_hours_summary?.unmet_required_hours ?? 0) > 0)
+      && (!appliedFilters.training || ((person.training_hours_summary?.unmet_required_hours ?? 0) > 0
+        && person.training_hours_summary?.training_status !== '훈련 예정'))
   }), [people, appliedFilters, copilotIds])
   const groupOptions = useMemo(() => {
     if (groupTab === 'none') return []
@@ -546,6 +559,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         military_number: createPersonForm.military_number.trim(),
         name: createPersonForm.name.trim(),
         unit: createPersonForm.unit.trim() || null,
+        callup_unit: createPersonForm.callup_unit.trim() || null,
+        assembly_time: createPersonForm.assembly_time.trim() || null,
+        response_time: createPersonForm.response_time.trim() || null,
+        address: createPersonForm.address.trim() || null,
         specialty: createPersonForm.specialty.trim() || null,
         previous_training_hours: previousHours ? Number(previousHours) : null,
       }
@@ -730,6 +747,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         {detailLoading ? <p className="rm-detail-note">훈련 정보를 불러오는 중입니다.</p>
           : detailError ? <p className="rm-detail-note rm-error">{detailError}</p>
           : detailTab === 'progress' ? <TrainingProgressPanel
+              person={selected}
               currentYear={selected.service_year}
               progress={trainingProgress}
               records={records}
@@ -754,12 +772,16 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           <div className="rm-create-person-grid">
             <label>군번 *<input autoFocus required value={createPersonForm.military_number} onChange={event => setCreatePersonForm(form => ({ ...form, military_number: event.target.value }))} /></label>
             <label>이름 *<input required value={createPersonForm.name} onChange={event => setCreatePersonForm(form => ({ ...form, name: event.target.value }))} /></label>
-            <label>군종<select value={createPersonForm.branch} onChange={event => setCreatePersonForm(form => ({ ...form, branch: event.target.value }))}>{personBranches.map(branch => <option key={branch}>{branch}</option>)}</select></label>
+            <label>군별<select value={createPersonForm.branch} onChange={event => setCreatePersonForm(form => ({ ...form, branch: event.target.value }))}>{personBranches.map(branch => <option key={branch}>{branch}</option>)}</select></label>
             <label>계급<select value={createPersonForm.rank} onChange={event => setCreatePersonForm(form => ({ ...form, rank: event.target.value }))}>{personRanks.map(rank => <option key={rank}>{rank}</option>)}</select></label>
             <label>복무연차<input type="number" min="1" max="8" required value={createPersonForm.service_year} onChange={event => setCreatePersonForm(form => ({ ...form, service_year: Number(event.target.value) }))} /></label>
-            <label>동원상태<select value={createPersonForm.mobilization_status} onChange={event => setCreatePersonForm(form => ({ ...form, mobilization_status: event.target.value }))}>{personMobilizationStatuses.filter(status => createPersonForm.service_year > 4 || status !== '해당없음').map(status => <option key={status}>{status}</option>)}</select></label>
+            <label>동원구분<select value={createPersonForm.mobilization_status} onChange={event => setCreatePersonForm(form => ({ ...form, mobilization_status: event.target.value }))}>{personMobilizationStatuses.filter(status => createPersonForm.service_year > 4 || status !== '해당없음').map(status => <option key={status}>{status}</option>)}</select></label>
             <label>직책 *<input required value={createPersonForm.position} onChange={event => setCreatePersonForm(form => ({ ...form, position: event.target.value }))} /></label>
             <label>소속부대<input value={createPersonForm.unit} onChange={event => setCreatePersonForm(form => ({ ...form, unit: event.target.value }))} /></label>
+            <label>소집부대<input maxLength={100} value={createPersonForm.callup_unit} onChange={event => setCreatePersonForm(form => ({ ...form, callup_unit: event.target.value }))} /></label>
+            <label>집결일시<input maxLength={100} value={createPersonForm.assembly_time} onChange={event => setCreatePersonForm(form => ({ ...form, assembly_time: event.target.value }))} /></label>
+            <label>응소시간<input maxLength={100} value={createPersonForm.response_time} onChange={event => setCreatePersonForm(form => ({ ...form, response_time: event.target.value }))} /></label>
+            <label>주소<input maxLength={255} value={createPersonForm.address} onChange={event => setCreatePersonForm(form => ({ ...form, address: event.target.value }))} /></label>
             <label>주특기<input value={createPersonForm.specialty} onChange={event => setCreatePersonForm(form => ({ ...form, specialty: event.target.value }))} /></label>
             <label>이전 훈련시간<input type="number" min="0" step="1" value={createPersonForm.previous_training_hours} onChange={event => setCreatePersonForm(form => ({ ...form, previous_training_hours: event.target.value }))} /><small>이수시간이 있으면 전입 인원으로 등록됩니다.</small></label>
             <label>등록 상태<select value={createPersonForm.status} onChange={event => setCreatePersonForm(form => ({ ...form, status: event.target.value }))}><option value="active">활성</option><option value="on_leave">휴가 중</option></select></label>
@@ -774,7 +796,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   </div>
 }
 
-function TrainingProgressPanel({ currentYear, progress, records, audit, onOpenTrainingEvent }: {
+function TrainingProgressPanel({ person, currentYear, progress, records, audit, onOpenTrainingEvent }: {
+  person: Pick<ResourcePerson, 'military_number' | 'name'>
   currentYear: number | null
   progress: TrainingProgress[]
   records: TrainingRecord[]
@@ -783,7 +806,9 @@ function TrainingProgressPanel({ currentYear, progress, records, audit, onOpenTr
 }) {
   const years = progress.filter(item => item.service_year > 0 && (currentYear === null || item.service_year <= currentYear))
   return <div className="rm-training-panel rm-training-panel--full">
-    <div className="rm-training-panel-heading"><h4>연차별 현황</h4><span>현재 및 과거 연차</span></div>
+    <div className="rm-training-panel-heading"><h4>연차별 현황</h4>
+      <FormationCardDownloadButton key={person.military_number} militaryNumber={person.military_number} name={person.name} />
+    </div>
     <div className="training-hours-legend" aria-label="훈련 달성률 색상 범례">
       <span><i className="is-low" />0% 미이수</span>
       <span><i className="is-mid" />50% 진행</span>
@@ -876,12 +901,15 @@ const isTypeITraining = (trainingType: string) =>
   ['동원훈련Ⅰ형', '동원훈련I형', '동원훈련1형'].includes(trainingType.replace(/\s/g, ''))
 const isTypeIITraining = (trainingType: string) =>
   ['동원훈련Ⅱ형', '동원훈련II형', '동원훈련2형'].includes(trainingType.replace(/\s/g, ''))
+const prosecutionLabel = (status: string, hasCause: boolean, kind: RoundStatusKind) =>
+  !hasCause ? status : kind === 'absent' ? '무단불참 · 고발 대상' : `${status} · 무단불참 고발 사유 있음`
 
 function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
-  // Keep only the latest entry per round; earlier attempts are superseded.
   const byRound = new Map<number, TrainingRecord>()
+  const prosecutionRounds = new Set<number>()
   for (const record of records) {
     if (record.education_year !== year) continue
+    if (record.prosecution_trigger) prosecutionRounds.add(record.training_round)
     const existing = byRound.get(record.training_round)
     if (!existing || record.id > existing.id) byRound.set(record.training_round, record)
   }
@@ -895,34 +923,33 @@ function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
       scheduleId: record?.schedule_id,
     }
     const kind = attendanceKind(record?.attendance_status)
+    const label = (status: string) => prosecutionLabel(status, prosecutionRounds.has(round), kind)
     if (kind === 'hold') {
       // 보류: exempt this round's training hour, do not carry it forward.
-      cells.push({ round, kind, label: '보류 (면제)', ...roundDetails })
+      cells.push({ round, kind, label: label('보류 (면제)'), ...roundDetails })
       carriedFromRound = null
       continue
     }
     if (kind === 'postponed') {
       // 연기: push this round's obligation onto the next round.
-      cells.push({ round, kind, label: round < 3 ? `연기 (${round + 1}차로 이월)` : '연기', ...roundDetails })
+      cells.push({ round, kind, label: label(round < 3 ? `연기 (${round + 1}차로 이월)` : '연기'), ...roundDetails })
       carriedFromRound = round < 3 ? round : null
       continue
     }
     if (kind === 'pending' && carriedFromRound !== null) {
-      cells.push({ round, kind: 'pending', label: `${carriedFromRound}차 이월분 대기`, ...roundDetails })
+      cells.push({ round, kind: 'pending', label: label(`${carriedFromRound}차 이월분 대기`), ...roundDetails })
       carriedFromRound = null
       continue
     }
-    if (kind === 'absent' && round < 3) {
-      cells.push({ round, kind, label: '무단불참 (차수 증가)', ...roundDetails })
-      carriedFromRound = round
-    } else if (kind === 'absent' && round === 3) {
-      cells.push({ round, kind, label: '3차 무단불참 · 고발 대상', ...roundDetails })
-      carriedFromRound = null
+    if (kind === 'absent') {
+      cells.push({ round, kind, label: label('무단불참'), ...roundDetails })
+      carriedFromRound = round < 3 ? round : null
     } else {
+      const status = record?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind]
       cells.push({
         round,
         kind,
-        label: record?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind],
+        label: label(status),
         ...roundDetails,
       })
       carriedFromRound = null
@@ -933,9 +960,8 @@ function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
 function buildSingleStatus(records: TrainingRecord[]): RoundCell {
   const latest = records.reduce<TrainingRecord | null>((best, record) => (!best || record.id > best.id ? record : best), null)
   const kind = attendanceKind(latest?.attendance_status)
-  const label = latest?.attendance_status === '조기퇴소'
-    ? '조기퇴소'
-    : kind === 'absent' ? '무단불참 · 즉시 고발 대상' : roundStatusLabel[kind]
+  const status = latest?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind]
+  const label = prosecutionLabel(status, records.some(record => record.prosecution_trigger), kind)
   return {
     round: 0,
     kind,

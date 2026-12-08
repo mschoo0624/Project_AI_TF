@@ -10,6 +10,8 @@ from user.app.api.dashboard import router as dashboard_router
 from user.app.api.auth import router as auth_router
 from user.app.api.postponements import router as postponements_router
 from user.app.api.prosecution_documents import router as prosecution_documents_router
+from user.app.api.prosecution_attachments import router as prosecution_attachments_router
+from user.app.formation_card.router import router as formation_card_router
 from user.app.worklog.router import router as worklogs_router
 from user.app.worklog.middleware import WorkLogMiddleware
 from user.app.worklog.repository import ensure_today
@@ -53,6 +55,8 @@ app.include_router(dashboard_router)
 app.include_router(unit_schedules_router)
 app.include_router(postponements_router)
 app.include_router(prosecution_documents_router)
+app.include_router(prosecution_attachments_router)
+app.include_router(formation_card_router)
 app.include_router(worklogs_router)
 app.include_router(training_router)
 app.include_router(persons_training_router)

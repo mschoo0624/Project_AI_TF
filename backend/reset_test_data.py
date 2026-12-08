@@ -39,7 +39,7 @@ from user.app.services.training_recalculation import _today_korea, recalculate_p
 TEST_PASSWORD = "DemoOnly!2026"
 SCENARIOS = (
     "신규0년차", "편성가능", "편성완료", "올해이수", "조기퇴소", "불참미확정",
-    "일형고발", "이형3차고발", "보류승인", "보류대기", "보류반려", "보류만료",
+    "일형고발", "이형3회고발", "보류승인", "보류대기", "보류반려", "보류만료",
     "보류예정", "연기승인", "연기대기", "연기반려", "결과미등록", "학생이수",
     "학생검토", "국외체류", "귀국완료", "국외보류", "올해완료이월잔여", "7년차이월",
 )
@@ -156,6 +156,10 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 day = today - timedelta(days=30)
             elif scenario in {19, 21}:
                 day = today
+            if scenario == 7:
+                for prior_round in (1, 2):
+                    _record(db, person, year, kind, 0, day - timedelta(days=(3 - prior_round) * 14),
+                            "무단불참", prior_round)
             current.append(_record(db, person, year, kind, hours, day, status, round_number, confirmed))
     if scenario in {8, 9, 10, 11, 12, 13, 14, 15}:
         state = "pending" if scenario in {9, 14} else "rejected" if scenario in {10, 15} else "approved"

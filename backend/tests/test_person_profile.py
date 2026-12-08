@@ -12,6 +12,7 @@ from user.app.models.person import Person
 from user.app.models.squad import Squad
 from user.app.models.assignment import Assignment
 from user.app.models.education import Education
+from user.app.models.formation_designation import FormationDesignation
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.postpoment import Postponement
 from user.app.models.user import User
@@ -116,13 +117,18 @@ def test_legacy_patch_cannot_bypass_same_position_guard(db):
     assert db.get(Person, "26-100").squad_id == 1
 
 
-def test_creation_accepts_undesignated_person_in_compatible_designated_squad(db):
+def test_creation_designates_undesignated_person_in_compatible_squad(db):
     actor = User(username="test", password_hash="unused", role="scheduler")
     payload = PersonCreate(military_number="26-300", name="test", branch="육군", rank="병장",
                            service_year=2, position="행정병", specialty="3111101",
                            mobilization_status="동원미지정", squad_id=1)
     created = create_reservist(payload, db, actor)
     assert created.squad_id == 1
-    assert created.operational_statuses == ["동원미지정", "편성 완료"]
+    assert created.mobilization_status == "동원지정"
+    assert created.operational_statuses == ["편성 완료"]
     assert db.get(Person, "26-100").squad_id == 1
-    assert db.get(Person, "26-300").mobilization_status == "동원미지정"
+    assert db.get(Person, "26-300").mobilization_status == "동원지정"
+    assert db.get(AnnualStatus, ("26-300", 2)).mobilization_status == "동원지정"
+    designation = db.get(FormationDesignation, "26-300")
+    assert designation.previous_status == "동원미지정"
+    assert designation.changed is True

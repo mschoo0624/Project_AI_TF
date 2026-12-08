@@ -60,3 +60,11 @@ test('full profile still exposes historical carryover', () => {
   assert.match(html, /이월 112시간/)
   assert.match(html, /잔여112시간/)
 })
+
+test('scheduled training stays scheduled even while its hours remain outstanding', () => {
+  const html = render({ ...base, counted_hours: 0, recognized_hours: 0,
+    unmet_required_hours: 20, training_status: '훈련 예정' })
+  assert.match(html, /올해 0\/20시간 · 잔여 20시간/)
+  assert.match(html, /훈련 예정/)
+  assert.doesNotMatch(html, /훈련 미이수/)
+})
