@@ -288,7 +288,11 @@ def test_type_ii_assignment_reuses_pending_unassigned_record_but_blocks_complete
     db.close()
 
 
-def test_type_ii_roster_uses_schedule_round_and_preserves_partial_early_dismissal() -> None:
+def test_type_ii_roster_uses_schedule_round_and_preserves_partial_early_dismissal(monkeypatch) -> None:
+    import user.app.services.training as training_service
+    import user.app.services.training_recalculation as recalculation_service
+    for module in (training_service, recalculation_service, training_results_service):
+        monkeypatch.setattr(module, "EARLY_DISMISSAL_ADVANCES_ROUND", True)
     db = make_session()
     first_person = Person(
         military_number="26-AUTO-ROUND-1",
@@ -384,7 +388,11 @@ def test_type_ii_roster_uses_schedule_round_and_preserves_partial_early_dismissa
     db.close()
 
 
-def test_small_early_dismissal_remainder_requires_approver_assignment_and_is_audited() -> None:
+def test_small_early_dismissal_remainder_requires_approver_assignment_and_is_audited(monkeypatch) -> None:
+    import user.app.services.training as training_service
+    import user.app.services.training_recalculation as recalculation_service
+    for module in (training_service, recalculation_service, training_results_service):
+        monkeypatch.setattr(module, "EARLY_DISMISSAL_ADVANCES_ROUND", True)
     db = make_session()
     partial_person = Person(
         military_number="26-SMALL-REMAINDER",
@@ -545,7 +553,11 @@ def test_small_early_dismissal_remainder_requires_approver_assignment_and_is_aud
     db.close()
 
 
-def test_small_remainder_review_threshold_includes_eight_hours() -> None:
+def test_small_remainder_review_threshold_includes_eight_hours(monkeypatch) -> None:
+    import user.app.services.training as training_service
+    import user.app.services.training_recalculation as recalculation_service
+    for module in (training_service, recalculation_service, training_results_service):
+        monkeypatch.setattr(module, "EARLY_DISMISSAL_ADVANCES_ROUND", True)
     db = make_session()
     person = Person(
         military_number="26-SMALL-REMAINDER-BOUNDARY",
@@ -576,7 +588,7 @@ def test_small_remainder_review_threshold_includes_eight_hours() -> None:
     db.close()
 
 
-def test_only_type_ii_schedules_allow_rounds_two_and_three() -> None:
+def test_general_schedules_allow_rounds_two_and_three() -> None:
     db = make_session()
     scheduler = User(username="scheduler-round-type", password_hash="test", role="scheduler")
     client, headers = authenticated_client(db, scheduler)
@@ -591,14 +603,21 @@ def test_only_type_ii_schedules_allow_rounds_two_and_three() -> None:
     })
     assert type_ii.status_code == 201, type_ii.text
 
-    rejected_create = client.post("/reservists/training-schedules", headers=headers, json={
+    type_i = client.post("/reservists/training-schedules", headers=headers, json={
+        "title": "1형 잘못된 2차 일정", "training_type": "동원훈련Ⅰ형",
+        "training_round": 2, "service_year": 3,
+        "sessions": [{"day_number": 1, "session_date": session_date.isoformat(), "credited_hours": 8}],
+    })
+    assert type_i.status_code == 422
+
+    general_create = client.post("/reservists/training-schedules", headers=headers, json={
         "title": "기본훈련 2차 일정",
         "training_type": "기본훈련",
         "training_round": 2,
         "service_year": 3,
         "sessions": [{"day_number": 1, "session_date": session_date.isoformat(), "credited_hours": 8}],
     })
-    rejected_update = client.put(
+    general_update = client.put(
         f"/reservists/training-schedules/{type_ii.json()['id']}",
         headers=headers,
         json={
@@ -611,15 +630,48 @@ def test_only_type_ii_schedules_allow_rounds_two_and_three() -> None:
         },
     )
 
-    assert rejected_create.status_code == 422
-    assert rejected_update.status_code == 422
+    assert general_create.status_code == 201, general_create.text
+    assert general_update.status_code == 200, general_update.text
     persisted = db.get(TrainingSchedule, type_ii.json()["id"])
     assert persisted is not None
-    assert persisted.training_type == "동원훈련Ⅱ형"
-    assert persisted.training_round == 3
-    assert persisted.version == 1
+    assert persisted.training_type == "기본훈련"
+    assert persisted.training_round == 2
+    assert persisted.version == 2
     app.dependency_overrides.clear()
     db.close()
+
+
+@pytest.mark.parametrize("training_type", ["기본훈련", "작계훈련(전·후반기)"])
+def test_general_roster_assignment_preserves_second_round(training_type: str) -> None:
+    db = make_session()
+    person = Person(
+        military_number="TEST-GENERAL-ROUND", name="일반훈련 차수 확인", branch="육군",
+        rank="병장", service_year=5, mobilization_status="동원미지정", status="active",
+    )
+    previous = Education(
+        person_id=person.military_number, education_year=5, training_year=date.today().year,
+        scheduled_date=date.today() - timedelta(days=10), training_type=training_type,
+        training_round=1, attendance_status="무단불참", training_hours=0, confirmed_by="reviewer",
+    )
+    schedule = TrainingSchedule(
+        title="일반훈련 2차", training_type=training_type, training_round=2, service_year=5,
+        sessions=[TrainingSession(day_number=1, session_date=date.today() + timedelta(days=2), credited_hours=8)],
+    )
+    db.add_all([person, previous, schedule])
+    db.commit()
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        response = TestClient(app).post(
+            f"/reservists/training-schedules/{schedule.id}/roster",
+            json={"person_ids": [person.military_number]},
+        )
+        assert response.status_code == 201, response.text
+        assigned = db.scalars(select(Education).where(Education.schedule_id == schedule.id)).one()
+        assert assigned.training_round == 2
+        assert assigned.training_type == training_type
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
 
 
 def test_schedule_assignment_candidates_exclude_existing_training_rounds() -> None:
@@ -701,6 +753,9 @@ def test_roster_assignment_resets_orphaned_notification_when_education_id_is_reu
         education_id=reused_education_id,
         status="sent",
         retries=2,
+        delivered_at=datetime(2026, 1, 1, 5, 30),
+        recipient="과거 수령자",
+        deliverer="과거 전달자",
     ))
     db.flush()
     db.delete(old_record)
@@ -722,6 +777,9 @@ def test_roster_assignment_resets_orphaned_notification_when_education_id_is_reu
     assert notification is not None
     assert notification.status == "pending"
     assert notification.retries == 0
+    assert notification.delivered_at is None
+    assert notification.recipient is None
+    assert notification.deliverer is None
     app.dependency_overrides.clear()
     db.close()
 
@@ -1221,7 +1279,9 @@ def test_concurrent_bootstrap_creates_only_one_first_approver(tmp_path) -> None:
     def bootstrap(username: str) -> int:
         with session_factory() as db:
             request = Request(dict(request_scope))
-            payload = BootstrapRequest(username=username, password="long-enough-bootstrap-password")
+            payload = BootstrapRequest(
+                username=username, password="long-enough-bootstrap-password", unit_code="TEST-UNIT",
+            )
             start_together.wait(timeout=5)
             try:
                 bootstrap_first_approver(payload, request, db)
@@ -1756,7 +1816,7 @@ def test_future_session_result_is_rejected() -> None:
     db.close()
 
 
-def test_approved_late_deferral_reverses_absence_and_advances_without_auto_assignment() -> None:
+def test_approved_late_deferral_reverses_absence_and_reassigns_same_round() -> None:
     db = make_session()
     scheduler = User(username="scheduler-delay", password_hash=hash_password("long-enough-password"), role="scheduler")
     person = Person(
@@ -1777,7 +1837,7 @@ def test_approved_late_deferral_reverses_absence_and_advances_without_auto_assig
         training_year=date.today().year,
     ))
     round_two_schedule = TrainingSchedule(
-        title="2차 추가 일정", training_type="동원훈련Ⅱ형", training_round=2, service_year=1,
+        title="연기 후 1차 재부과", training_type="동원훈련Ⅱ형", training_round=1, service_year=1,
         sessions=[TrainingSession(day_number=1, session_date=date.today() + timedelta(days=10), credited_hours=32)],
     )
     db.add(round_two_schedule)
@@ -1802,7 +1862,7 @@ def test_approved_late_deferral_reverses_absence_and_advances_without_auto_assig
     assert db.scalar(select(TrainingRoundState.current_round).where(
         TrainingRoundState.person_id == person.military_number,
         TrainingRoundState.training_type == "동원훈련Ⅱ형",
-    )) == 2
+    )) == 1
     assert db.scalar(select(func.count(Education.id)).where(
         Education.person_id == person.military_number,
         Education.training_round == 2,
@@ -1827,9 +1887,11 @@ def test_bearer_authentication_is_optional_for_api_identity() -> None:
 
     bootstrapped = client.post("/auth/bootstrap", json={
         "username": "first-approver", "password": "long-enough-password",
+        "unit_code": "TEST-UNIT",
     })
     duplicate = client.post("/auth/bootstrap", json={
         "username": "second-approver", "password": "long-enough-password",
+        "unit_code": "TEST-UNIT",
     })
     login = client.post("/auth/login", json={
         "username": "first-approver", "password": "long-enough-password",
@@ -1935,6 +1997,7 @@ def test_postponement_writes_work_without_authentication_and_are_marked_anonymou
     created = client.post("/postponements", json={
         "person_id": person.military_number, "type": "delay", "reason": "시험 응시",
         "category": "시험응시",
+        "start_date": "2026-02-01", "end_date": "2026-02-02",
     })
     assert created.status_code == 201, created.text
     approved = client.patch(f"/postponements/{created.json()['id']}/approve")
@@ -2121,12 +2184,13 @@ def test_local_bootstrap_needs_no_token_and_only_runs_once() -> None:
     app.dependency_overrides[get_db] = lambda: db
     remote_client = TestClient(app, client=("198.51.100.20", 55000))
     local_client = TestClient(app, client=("127.0.0.1", 55001))
-    payload = {"username": "first-approver", "password": "a-long-test-password"}
+    payload = {"username": "first-approver", "password": "a-long-test-password", "unit_code": "TEST-UNIT"}
 
     denied = remote_client.post("/auth/bootstrap", json=payload)
     created = local_client.post("/auth/bootstrap", json=payload)
     repeated = local_client.post("/auth/bootstrap", json={
         "username": "second-approver", "password": "another-long-test-password",
+        "unit_code": "TEST-UNIT",
     })
 
     assert denied.status_code == 403
@@ -2146,6 +2210,7 @@ def test_bootstrap_is_disabled_when_any_account_already_exists() -> None:
 
     response = client.post("/auth/bootstrap", json={
         "username": "first-approver", "password": "a-long-test-password",
+        "unit_code": "TEST-UNIT",
     })
 
     assert response.status_code == 409
@@ -2236,7 +2301,10 @@ def test_user_creation_is_callable_without_authentication() -> None:
     db.commit()
     app.dependency_overrides[get_db] = lambda: db
     client = TestClient(app)
-    payload = {"username": "created-viewer", "password": "a-long-created-password", "role": "viewer"}
+    payload = {
+        "username": "created-viewer", "password": "a-long-created-password",
+        "unit_code": "TEST-UNIT", "position": "감사실",
+    }
 
     created = client.post("/auth/users", json=payload)
     assert created.status_code == 201, created.text
@@ -2511,6 +2579,7 @@ def test_prosecution_target_list_uses_confirmed_absence_rules() -> None:
             type_ii_target.military_number,
             basic_training_target.military_number,
             operations_training_target.military_number,
+            later_completion.military_number,
         }
         round_two_progress = training_progress(db, first_round_absence, 3)
         assert round_two_progress["round_escalated"] is True

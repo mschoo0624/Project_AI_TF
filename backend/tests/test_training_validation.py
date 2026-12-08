@@ -280,7 +280,7 @@ def test_officer_type_two_remains_28_hours_after_postponement() -> None:
             training_year=(date.today() - timedelta(days=1)).year,
             scheduled_date=date.today() - timedelta(days=1),
             training_type="동원훈련Ⅱ형",
-            training_round=2,
+            training_round=1,
             attendance_status="completed",
             training_hours=28,
         ),

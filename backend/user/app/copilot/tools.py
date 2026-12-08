@@ -609,6 +609,7 @@ TOOLS: dict[str, Tool] = {
 			args_model=ExportArgs,
 			kind="조회",
 			run=export_list,
+			uses_actor=True,
 		),
 		Tool(
 			name="person_summary",
@@ -651,6 +652,7 @@ TOOLS: dict[str, Tool] = {
 			args_model=ProsecutionPersonArgs,
 			kind="조회",
 			run=show_prosecution_basis,
+			uses_actor=True,
 		),
 		Tool(
 			name="list_prosecution_documents",
@@ -658,6 +660,7 @@ TOOLS: dict[str, Tool] = {
 			args_model=ProsecutionDocumentsArgs,
 			kind="조회",
 			run=list_prosecution_documents,
+			uses_actor=True,
 		),
 		Tool(
 			name="propose_prosecution_draft",
@@ -665,6 +668,7 @@ TOOLS: dict[str, Tool] = {
 			args_model=ProsecutionPersonArgs,
 			kind="제안",
 			run=propose_prosecution_draft,
+			uses_actor=True,
 		),
 		Tool(
 			name="check_data_issues",

@@ -30,6 +30,7 @@ class Education(Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    absence_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     person: Mapped["Person"] = relationship(back_populates="education_records")
     schedule: Mapped["TrainingSchedule | None"] = relationship()

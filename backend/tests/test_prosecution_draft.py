@@ -4,20 +4,21 @@ from datetime import date, datetime
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from user.app import models
 from user.app.api.reservists import router
-from user.app.database import get_db
+from user.app.database import ensure_training_complaint_columns, get_db
 from user.app.models.education import Education
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.person import Person
 from user.app.models.organization import OrganizationNode
 from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
-from user.app.models.training_schedule import TrainingSchedule, TrainingSession
+from user.app.models.training_schedule import TrainingNotification, TrainingSchedule, TrainingSession
+from user.app.schemas.prosecution_document import TrainingSnapshot
 from user.app.services.prosecution_draft import draft_sources
 from user.app.services.auth import get_current_user
 
@@ -62,8 +63,12 @@ def test_sources_use_confirmed_records_without_inventing_private_details(db):
     assert result['records'][0]['scheduled_hours'] is None
     assert result['records'][0]['completed_hours'] == 0
     assert result['records'][0]['confirmed_at'] is None
-    assert 'location' not in result['records'][0]
-    assert 'delivered_at' not in result['records'][0]
+    assert result['records'][0]['location'] == ''
+    assert result['records'][0]['delivered_at'] is None
+    assert result['records'][0]['recipient'] == ''
+    assert result['records'][0]['deliverer'] == ''
+    assert result['records'][0]['absence_reason'] == ''
+    assert result['records'][0]['postponement_approved'] is False
     assert not db.new and not db.dirty and not db.deleted
 
 
@@ -156,6 +161,68 @@ def test_uses_session_dates_and_does_not_offer_non_target(db):
     assert not result['is_target'] and not result['records']
 
 
+def test_sources_read_recorded_notice_facts_once_without_using_issue_time_or_notes(db):
+    person, records = target(db)
+    schedule = TrainingSchedule(title='기본 장소 확인', location='○○예비군훈련장',
+                                training_type='동원훈련Ⅱ형', training_round=1, service_year=3)
+    db.add(schedule)
+    db.flush()
+    records[0].schedule_id = schedule.id
+    records[0].absence_reason = '제출한 불참 사유'
+    records[1].notes = '이 내용은 별도 운영 메모'
+    db.add_all([
+        TrainingNotification(education_id=records[0].id, status='sent',
+                             issued_at=datetime(2025, 12, 1, 2), delivered_at=datetime(2025, 12, 10, 5, 30),
+                             recipient='가상대상자(본인)', deliverer='전달 담당자'),
+        TrainingNotification(education_id=records[1].id, status='sent',
+                             issued_at=datetime(2026, 1, 1, 2)),
+    ])
+    db.commit()
+    notification_queries = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        if 'FROM training_notification' in statement:
+            notification_queries.append(statement)
+
+    event.listen(db.bind, 'before_cursor_execute', capture)
+    try:
+        result = draft_sources(db, person, today=date(2026, 11, 23))
+    finally:
+        event.remove(db.bind, 'before_cursor_execute', capture)
+    first, second, third = result['records']
+    assert first['location'] == '○○예비군훈련장'
+    assert first['delivered_at'] == '2025-12-10T05:30:00+00:00'
+    assert first['recipient'] == '가상대상자(본인)' and first['deliverer'] == '전달 담당자'
+    assert first['absence_reason'] == '제출한 불참 사유'
+    assert second['delivered_at'] is None and second['absence_reason'] == ''
+    assert third['recipient'] == '' and third['location'] == ''
+    assert len(notification_queries) == 1
+    assert all(TrainingSnapshot.model_validate(row).model_dump() == row for row in result['records'])
+    assert not db.new and not db.dirty and not db.deleted
+
+
+def test_training_complaint_migration_preserves_existing_rows_and_is_repeatable():
+    engine = create_engine('sqlite://')
+    with engine.begin() as connection:
+        connection.execute(text('CREATE TABLE training_schedule (id INTEGER PRIMARY KEY, title TEXT)'))
+        connection.execute(text('CREATE TABLE education (id INTEGER PRIMARY KEY, notes TEXT)'))
+        connection.execute(text('CREATE TABLE training_notification (education_id INTEGER PRIMARY KEY, issued_at DATETIME)'))
+        connection.execute(text("INSERT INTO training_schedule VALUES (1, '기존 일정')"))
+        connection.execute(text("INSERT INTO education VALUES (1, '기존 메모')"))
+        connection.execute(text("INSERT INTO training_notification VALUES (1, '2026-01-01 02:00:00')"))
+        ensure_training_complaint_columns(connection)
+        assert connection.execute(text('SELECT * FROM training_schedule')).one() == (1, '기존 일정', None)
+        assert connection.execute(text('SELECT * FROM education')).one() == (1, '기존 메모', None)
+        assert connection.execute(text('SELECT * FROM training_notification')).one() == (
+            1, '2026-01-01 02:00:00', None, None, None)
+        connection.execute(text("UPDATE training_notification SET recipient='등록 수령자' WHERE education_id=1"))
+        ensure_training_complaint_columns(connection)
+        assert connection.execute(text('SELECT recipient FROM training_notification')).scalar_one() == '등록 수령자'
+        assert all(column['nullable'] for column in inspect(connection).get_columns('training_notification')
+                   if column['name'] in {'delivered_at', 'recipient', 'deliverer'})
+    engine.dispose()
+
+
 def test_endpoint_handles_missing_person(db):
     person, _ = target(db)
     app = FastAPI()
@@ -178,7 +245,7 @@ def test_future_third_absence_cannot_make_first_two_absences_complaint_facts(db)
     assert draft_sources(db, person, today=date(2026, 11, 23))['records'] == []
 
 
-def test_type_two_complaint_includes_absences_across_years_not_round_number(db):
+def test_type_two_distinguishes_new_year_first_round_from_carried_third_round(db):
     person, records = target(db)
     for row, day, year, round_number in zip(records,
             [date(2025, 5, 1), date(2025, 10, 1), date(2026, 2, 1)], [2, 2, 3], [1, 2, 1]):
@@ -186,19 +253,28 @@ def test_type_two_complaint_includes_absences_across_years_not_round_number(db):
         row.education_year, row.training_round = year, round_number
     db.commit()
     result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is False and result['records'] == []
+    assert not db.new and not db.dirty and not db.deleted
+    # The prior obligation retains its year and third round across calendar years.
+    records[-1].education_year, records[-1].training_round = 2, 3
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
     assert result['is_target'] is True
     assert [row['id'] for row in result['records']] == [row.id for row in records]
     assert [row['training_year'] for row in result['records']] == [2025, 2025, 2026]
-    assert any('3회' in reason for reason in result['reasons'])
+    assert any('3차' in reason for reason in result['reasons'])
     assert not db.new and not db.dirty and not db.deleted
 
 
-def test_completion_resets_two_absences_and_only_new_three_become_evidence(db):
+def test_completed_prior_obligation_does_not_enter_new_third_round_evidence(db):
     person, old = target(db)
-    db.add_all([Education(person_id=person.military_number, education_year=year,
-                          training_year=2023 + year, scheduled_date=date(2023 + year, 1, 1),
+    db.add(Education(person_id=person.military_number, education_year=1,
+                          training_year=2024, scheduled_date=date(2024, 1, 1),
                           training_type='동원훈련Ⅱ형', training_round=1, attendance_status='이수',
-                          training_hours=32, confirmed_by='reviewer') for year in (1, 2)])
+                          training_hours=32, confirmed_by='reviewer'))
+    for month, row in enumerate(old, 1):
+        row.education_year, row.training_year = 2, 2025
+        row.scheduled_date = date(2025, month, 1)
     old[-1].attendance_status = '이수'
     old[-1].training_hours = 32
     new = [Education(person_id=person.military_number, education_year=3, training_year=2026,
@@ -228,10 +304,16 @@ def test_later_completion_does_not_remove_already_triggered_complaint_evidence(d
     assert [row['id'] for row in result['records']] == [row.id for row in records]
 
 
-def test_excusing_one_of_three_absences_removes_the_type_two_trigger(db):
+def test_excusing_prior_record_does_not_erase_a_separately_confirmed_third_round(db):
     person, records = target(db)
     db.add(Postponement(person_id=person.military_number, type='delay', reason='승인된 신청',
                         status='approved', education_record_id=records[0].id))
+    db.commit()
+    result = draft_sources(db, person, today=date(2026, 11, 23))
+    assert result['is_target'] is True
+    assert [row['id'] for row in result['records']] == [row.id for row in records[1:]]
+    db.add(Postponement(person_id=person.military_number, type='delay', reason='3차 승인',
+                        status='approved', education_record_id=records[-1].id))
     db.commit()
     result = draft_sources(db, person, today=date(2026, 11, 23))
     assert result['is_target'] is False and result['records'] == []
