@@ -59,6 +59,7 @@ def add_person(
         name=military_number,
         branch="육군",
         rank="하사",
+        unit="test",
         specialty=specialty,
         service_year=service_year,
         position=position,
@@ -288,7 +289,7 @@ def test_missing_or_unknown_designation_is_not_a_formation_condition(designation
         assert person.mobilization_status == "동원지정"
 
 
-def test_assignment_move_release_restores_conflicting_values_and_audits():
+def test_assignment_move_release_restores_both_designation_fields_and_audits():
     import json
     from user.app.models.annual_status import AnnualStatus
     from user.app.services.person_status import operational_statuses
@@ -297,7 +298,7 @@ def test_assignment_move_release_restores_conflicting_values_and_audits():
         db.add_all([Squad(id=1, name="first"), Squad(id=2, name="second")])
         person = add_person(db, "roundtrip", "행정병", "3111101", service_year=2)
         person.mobilization_status = "동원미지정"
-        db.add(AnnualStatus(person_id="roundtrip", service_year=2, mobilization_status="동원지정"))
+        db.add(AnnualStatus(person_id="roundtrip", service_year=2, mobilization_status="동원미지정"))
         db.commit()
         confirm_assignment_selections(db, [("roundtrip", 1)], actor_label="tester")
         assert person.mobilization_status == "동원지정"
@@ -309,8 +310,8 @@ def test_assignment_move_release_restores_conflicting_values_and_audits():
         reassign_person(db, "roundtrip", 2)
         reset_assignment_pool(db)
         assert person.mobilization_status == "동원미지정"
-        assert db.get(AnnualStatus, ("roundtrip", 2)).mobilization_status == "동원지정"
-        assert "동원 상태 확인 필요" in operational_statuses(db, [person])["roundtrip"]
+        assert db.get(AnnualStatus, ("roundtrip", 2)).mobilization_status == "동원미지정"
+        assert "동원 상태 확인 필요" not in operational_statuses(db, [person])["roundtrip"]
         assert db.scalar(select(AuditLog.id).where(AuditLog.action == "assignment.designation_restore"))
 
 
@@ -466,7 +467,7 @@ def test_rollover_restores_current_year_without_rewriting_assignment_year():
         db.commit()
         reset_assignment_pool(db)
         assert db.get(AnnualStatus, ("rollover", 2)).mobilization_status == "동원지정"
-        assert db.get(AnnualStatus, ("rollover", 3)).mobilization_status == "동원미지정"
+        assert db.get(AnnualStatus, ("rollover", 3)) is None
 
 
 def test_later_student_change_releases_and_restores_assignment_changed_designation():
@@ -479,7 +480,7 @@ def test_later_student_change_releases_and_restores_assignment_changed_designati
         apply_mobilization_status_change(db, person, "학생예비군")
         db.commit()
         assert person.squad_id is None
-        assert person.mobilization_status == "동원미지정"
+        assert person.mobilization_status == "학생예비군"
 
 
 def test_assignment_recalculation_failure_rolls_back_everything(monkeypatch):

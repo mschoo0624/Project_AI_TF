@@ -445,12 +445,12 @@ def test_profile_and_squad_status_refresh_after_registration_change(database):
 @pytest.mark.parametrize(("stored", "annual", "blocker"), [
     ("동원지정", "학생예비군", "학생예비군"),
     ("학생예비군", "동원지정", "학생예비군"),
-    ("동원지정", "동원미지정", None),
-    ("동원미지정", "동원지정", None),
+    ("동원지정", "동원미지정", "동원 상태 확인 필요"),
+    ("동원미지정", "동원지정", "동원 상태 확인 필요"),
     ("일부보류", "동원지정", "보류"),
     ("동원지정", "일부보류", "보류"),
 ])
-def test_conflicting_designations_warn_but_only_real_exclusions_block(database, stored, annual, blocker):
+def test_conflicting_designations_and_real_exclusions_block_assignment(database, stored, annual, blocker):
     from user.app.services.person_status import assignment_blockers
 
     engine, _, _ = database
@@ -459,13 +459,17 @@ def test_conflicting_designations_warn_but_only_real_exclusions_block(database, 
         person.mobilization_status = stored
         db.add(AnnualStatus(person_id="OLD", service_year=1, mobilization_status=annual))
         db.flush()
+        db.commit()
         labels = operational_statuses(db, [person])["OLD"]
         assert "동원 상태 확인 필요" in labels
         blocked = assignment_blockers(db, [person])
         assert ("편성 가능" in labels) == (blocker is None)
         if blocker:
             assert blocker in blocked["OLD"]
-            assert "동원 상태 확인 필요" not in blocked["OLD"]
+            if blocker == "동원 상태 확인 필요":
+                assert "동원 상태 확인 필요" in labels
+                with pytest.raises(ValueError, match="not eligible for assignment"):
+                    confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
         else:
             assert "OLD" not in blocked
             confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])

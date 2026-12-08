@@ -16,5 +16,6 @@ __pycache__/
 !/tests/test_travel_records.py
 !/tests/test_unit_schedules.py
 !/tests/test_demo_reset.py
+!/tests/test_organization_auto_fill.py
 /unit_schedules.db
 /dev.db

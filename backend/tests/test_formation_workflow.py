@@ -36,11 +36,12 @@ def _engine(path):
 
 
 def _person(db, number, *, branch="해군", rank="병장", position="행정병",
-            service_year=1, status="active", mobilization_status="동원지정", squad_id=None):
+            service_year=1, status="active", mobilization_status="동원지정", squad_id=None,
+            unit="root"):
     person = Person(
         military_number=number, name=number, branch=branch, rank=rank,
         position=position, specialty="3111101", service_year=service_year,
-        status=status, mobilization_status=mobilization_status, squad_id=squad_id,
+        status=status, mobilization_status=mobilization_status, squad_id=squad_id, unit=unit,
     )
     db.add(person)
     return person

@@ -57,7 +57,6 @@ import PersonQuickSearch from './features/quicksearch/PersonQuickSearch'
 import TrainingAuthControl, { TrainingLoginPage } from './features/training/TrainingAuthControl'
 import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, touchActivity, apiBase, authenticatedFetch, clearAuth, readAuth } from './features/training/auth'
 
-
 const featurePages = [
   { id: 'reserve', label: '부대관리', Component: UnitManagement },
   { id: 'resource', label: '자원관리', Component: ResourceManagement },

@@ -110,7 +110,7 @@ def restore_on_release(
     db: Session, person: Person, squad_id: int,
     actor_user_id: int | None = None, actor_label: str = "system",
 ) -> None:
-    """Restore assignment-produced changes, retaining later service-year history."""
+    """Restore only fields that still hold the value written by assignment."""
     from user.app.services.training_recalculation import (
         _current_service_year, _today_korea, recalculate_person,
     )
@@ -118,34 +118,41 @@ def restore_on_release(
     snapshot = db.get(FormationDesignation, person.military_number)
     if snapshot is None:
         return
-    annual_changed = snapshot.previous_annual_status != DESIGNATED
-    if not snapshot.changed and not annual_changed:
+    annual_changed = (
+        not snapshot.previous_annual_exists
+        or snapshot.previous_annual_status != DESIGNATED
+    )
+    year, _ = _current_service_year(person, _today_korea())
+    annual = db.get(AnnualStatus, (person.military_number, year))
+    restore_person = snapshot.changed and person.mobilization_status == DESIGNATED
+    restore_annual = (
+        annual_changed and annual is not None
+        and annual.mobilization_status == DESIGNATED
+    )
+    if not restore_person and not restore_annual:
         db.delete(snapshot)
         db.flush()
         return
-    year, _ = _current_service_year(person, _today_korea())
     _freeze_previous_years(db, person, year)
-    annual = db.get(AnnualStatus, (person.military_number, year))
     before = {"mobilization_status": person.mobilization_status,
               "annual_status": annual.mobilization_status if annual else None,
               "annual_exists": annual is not None, "service_year": year}
-    if snapshot.changed:
+    if restore_person:
         person.mobilization_status = snapshot.previous_status
-    if annual_changed and snapshot.previous_annual_exists:
-        if snapshot.previous_annual_status is None:
-            raise ValueError("기존 연차 동원 상태 기록이 올바르지 않습니다.")
-        if annual is None:
-            db.add(AnnualStatus(person_id=person.military_number, service_year=year,
-                                mobilization_status=snapshot.previous_annual_status))
-        else:
-            annual.mobilization_status = snapshot.previous_annual_status
-    elif annual_changed and annual is not None:
+    annual_status_after = annual.mobilization_status if annual else None
+    annual_exists_after = annual is not None
+    if restore_annual and snapshot.previous_annual_exists:
+        annual.mobilization_status = snapshot.previous_annual_status
+        annual_status_after = snapshot.previous_annual_status
+    elif restore_annual:
         if annual.semester_completed is not None:
             raise ValueError("학기 이수 기록이 있어 기존 연차 동원 상태를 안전하게 복원할 수 없습니다.")
         db.delete(annual)
+        annual_status_after = None
+        annual_exists_after = False
     after = {"mobilization_status": person.mobilization_status,
-             "annual_status": snapshot.previous_annual_status if annual_changed else before["annual_status"],
-             "annual_exists": snapshot.previous_annual_exists if annual_changed else before["annual_exists"],
+             "annual_status": annual_status_after,
+             "annual_exists": annual_exists_after,
              "service_year": year}
     db.delete(snapshot)
     db.flush()
