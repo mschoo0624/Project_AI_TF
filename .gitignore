@@ -6,3 +6,6 @@
 *.db
 *.db-wal
 *.db-shm
+
+# bot failure log (collected by hand, contains user questions)
+backend/logs/

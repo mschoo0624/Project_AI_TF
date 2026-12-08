@@ -7,6 +7,7 @@ import ResultTable from './ResultTable'
 import { fetchRagStatus, routeQuestion, streamLegalAnswer } from './legalApi'
 import type { ChatRoute, Hit } from './legalApi'
 import { AnswerText, HitList } from './LegalAnswer'
+import FeedbackButton from './FeedbackButton'
 import { useStickToBottom } from './useStickToBottom'
 import { assignmentReviewWarning, confirmProsecutionReview, transferReviewWarning } from '../resource/personStatus'
 import { authenticatedFetch } from '../training/auth'
@@ -789,6 +790,13 @@ export default function CopilotChat({ onAction, onDataChanged, variant = 'panel'
     onAction({ type: 'filter', tab: 'roster', subtab: 'people', label: list.label, ids: list.ids })
   }
 
+  // 👎를 누르면 이 답변을 낳은 질문(바로 앞 사용자 말풍선)과 함께 실패 기록에 남깁니다.
+  const questionOf = (message: Message) => {
+    const index = messages.findIndex(item => item.id === message.id)
+    for (let i = index - 1; i >= 0; i -= 1) if (messages[i].role === 'user') return messages[i].text
+    return ''
+  }
+
   const renderMessage = (message: Message) => message.role === 'user'
     ? <div key={message.id} className="legal-chat-bubble is-user">
       {message.text}
@@ -824,6 +832,9 @@ export default function CopilotChat({ onAction, onDataChanged, variant = 'panel'
             title={`"${item.prompt}"`}>{item.label}</button>)}
         </div>}
         {message.error && <p className="is-error">{message.error}</p>}
+        {!message.pending && (message.text || message.error) && (!message.legal || message.legal.phase === 'done') && questionOf(message)
+          && <FeedbackButton bot={message.route === 'legal' || message.legal ? 'law' : 'work'} question={questionOf(message)}
+            answer={message.text || message.error || ''} traceId={message.traceId} />}
         {message.pending && <PendingStatus />}
         {message.legal && message.legal.phase !== 'done' && !message.text && <p className="legal-chat-pending">
           <span className="legal-chat-dots" aria-hidden="true"><i /><i /><i /></span>

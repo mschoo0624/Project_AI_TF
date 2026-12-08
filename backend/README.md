@@ -483,3 +483,12 @@ Status behavior is configurable in `training_status_policy`; defaults are insert
 - **보고서 양식:** `user/app/copilot/report_template.txt`를 고치면 서버를 다시 켜지 않아도 다음 보고서부터 바뀝니다. 쓸 수 있는 `{자리 표시}`는 파일 맨 위 주석에 있습니다.
 - **내보내기 파일:** 서버 메모리에 15분만 두고, 받을 때마다 변경 기록(`copilot.export.download`)에 파일 이름과 건수만 남깁니다(이름·군번은 남기지 않음).
 - **메모리:** Ollama 모델은 `OLLAMA_KEEP_ALIVE` 동안 약 4GB를 차지합니다. 메모리가 모자라면 값을 줄이거나(`5m`) `ollama stop qwen3:4b-instruct`로 내리세요.
+
+## 봇 실패 기록
+
+업무봇·법령봇이 답하지 못한 질문은 `backend/logs/failures.jsonl`에 한 줄씩 쌓입니다. (git에는 올라가지 않습니다.)
+
+- **언제 쌓이나:** 업무봇이 이해하지 못했거나 오류가 난 경우, 법령봇이 조문을 못 찾았거나 오류가 난 경우, 사용자가 답변 아래 `👎 도움이 안 됐어요`를 누른 경우.
+- **개인정보:** DB에 있는 이름·군번과 주민번호·전화번호 모양은 `[이름]` `[군번]` 등으로 가린 뒤 저장합니다.
+- **모으는 법:** 자동 업로드는 없습니다. 각자 이 파일을 보내 주면 `cat a.jsonl b.jsonl > all.jsonl`로 합쳐서 봅니다. (`kind`로 걸러 보세요: `not_understood`, `no_hits`, `error`, `thumbs_down`)
+- **위치 바꾸기:** 환경변수 `FAILURE_LOG_PATH`.

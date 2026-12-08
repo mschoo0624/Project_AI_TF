@@ -11,7 +11,7 @@ from functools import partial
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
@@ -32,6 +32,7 @@ from user.app.models.copilot import CopilotMessage
 from user.app.models.user import User
 from user.app.models.person import Person
 from user.app.services.assignment import confirm_assignment_selections, reassign_person
+from user.app.services import failure_log
 from user.app.services.audit import change_source
 from user.app.services.auth import (
 	get_current_user, require_approver, require_authenticated_scheduler,
@@ -87,7 +88,19 @@ def chat(payload: ChatRequest, db: Session = Depends(get_db)) -> ChatResponse:
 	return turn.response
 
 
+def _log_failure(payload: ChatRequest, turn: Turn) -> None:
+	"""Copy answers the bot could not give to the failure log (names are masked there)."""
+	response = turn.response
+	if turn.outcome == "asked_back" and not response.unparsed:
+		return  # 이름을 되묻는 정상적인 되물음은 실패가 아니다.
+	if turn.outcome not in ("not_understood", "error", "asked_back"):
+		return
+	failure_log.record("work", turn.outcome, payload.message, unparsed=response.unparsed, tool=response.tool,
+		routed_by=response.routed_by, reply=response.message[:200], trace_id=response.trace_id)
+
+
 def _save(db: Session, payload: ChatRequest, turn: Turn, started: float) -> None:
+	_log_failure(payload, turn)
 	try:
 		history.save_turn(db, payload, turn.response, outcome=turn.outcome, args=turn.args,
 			used_context=turn.used_context, latency_ms=round((time.perf_counter() - started) * 1000))
@@ -228,6 +241,22 @@ def _export_target(args: ExportArgs, label: str, ids: list[str]) -> ExportArgs:
 			incomplete_documents="서류 미비" in label,
 		)
 	return args.model_copy(update={"military_numbers": ids, "scope_label": label})
+
+
+class FeedbackRequest(BaseModel):
+	"""A 👎 on one answer. The law bot has no trace id, so the question and a short answer excerpt come from the client."""
+
+	bot: Literal["work", "law"]
+	question: str = Field(min_length=1, max_length=2000)
+	answer: str = Field(default="", max_length=2000)
+	trace_id: str | None = Field(default=None, max_length=32)
+
+
+@router.post("/feedback", status_code=204)
+def feedback(payload: FeedbackRequest) -> Response:
+	"""Record a thumbs-down in the failure log (names are masked there)."""
+	failure_log.record(payload.bot, "thumbs_down", payload.question, reply=payload.answer[:300], trace_id=payload.trace_id)
+	return Response(status_code=204)
 
 
 @router.get("/downloads/{token}")

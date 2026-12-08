@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 # Importing the files from the other folders. 
 from user.app.database import SessionLocal, engine, init_db
+from user.app.services import failure_log
 from user.app.api.dashboard import router as dashboard_router
 from user.app.api.auth import router as auth_router
 from user.app.api.postponements import router as postponements_router
@@ -61,6 +62,7 @@ app.include_router(travel_router)
 app.include_router(copilot_router)
 app.include_router(classifier_router, prefix="/classifier-api", tags=["classifier"])
 app.include_router(rag_server.router, prefix="/rag-api", tags=["rag"])
+rag_server.failure_hook = lambda kind, question, **fields: failure_log.record("law", kind, question, **fields)
 
 def _reconcile_due_training_records() -> None:
     with SessionLocal() as db:

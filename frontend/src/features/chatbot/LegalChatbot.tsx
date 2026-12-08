@@ -8,6 +8,7 @@ import { useStickToBottom } from './useStickToBottom'
 import { fetchRagStatus, streamLegalAnswer } from './legalApi'
 import type { Hit, RagStatus } from './legalApi'
 import { AnswerText, HitList } from './LegalAnswer'
+import FeedbackButton from './FeedbackButton'
 
 const EXAMPLES = [
   '예비군 훈련은 1년에 최대 며칠까지 받을 수 있나요?',
@@ -133,7 +134,7 @@ export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotActio
           {EXAMPLES.map(example => <button key={example} type="button" disabled={!ready || busy} onClick={() => ask(example)}>{example}</button>)}
         </div>
       </div>}
-      {messages.map(message => message.role === 'user'
+      {messages.map((message, index) => message.role === 'user'
         ? <div key={message.id} className="legal-chat-bubble is-user">{message.text}</div>
         : <div key={message.id} className="legal-chat-row">
           <span className="legal-chat-avatar"><Mascot size={30} mood={message.phase === 'done' ? 'idle' : 'thinking'} /></span>
@@ -145,6 +146,8 @@ export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotActio
               {message.phase === 'searching' ? '조문 찾는 중' : '답변 쓰는 중'}
             </p>}
             {message.hits.length > 0 && <HitList hits={message.hits} />}
+            {message.phase === 'done' && (message.text || message.error) && messages[index - 1]?.role === 'user'
+              && <FeedbackButton bot="law" question={messages[index - 1].text} answer={message.text || message.error || ''} />}
           </div>
         </div>)}
     </div>

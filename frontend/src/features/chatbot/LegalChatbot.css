@@ -213,3 +213,10 @@
 }
 .copilot-suggestions button:hover:not(:disabled) { background: #e3ecfb; }
 .copilot-suggestions button:disabled { opacity: .5; cursor: default; }
+
+/* 답변 아래 👎: 평소엔 흐리게, 답변에 마우스를 올리면 또렷하게 */
+.legal-chat-feedback { align-self: flex-start; margin-top: 6px; padding: 2px 8px; border: 0; border-radius: 999px; background: none; color: #8aa396; font: inherit; font-size: 11px; cursor: pointer; opacity: .55; }
+.legal-chat-bubble.is-assistant:hover .legal-chat-feedback, .legal-chat-feedback:focus-visible, .legal-chat-feedback.is-sent, .legal-chat-feedback.is-failed { opacity: 1; }
+.legal-chat-feedback:hover:not(:disabled) { background: #eef5f1; color: #176b4d; }
+.legal-chat-feedback.is-failed { color: #c0392b; }
+.legal-chat-feedback:disabled { cursor: default; }

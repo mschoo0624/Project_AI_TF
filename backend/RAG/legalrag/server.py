@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -29,6 +29,8 @@ logger = get_logger(__name__)
 UI_FILE = Path(__file__).resolve().parent.parent / "ui" / "index.html"
 
 router = APIRouter()
+# 서버를 띄우는 쪽(user.app.main)이 실패 기록 함수를 꽂는다. 없으면 기록하지 않는다. 호출: (kind, question, **fields)
+failure_hook: Optional[Callable[..., None]] = None
 app = FastAPI(title="예비군 법령 챗봇")
 _rag: Optional[RagPipeline] = None
 _load_error: Optional[str] = None
@@ -100,12 +102,25 @@ def ask(q: Query):
 def ask_stream(q: Query):
     rag = _pipeline()
 
+    def fail(kind: str, **fields) -> None:
+        if failure_hook is not None:
+            failure_hook(kind, q.question, **fields)
+
     def gen():
+        hits: list = []
         try:
             for event in rag.ask_stream(q.question, q.top_k):
+                if event.get("type") == "hits":
+                    hits = event.get("hits") or []
+                    if not hits:
+                        fail("no_hits")
+                elif event.get("type") == "error":
+                    fail("error", reply=event.get("text"), articles=[h["id"] for h in hits],
+                         top_score=hits[0]["score"] if hits else None)
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         except Exception as e:
             logger.exception("ask_stream failed")
+            fail("error", reply=f"{type(e).__name__}: {e}")
             yield json.dumps({"type": "error", "text": f"{type(e).__name__}: {e}"}, ensure_ascii=False) + "\n"
 
     return StreamingResponse(gen(), media_type="application/x-ndjson")
