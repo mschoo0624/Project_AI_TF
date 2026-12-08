@@ -59,6 +59,7 @@ def test_candidate_filter_preserves_full_scan_results_and_skips_unrelated_people
            status='이수', hours=32)
     record(db, fulfilled, training_type='동원훈련Ⅱ형', training_round=3)
     corrected = person(db, 'latest-fixed')
+    # A later, separate completion does not amend the earlier absence incident.
     record(db, corrected, training_type='동원훈련Ⅱ형', training_round=3)
     record(db, corrected, training_type='동원훈련Ⅱ형', training_round=3,
            status='이수', hours=32)
@@ -95,7 +96,7 @@ def test_candidate_filter_preserves_full_scan_results_and_skips_unrelated_people
     actual = reservists.list_prosecution_targets(db)
     assert [(row['military_number'], row['target_years'], row['prosecution_reason'],
              row['consecutive_unexcused_absences']) for row in actual] == expected
-    assert [row['military_number'] for row in actual] == ['historical', 'multiple', 'year-two', 'year-zero']
+    assert [row['military_number'] for row in actual] == ['historical', 'latest-fixed', 'multiple', 'year-two', 'year-zero']
     assert next(row['target_years'] for row in actual if row['military_number'] == 'multiple') == [2]
     assert evaluated == ['delay', 'fulfilled', 'historical', 'hold', 'latest-fixed', 'multiple', 'year-two', 'year-zero']
     assert not db.new and not db.dirty and not db.deleted

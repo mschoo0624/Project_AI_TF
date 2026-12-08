@@ -2,6 +2,7 @@ import type { TrainingTabId as TrainingTab } from './trainingtabs'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { apiBase, authenticatedFetch } from './auth'
+import { hasTrainingRounds } from './trainingRounds'
 import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours } from './trainingHours.mjs'
 import { MonthCalendar, MonthList, PageHeading, SummaryCards } from '../unit/ScheduleBoard'
 import type { CalendarEvent, ListItem } from '../unit/ScheduleBoard'
@@ -263,7 +264,7 @@ function scheduleStatusClass(status: string): string {
 }
 
 function scheduleTypeLabel(schedule: Schedule): string {
-  return `${schedule.training_type} · ${schedule.service_year}년차${isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}`
+  return `${schedule.training_type} · ${schedule.service_year}년차${hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}`
 }
 
 function TrainingModal({ title, size = 'md', onClose, children }: {
@@ -336,7 +337,7 @@ function ScheduleFormModal({ schedule, initialDate, canWrite, onClose, onSaved }
           body: JSON.stringify({
             ...(editing ? { expected_version: schedule.version } : {}),
             title, training_type: trainingType, service_year: serviceYear,
-            training_round: isTypeIISchedule(trainingType) ? trainingRound : 1,
+            training_round: hasTrainingRounds(trainingType) ? trainingRound : 1,
             sessions: days.map((day, index) => ({ ...day, day_number: index + 1 })),
           }),
         },
@@ -353,7 +354,7 @@ function ScheduleFormModal({ schedule, initialDate, canWrite, onClose, onSaved }
       <label className="training-field training-field-wide">행사명<input value={title} onChange={event => setTitle(event.target.value)} required maxLength={160} disabled={!canWrite || saving} /></label>
       <label className="training-field">훈련종류<select value={trainingType} onChange={event => { const value = event.target.value; setTrainingType(value); setTrainingRound(1); setDays(current => defaultSessions(value, current[0]?.session_date)) }} disabled={!canWrite || saving}>{TRAINING_TYPE_OPTIONS.map(option => <option key={option}>{option}</option>)}</select></label>
       <label className="training-field">복무연차<input type="number" min="1" max="99" value={serviceYear} onChange={event => setServiceYear(Number(event.target.value))} disabled={!canWrite || saving} /></label>
-      {isTypeIISchedule(trainingType) && <label className="training-field">동원훈련Ⅱ형 차수<select value={trainingRound} onChange={event => setTrainingRound(Number(event.target.value))} disabled={!canWrite || saving}><option value={1}>1차</option><option value={2}>2차</option><option value={3}>3차</option></select></label>}
+      {hasTrainingRounds(trainingType) && <label className="training-field">훈련 차수<select value={trainingRound} onChange={event => setTrainingRound(Number(event.target.value))} disabled={!canWrite || saving}><option value={1}>1차</option><option value={2}>2차</option><option value={3}>3차</option></select></label>}
       <div className="training-days training-field-wide">
         <div className="training-inline-heading"><strong>세션 날짜와 인정 상한</strong><button type="button" onClick={addDay} disabled={!canWrite || saving || days.length >= 30}>날짜 추가</button></div>
         {days.map((day, index) => {
@@ -479,7 +480,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
         { label: schedule.training_type, tone: 'purple' },
         { label: scheduleStatusLabel(schedule.status), tone: schedule.status === 'scheduled' ? 'blue' : schedule.status === 'completed' ? 'green' : '' },
       ],
-      detail: `${schedule.service_year}년차${isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}${schedule.sessions.length > 1 ? ` · ${first}~${last}` : ''}`,
+      detail: `${schedule.service_year}년차${hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}${schedule.sessions.length > 1 ? ` · ${first}~${last}` : ''}`,
       onClick: () => openDetail(schedule.id),
     }
   }).sort((a, b) => a.date.localeCompare(b.date))
@@ -516,7 +517,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
         ? <p className="training-note">등록된 일정이 없습니다.</p>
         : <div className="training-table-wrap"><table><thead><tr><th>행사</th><th>훈련</th><th>연차·차수</th><th>기간</th><th>세션</th><th>상태</th><th>관리</th></tr></thead><tbody>{schedules.map(schedule => <tr key={schedule.id} id={`training-schedule-${schedule.id}`}>
           <td>{schedule.title}</td><td>{schedule.training_type}</td>
-          <td>{schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</td>
+          <td>{schedule.service_year}년차{hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</td>
           <td>{schedule.sessions[0]?.session_date} - {schedule.sessions.at(-1)?.session_date}</td><td>{schedule.sessions.length}일</td>
           <td><span className={`training-status-pill ${scheduleStatusClass(schedule.status)}`}>{scheduleStatusLabel(schedule.status)}</span></td>
           <td className="training-schedule-actions"><button type="button" onClick={() => openDetail(schedule.id)}>상세·관리</button></td>
@@ -662,10 +663,10 @@ function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialS
   return <section className="training-section">
     <header><h2>훈련부과 대상 편성</h2><span>대상자를 지정해 훈련일정에 배정합니다.</span></header>
     <div className="training-toolbar">
-      {!lockSchedule && <label className="training-field">일정<select value={activeScheduleId} onChange={event => { setScheduleId(event.target.value); setSelected(new Set()); setGroup('all'); setGroupValue(null); setReview(false); setError('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>}
+      {!lockSchedule && <label className="training-field">일정<select value={activeScheduleId} onChange={event => { setScheduleId(event.target.value); setSelected(new Set()); setGroup('all'); setGroupValue(null); setReview(false); setError('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.service_year}년차{hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>}
       <label className="training-field training-search">군번 또는 이름 검색<input value={query} onChange={event => { setQuery(event.target.value); setGroupValue(null) }} /></label>
     </div>
-    {activeSchedule && <div className="training-assignment-summary"><strong>{activeSchedule.training_type} · {activeSchedule.service_year}년차{isTypeIISchedule(activeSchedule.training_type) ? ` · ${activeSchedule.training_round}차` : ''}</strong>{isTypeIISchedule(activeSchedule.training_type) && <span>선택한 차수와 대상자의 현재 차수가 일치하는 경우에만 부과할 수 있습니다.</span>}<span>훈련 대상 {cohort.length}명</span><span>목록 선택 가능 {cohort.length}명</span><span>부과 가능 {assignableCount}명</span><span>이미 부과 {assignedIds.size}명</span></div>}
+    {activeSchedule && <div className="training-assignment-summary"><strong>{activeSchedule.training_type} · {activeSchedule.service_year}년차{hasTrainingRounds(activeSchedule.training_type) ? ` · ${activeSchedule.training_round}차` : ''}</strong>{hasTrainingRounds(activeSchedule.training_type) && <span>선택한 차수와 대상자의 현재 차수가 일치하는 경우에만 부과할 수 있습니다.</span>}<span>훈련 대상 {cohort.length}명</span><span>목록 선택 가능 {cohort.length}명</span><span>부과 가능 {assignableCount}명</span><span>이미 부과 {assignedIds.size}명</span></div>}
     {activeScheduleId && <nav className="training-assignment-groups" aria-label="대상자 분류">
       {assignmentGroupOptions.map(option => <button key={option.key} type="button" className={group === option.key ? 'is-active' : ''} aria-pressed={group === option.key} onClick={() => addGroup(option.key)}>{option.label}</button>)}
     </nav>}
@@ -678,7 +679,7 @@ function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialS
       const target = assignmentTargets.get(person.military_number)
       return <label key={person.military_number} title={reason ?? undefined}>
         <input type="checkbox" checked={selected.has(person.military_number)} disabled={!canWrite || busy || rosterLoading || !activeScheduleId} onChange={() => togglePerson(person.military_number)} />
-        <span className="training-military">{person.military_number}</span><strong>{person.name}</strong><small>{person.branch} · {person.rank ?? '-'} · {person.service_year ?? '-'}년차{isTypeIISchedule(activeSchedule?.training_type) && ` · ${target?.training_round ?? 1}차`}{reason && ` · ${reason}`}</small>
+        <span className="training-military">{person.military_number}</span><strong>{person.name}</strong><small>{person.branch} · {person.rank ?? '-'} · {person.service_year ?? '-'}년차{hasTrainingRounds(activeSchedule?.training_type) && ` · ${target?.training_round ?? 1}차`}{reason && ` · ${reason}`}</small>
       </label>
     })}</div>
     {visiblePeople.length === 0 && !rosterLoading && <p className="training-note">{cohort.length === 0 ? '선택한 일정의 훈련종류와 연차에 해당하는 대상자가 없습니다.' : '검색 또는 분류 결과가 없습니다.'}</p>}
@@ -1068,7 +1069,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
             setHistoryPersonId('')
             setError('')
             setMessage('')
-          }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
+          }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
           <label className="training-field training-history-person">대상자<select value={selectedHistoryPersonId} disabled={historyRosterLoading || historyRoster.length === 0} onChange={event => setHistoryPersonId(event.target.value)}>{historyRoster.map(person => <option key={person.military_number} value={person.military_number}>{person.military_number} · {person.name}</option>)}</select></label>
         </div>
         {!selectedSchedule && <p className="training-note">등록된 훈련일정이 없습니다.</p>}
@@ -1081,10 +1082,10 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
       </> : <>
       <header><h2>훈련 결과 명단</h2><button type="button" onClick={() => void downloadCsv()}>CSV 내보내기</button></header>
       <div className="training-toolbar">
-        <label className="training-field">훈련일정<select id="training-result-schedule-select" value={selectedScheduleId} onChange={event => { setScheduleId(event.target.value); setResultsGroup('all'); setResultsBranch(null); setCustomBulkHoursSelected(false); setBulkPresetDay(null); setError(''); setMessage('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{isTypeIISchedule(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
+        <label className="training-field">훈련일정<select id="training-result-schedule-select" value={selectedScheduleId} onChange={event => { setScheduleId(event.target.value); setResultsGroup('all'); setResultsBranch(null); setCustomBulkHoursSelected(false); setBulkPresetDay(null); setError(''); setMessage('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
       </div>
       {!canWrite && <p className="training-note">결과 입력과 확인에는 scheduler 권한이 필요합니다.</p>}
-      {selectedSchedule && <div className="training-session-summary"><strong>{selectedSchedule.title}</strong><span>{selectedSchedule.service_year}년차{isTypeIISchedule(selectedSchedule.training_type) ? ' · 개인별 차수 자동' : ''} · {roster.length}명</span><span>완료 {roster.filter(row => row.result_status !== '결과 미입력' && row.attendance_status !== 'scheduled').length} · 결과 미입력 {worklists.missing_results.filter(row => row.schedule_title === selectedSchedule.title).length}</span>{selectedSchedule.demo_early_save_enabled && <span className="training-demo-save-state">DEMO 조기 저장 1회 가능</span>}{selectedSchedule.demo_early_save_used && <span className="training-demo-save-state is-used">DEMO 조기 저장 사용 완료</span>}</div>}
+      {selectedSchedule && <div className="training-session-summary"><strong>{selectedSchedule.title}</strong><span>{selectedSchedule.service_year}년차{hasTrainingRounds(selectedSchedule.training_type) ? ` · ${selectedSchedule.training_round}차` : ''} · {roster.length}명</span><span>완료 {roster.filter(row => row.result_status !== '결과 미입력' && row.attendance_status !== 'scheduled').length} · 결과 미입력 {worklists.missing_results.filter(row => row.schedule_title === selectedSchedule.title).length}</span>{selectedSchedule.demo_early_save_enabled && <span className="training-demo-save-state">DEMO 조기 저장 1회 가능</span>}{selectedSchedule.demo_early_save_used && <span className="training-demo-save-state is-used">DEMO 조기 저장 사용 완료</span>}</div>}
       {roster.length > 0 && <>
         <nav className="training-assignment-groups" aria-label="결과 명단 분류">
           {([
@@ -1122,7 +1123,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
           </label>
           <button type="button" onClick={applyBulk} disabled={!canWrite || !roster.some(row => row.selected)}>선택 행에 적용</button>
         </div>
-        {visibleRoster.length === 0 ? <p className="training-note">선택한 분류에 해당하는 명단이 없습니다.</p> : <div className="training-table-wrap"><table className="training-result-table"><thead><tr><th></th><th>군번</th><th>성명</th>{isTypeIISchedule(selectedSchedule?.training_type) && <th>차수</th>}<th>현재 결과</th><th>결과 입력</th><th>인정시간</th><th>시간 초과 허용</th><th>메모</th><th>불참 정정 사유</th></tr></thead><tbody>{visibleRoster.map(row => {
+        {visibleRoster.length === 0 ? <p className="training-note">선택한 분류에 해당하는 명단이 없습니다.</p> : <div className="training-table-wrap"><table className="training-result-table"><thead><tr><th></th><th>군번</th><th>성명</th>{hasTrainingRounds(selectedSchedule?.training_type) && <th>차수</th>}<th>현재 결과</th><th>결과 입력</th><th>인정시간</th><th>시간 초과 허용</th><th>메모</th><th>불참 정정 사유</th></tr></thead><tbody>{visibleRoster.map(row => {
           const typeIIAuto = isTypeIISchedule(selectedSchedule?.training_type) && ['이수', '참석'].includes(row.result)
           const typeIIAutoHours = typeIIAuto ? resolveTrainingHours({
             isTypeII: true,
@@ -1156,7 +1157,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
             || (typeIIAuto && row.hours < eventHours)
           return <tr key={row.education_id}>
           <td><input aria-label={`${row.name} 선택`} type="checkbox" checked={row.selected} disabled={!canWrite || reviewing || busy} onChange={event => setRoster(current => current.map(item => item.education_id === row.education_id ? { ...item, selected: event.target.checked } : item))} /></td>
-          <td className="training-military">{row.military_number}</td><td>{row.name}</td>{isTypeIISchedule(selectedSchedule?.training_type) && <td>{row.training_round}차</td>}<td>{row.result_status}</td>
+          <td className="training-military">{row.military_number}</td><td>{row.name}</td>{hasTrainingRounds(selectedSchedule?.training_type) && <td>{row.training_round}차</td>}<td>{row.result_status}</td>
           <td><select aria-label={`${row.name} 결과`} value={row.result} disabled={!canWrite || reviewing || busy} onChange={event => { const result = event.target.value; updateRow(row.education_id, { result, hours: hoursForResult(row, result, row.hours) }) }}><option value="">결과 선택</option>{states.map(state => <option key={state}>{state}</option>)}</select></td>
           <td><input aria-label={`${row.name} 인정시간`} type="number" min={COUNTED_RESULT_STATES.has(row.result) ? 1 : 0} max={eventHours} value={row.hours} disabled={!canWrite || reviewing || busy || ZERO_HOUR_STATES.has(row.result)} onChange={event => updateRow(row.education_id, { hours: Number(event.target.value) })} /><small className={`training-row-hours-note${hoursHintWarning ? ' is-warning' : ''}`}>{hoursHint}</small></td>
           <td><label className="training-override"><input type="checkbox" checked={row.override} disabled={!canWrite || reviewing || busy} onChange={event => updateRow(row.education_id, { override: event.target.checked })} />허용</label>{row.override && <input aria-label={`${row.name} 초과 사유`} value={row.override_reason} disabled={!canWrite || reviewing || busy} onChange={event => updateRow(row.education_id, { override_reason: event.target.value })} />}</td>
@@ -1179,20 +1180,20 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
 
 function PersonHistoryPanel({ history }: { history: PersonHistory }) {
   const [roundFilter, setRoundFilter] = useState<'all' | '1' | '2' | '3'>('all')
-  const hasTypeIIRoundRecords = history.records.some(record => isTypeIISchedule(record.training_type))
+  const hasRoundRecords = history.records.some(record => hasTrainingRounds(record.training_type))
   const visibleRecords = roundFilter === 'all'
     ? history.records
-    : history.records.filter(record => isTypeIISchedule(record.training_type) && String(record.training_round) === roundFilter)
+    : history.records.filter(record => hasTrainingRounds(record.training_type) && String(record.training_round) === roundFilter)
 
   return <div className="training-history-panel">
     <header><h2>{history.name}</h2><span className="training-military">{history.military_number}</span></header>
     <div className="training-table-wrap"><table><thead><tr><th>연차</th><th>필요</th><th>인정</th><th>잔여</th><th>고발</th></tr></thead><tbody>{history.years.map(year => <tr key={year.service_year}><td>{year.service_year}년차</td><td>{year.required_hours}시간</td><td>{year.counted_hours}시간</td><td>{year.remaining_hours}시간</td><td>{year.prosecution_status ?? '-'}</td></tr>)}</tbody></table></div>
     <div className="training-toolbar">
       <h3>차수별 결과와 감사 이력</h3>
-      {hasTypeIIRoundRecords && <label className="training-field">동원훈련Ⅱ형 차수<select value={roundFilter} onChange={event => setRoundFilter(event.target.value as typeof roundFilter)}><option value="all">전체 차수</option><option value="1">1차</option><option value="2">2차</option><option value="3">3차</option></select></label>}
+      {hasRoundRecords && <label className="training-field">훈련 차수<select value={roundFilter} onChange={event => setRoundFilter(event.target.value as typeof roundFilter)}><option value="all">전체 차수</option><option value="1">1차</option><option value="2">2차</option><option value="3">3차</option></select></label>}
     </div>
     {visibleRecords.length === 0 ? <p className="training-note">선택한 차수의 훈련 이력이 없습니다.</p> : <div className="training-table-wrap"><table><thead><tr><th>연차</th><th>종류</th><th>차수</th><th>결과</th><th>인정시간</th><th>감사</th></tr></thead><tbody>{visibleRecords.map(record => <tr key={record.education_id}>
-      <td>{record.service_year}년차</td><td>{record.training_type}</td><td>{isTypeIISchedule(record.training_type) ? `${record.training_round}차` : '—'}</td><td>{record.attendance_status}</td><td>{record.counted_hours}/{record.training_hours}시간</td>
+      <td>{record.service_year}년차</td><td>{record.training_type}</td><td>{hasTrainingRounds(record.training_type) ? `${record.training_round}차` : '—'}</td><td>{record.attendance_status}</td><td>{record.counted_hours}/{record.training_hours}시간</td>
       <td><details><summary>{record.audit.length}건</summary>{record.audit.map((audit, index) => <p key={`${audit.created_at}-${index}`}>{audit.created_at} · {audit.actor} · {audit.action}</p>)}</details></td>
     </tr>)}</tbody></table></div>}
   </div>

@@ -38,9 +38,10 @@ ROUND_SCHEDULED = {"훈련 예정", "scheduled"}
 EARLY_DISMISSAL_COUNTS_HOURS = os.getenv(
     "EARLY_DISMISSAL_COUNTS_HOURS", "true"
 ).lower() in {"1", "true", "yes"}
-# Policy defaults are unverified; confirm them against current authoritative guidance.
+# A generic early-dismissal status does not establish missing evidence or forced
+# dismissal (Training Directive, Article 18(2)(3)); keep its round by default.
 EARLY_DISMISSAL_ADVANCES_ROUND = os.getenv(
-    "EARLY_DISMISSAL_ADVANCES_ROUND", "true"
+    "EARLY_DISMISSAL_ADVANCES_ROUND", "false"
 ).lower() in {"1", "true", "yes"}
 SMALL_REMAINDER_REVIEW_HOURS = int(os.getenv("SMALL_REMAINDER_REVIEW_HOURS", "8"))
 if SMALL_REMAINDER_REVIEW_HOURS < 0:
@@ -588,10 +589,18 @@ def training_round_sequence_error(
     if training_round is not None and attendance_status is not None:
         attempts.append((None, training_round, attendance_status, training_hours, attempt_confirmed, False))
 
+    persisted_rounds = {row[1] for row in attempts if row[0] is not None}
     rounds: dict[int, tuple[int | None, str, int, bool, bool]] = {}
     for record_id, round_number, status, hours, confirmed, approved_deferral in attempts:
         if round_number in rounds:
-            return f"{training_type_key} {round_number}차 기록이 이미 있습니다. 기존 기록을 수정하세요."
+            _, previous_status, _, previous_confirmed, previous_deferral = rounds[round_number]
+            repeat_allowed = (
+                previous_deferral or previous_status in ROUND_POSTPONED | ROUND_HOLD
+                or (previous_status == "조기퇴소" and not EARLY_DISMISSAL_ADVANCES_ROUND)
+                or (round_number == 3 and previous_status in UNEXCUSED_ABSENCE and previous_confirmed)
+            )
+            if not repeat_allowed:
+                return f"{training_type_key} {round_number}차 기록이 이미 있습니다. 기존 기록을 수정하세요."
         rounds[round_number] = (record_id, status, hours, confirmed, approved_deferral)
 
     if training_type_key in TYPE_I_TRAINING_NAMES and any(round_number != 1 for round_number in rounds):
@@ -604,23 +613,24 @@ def training_round_sequence_error(
                 continue
             previous = rounds.get(round_number - 1)
             if previous is None:
+                if round_number in persisted_rounds:
+                    continue
                 return f"{round_number}차 전에 {round_number - 1}차 기록이 필요합니다."
             _, previous_status, previous_hours, confirmed, approved_deferral = previous
-            if (
-                previous_status in UNEXCUSED_ABSENCE and confirmed
-            ) or approved_deferral:
+            if previous_status in UNEXCUSED_ABSENCE and confirmed and not approved_deferral:
                 continue
             if training_round_satisfied(previous_status, previous_hours, required_hours):
                 return f"{round_number - 1}차 훈련이 이미 충족되어 {round_number}차 기록은 등록할 수 없습니다."
             if (
                 EARLY_DISMISSAL_ADVANCES_ROUND
+                and not approved_deferral
                 and previous_status == "조기퇴소"
                 and 0 < previous_hours < (required_hours or 0)
             ):
                 continue
             return (
-                f"{round_number}차는 {round_number - 1}차 무단불참, 연기 또는 "
-                "미이수 조기퇴소 후에만 등록할 수 있습니다."
+                f"{round_number}차는 {round_number - 1}차의 확정된 무단불참 등 "
+                "차수 증가 사유가 있어야 등록할 수 있습니다. 연기는 같은 차수로 다시 부과하세요."
             )
     return None
 
@@ -640,8 +650,8 @@ def training_round_escalated(
         _normalized_training_type(record.training_type) not in TYPE_I_TRAINING_NAMES
         and record.training_round < 3
         and (
-            (record.attendance_status in UNEXCUSED_ABSENCE and bool(record.confirmed_by))
-            or record.id in approved_deferral_record_ids
+            record.attendance_status in UNEXCUSED_ABSENCE and bool(record.confirmed_by)
+            and record.id not in approved_deferral_record_ids
         )
         for record in year_records
     ):
@@ -662,60 +672,11 @@ def training_round_escalated(
                 in UNEXCUSED_ABSENCE
                 and bool(latest_by_round[(training_type, round_number - 1)].confirmed_by)
             )
-            or latest_by_round[(training_type, round_number - 1)].id in approved_deferral_record_ids
+            and latest_by_round[(training_type, round_number - 1)].id not in approved_deferral_record_ids
         )
         for training_type, round_number in latest_by_round
         if round_number >= 2
     )
-
-
-def _other_training_failure_reason(
-    year_records: list[Education],
-    person: Person,
-    service_year: int,
-    mobilization_status: str | None,
-    officer_type_ii_makeup: bool,
-) -> str | None:
-    """Retain the existing third-round rule for non-mobilization training."""
-    latest_by_round: dict[tuple[str, int], Education] = {}
-    for record in year_records:
-        if _normalized_training_type(record.training_type) in TYPE_I_TRAINING_NAMES | TYPE_II_TRAINING_NAMES:
-            continue
-        key = (_normalized_training_type(record.training_type), record.training_round)
-        existing = latest_by_round.get(key)
-        if existing is None or record.id > existing.id:
-            latest_by_round[key] = record
-
-    for (training_type, training_round), latest in latest_by_round.items():
-        if (
-            training_round != 3
-            or latest.attendance_status not in UNEXCUSED_ABSENCE
-            or not latest.confirmed_by
-        ):
-            continue
-        round_hours = sum(
-            record.training_hours
-            for record in year_records
-            if _normalized_training_type(record.training_type) == training_type
-            and record.training_round == training_round
-            and record.attendance_status in ATTENDANCE_HOURS_REQUIRED
-        )
-        required_hours = training_record_required_hours(
-            latest.training_type,
-            service_year,
-            mobilization_status,
-            person.branch,
-            person.rank,
-            person.position,
-            officer_type_ii_makeup,
-        )
-        round_satisfied = (
-            round_hours >= required_hours if required_hours is not None
-            else round_hours > 0
-        )
-        if not round_satisfied:
-            return f"{latest.training_type} 3차 무단불참"
-    return None
 
 
 def _attendance_order(record: Education) -> tuple:
@@ -736,6 +697,7 @@ def _converted_type_i_requirement(
             or not obligation_year_is_closed(year, _base_date(person), person.service_year or 0, today)):
         return 0
     rows = [row for row in records if row.education_year == year
+            and row.source_kind != "estimated"
             and _normalized_training_type(row.training_type) == "동원훈련Ⅰ형"]
     if not any(_approved_for_record(approved, row, "delay") for row in rows):
         return 0
@@ -756,18 +718,21 @@ def assess_training_absences(
     mobilization_by_year: dict[int, str | None] | None = None,
     approved_postponements: list[Postponement] | None = None,
 ) -> AbsenceAssessment:
-    """Keep absence incidents independent of hour balances and calendar boundaries.
+    """Assess each confirmed absence against its assigned training round.
 
-    Type II counters reset only after that type's accrued hour obligation is fully
-    completed. A reached prosecution threshold remains an incident even after
-    later completion; correcting/excusing the source records rebuilds the result.
+    Article 18(4) of the Training Directive uses Type I nonattendance and
+    third-round nonattendance for Type II/basic/local training, not a lifetime
+    absence threshold. Later completion does not erase an earlier incident.
     """
     today = today or _today_korea()
-    excluded_record_ids = excluded_record_ids or set()
+    excluded_record_ids = set(excluded_record_ids or ())
+    approved_postponements = [item for item in approved_postponements or []
+        if item.status == "approved"
+        and item.type in {"delay", "연기", "hold", "보류", "법규보류", "방침보류"}]
+    if approved_postponements:
+        excluded_record_ids.update(_matching_excusal_record_ids(records, approved_postponements))
     last_session_days = last_session_days or {}
     mobilization_by_year = mobilization_by_year or {}
-    approved_postponements = approved_postponements or []
-    observed = []
     latest_schedule_records = {}
     for record in records:
         if record.schedule_id is not None:
@@ -775,6 +740,7 @@ def assess_training_absences(
             previous = latest_schedule_records.get(key)
             if previous is None or (record.id or 0) > (previous.id or 0):
                 latest_schedule_records[key] = record
+    observed = []
     for record in records:
         last_day = last_session_days.get(record.id, record.scheduled_date)
         if (record.id in excluded_record_ids or record.source_kind == "estimated"
@@ -785,90 +751,67 @@ def assess_training_absences(
         observed.append(record)
     observed.sort(key=_attendance_order)
     assessment = AbsenceAssessment()
-    type_ii = "동원훈련Ⅱ형"
-    type_i = "동원훈련Ⅰ형"
-    typed = {}
-    for record in observed:
-        typed.setdefault((record.education_year, _normalized_training_type(record.training_type)), []).append(record)
-    by_year = {year: rows for (year, kind), rows in typed.items() if kind == type_ii}
-    last_year = max([person.service_year or 0, *by_year.keys()], default=0)
-    requirements = {}
-    debt = 0
-    for year in range(1, last_year + 1):
+    planned_requirements: dict[tuple[int, str], int] = {}
+    for year in range(1, max([record.education_year for record in records], default=0) + 1):
         status = mobilization_by_year.get(year, person.mobilization_status)
-        rows = by_year.get(year, [])
-        makeup = is_officer_reservist(person.rank) and (debt > 0 or sum(
-            row.attendance_status in UNEXCUSED_ABSENCE and bool((row.confirmed_by or "").strip())
-            for row in rows
-        ) >= 2)
-        converted = _converted_type_i_requirement(person, year, records, approved_postponements, status, today)
-        required = type_ii_training_hours(person.branch, person.rank, makeup) if training_plan_has_type(
-            type_ii, year, status, person.branch, person.rank, person.position,
-        ) else 0
-        required += converted
-        requirements[year] = required
-        credited = sum(row.training_hours or 0 for row in rows if row.attendance_status in ATTENDANCE_HOURS_REQUIRED)
-        debt = max(debt + required - credited, 0)
-
-    # education_year denotes the obligation; training_year/scheduled_date denotes
-    # when training actually happened. Imported old obligations may be completed later.
-    calendar_offsets = [record.training_year - record.education_year for record in observed if record.training_year]
-    calendar_base = min(calendar_offsets) if calendar_offsets else None
-    remaining_by_year = dict(requirements)
-    chain: list[int] = []
-    type_i_count = 0
+        for item in training_plan(year, status, person.branch, person.rank, person.position):
+            kind = _normalized_training_type(str(item["name"]))
+            planned_requirements[(year, kind)] = int(item["hours"])
+    prior_absences: dict[tuple[int, str], list[int]] = {}
+    completed_hours: dict[tuple[int, str], int] = {}
     for record in observed:
         kind = _normalized_training_type(record.training_type)
-        confirmed_absence = record.attendance_status in UNEXCUSED_ABSENCE and bool((record.confirmed_by or "").strip())
-        if kind == type_i and confirmed_absence:
-            type_i_count += 1
-            assessment.record_counts[record.id] = type_i_count
-            assessment.triggers.append({"record_id": record.id, "service_year": record.education_year,
-                "training_type": kind, "reason": "동원훈련Ⅰ형 무단불참", "evidence_record_ids": [record.id]})
-        elif kind == type_ii:
-            if confirmed_absence:
-                chain.append(record.id)
-                assessment.record_counts[record.id] = len(chain)
-                if len(chain) == 3:
-                    assessment.triggers.append({"record_id": record.id, "service_year": record.education_year,
-                        "training_type": kind, "reason": "동원훈련Ⅱ형 무단불참 3회", "evidence_record_ids": list(chain)})
-            elif record.attendance_status in ATTENDANCE_HOURS_REQUIRED:
-                hours = record.training_hours or 0
-                # An excess from an old year can repay older debt, but cannot
-                # pre-complete a future year's obligation.
-                repayment_years = [record.education_year, *sorted(
-                    year for year in remaining_by_year if year < record.education_year
-                )]
-                for year in repayment_years:
-                    paid = min(hours, remaining_by_year.get(year, 0))
-                    remaining_by_year[year] = remaining_by_year.get(year, 0) - paid
-                    hours -= paid
-                calendar_year = record.scheduled_date.year if record.scheduled_date else record.training_year
-                through_year = max(record.education_year, calendar_year - calendar_base) if calendar_year and calendar_base is not None else record.education_year
-                required = sum(hours for year, hours in requirements.items() if year <= through_year)
-                outstanding = sum(hours for year, hours in remaining_by_year.items() if year <= through_year)
-                if required > 0 and outstanding == 0:
-                    chain = []
-        assessment.counts_by_year[record.education_year] = {type_i: type_i_count, type_ii: len(chain)}
-
-    # Other training types retain their existing per-round rule. Their records
-    # never add to or reset the Type II absence counter.
-    for (year, kind), rows in typed.items():
-        if kind in {type_i, type_ii}:
+        key = (record.education_year, kind)
+        counted = completed_hours.get(key, 0)
+        required = training_record_required_hours(
+            kind, record.education_year,
+            mobilization_by_year.get(record.education_year, person.mobilization_status),
+            person.branch, person.rank, person.position,
+            is_officer_reservist(person.rank) and len(prior_absences.get(key, ())) >= 2,
+        )
+        if record.attendance_status in ATTENDANCE_HOURS_REQUIRED:
+            completed_hours[key] = counted + (record.training_hours or 0)
             continue
-        reason = _other_training_failure_reason(rows, person, year,
-                                              mobilization_by_year.get(year, person.mobilization_status), False)
-        if reason:
-            cause = max((row for row in rows if row.training_round == 3), key=lambda row: row.id)
-            evidence = [row.id for row in rows if row.attendance_status in UNEXCUSED_ABSENCE
-                        and bool((row.confirmed_by or "").strip()) and _attendance_order(row) <= _attendance_order(cause)]
-            assessment.triggers.append({"record_id": cause.id, "service_year": year,
-                "training_type": kind, "reason": reason, "evidence_record_ids": evidence})
-    order_by_id = {record.id: index for index, record in enumerate(observed)}
-    assessment.triggers.sort(key=lambda item: order_by_id[item["record_id"]])
-    previous_counts = {type_i: 0, type_ii: 0}
-    for year in range(1, last_year + 1):
-        previous_counts = assessment.counts_by_year.setdefault(year, dict(previous_counts))
+        confirmed_absence = (
+            record.attendance_status in UNEXCUSED_ABSENCE
+            and bool((record.confirmed_by or "").strip())
+        )
+        if not confirmed_absence:
+            continue
+        # An erroneous extra summons after completion cannot establish absence
+        # from an outstanding obligation. Completion after an incident keeps it.
+        if required is not None and required > 0 and counted >= required:
+            remaining = 0
+            earlier_records = [row for row in records if _attendance_order(row) <= _attendance_order(record)]
+            for year in range(1, record.education_year + 1):
+                obligation = required if year == record.education_year else planned_requirements.get((year, kind), 0)
+                if kind in TYPE_II_TRAINING_NAMES:
+                    obligation += _converted_type_i_requirement(
+                        person, year, earlier_records, approved_postponements,
+                        mobilization_by_year.get(year, person.mobilization_status), today,
+                    )
+                remaining = max(0, remaining + obligation - completed_hours.get((year, kind), 0))
+            if remaining == 0:
+                continue
+        evidence = prior_absences.setdefault(key, [])
+        evidence.append(record.id)
+        assessment.record_counts[record.id] = len(evidence)
+        assessment.counts_by_year.setdefault(record.education_year, {})[kind] = len(evidence)
+        type_i = kind in TYPE_I_TRAINING_NAMES
+        general_training = (
+            kind in TYPE_II_TRAINING_NAMES
+            or kind in {"기본훈련", "학생예비군"}
+            or kind.startswith("작계훈련")
+        )
+        if not type_i and not (general_training and record.training_round == 3):
+            continue
+        assessment.triggers.append({
+            "record_id": record.id,
+            "service_year": record.education_year,
+            "training_type": kind,
+            "reason": f"{kind} 무단불참" if type_i else f"{kind} 3차 무단불참",
+            "evidence_record_ids": [record.id] if type_i else list(evidence),
+        })
     return assessment
 
 

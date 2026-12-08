@@ -82,8 +82,6 @@ async def download_bundle(complaint: UploadFile = File(...),
             if total > prosecution_attachments.MAX_TOTAL_ATTACHMENT_BYTES:
                 raise HTTPException(413, '첨부자료의 전체 크기는 50 MiB 이하여야 합니다.')
             entries.append((prosecution_attachments.safe_filename(upload.filename), content))
-        if total > prosecution_attachments.MAX_TOTAL_ATTACHMENT_BYTES:
-            raise HTTPException(413, '첨부자료의 전체 크기는 50 MiB 이하여야 합니다.')
     finally:
         for upload in all_uploads:
             await upload.close()

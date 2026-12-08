@@ -99,11 +99,11 @@ def test_current_year_future_training_stays_scheduled_in_saved_projection_and_ro
 
 def test_history_and_roster_use_the_same_cross_year_absence_incident_without_writes(db):
     owner = person(db)
-    records = [Education(person_id=owner.military_number, education_year=year, training_year=2024 + year,
+    records = [Education(person_id=owner.military_number, education_year=1, training_year=year,
                          training_type='동원훈련Ⅱ형', training_round=round_number,
                          attendance_status='무단불참', training_hours=0, confirmed_by='담당자',
-                         scheduled_date=date(2024 + year, month, 1))
-               for year, round_number, month in [(1, 1, 5), (1, 2, 6), (2, 1, 4)]]
+                         scheduled_date=date(year, month, 1))
+               for year, round_number, month in [(2025, 1, 5), (2025, 2, 6), (2026, 3, 4)]]
     db.add_all(records)
     db.flush()
     cause_id = records[-1].id
@@ -114,17 +114,20 @@ def test_history_and_roster_use_the_same_cross_year_absence_incident_without_wri
     data = get_training_hours(owner.military_number, db)
     assert [row['id'] for row in data['records'] if row['prosecution_trigger']] == [cause_id]
     assert list_prosecution_targets(db)[0]['prosecution_absence_count'] == 3
-    assert list_prosecution_targets(db)[0]['target_years'] == [2]
+    assert list_prosecution_targets(db)[0]['target_years'] == [1]
     assert list(db.scalars(select(TrainingYearResult))) == []
     assert not db.new and not db.dirty
 
 
-def test_third_round_number_alone_never_marks_type_two_record_as_prosecutable(db):
+@pytest.mark.parametrize('confirmed', [False, True])
+def test_imported_third_round_is_prosecutable_only_when_absence_is_confirmed(db, confirmed):
     owner = person(db)
     db.add(Education(person_id=owner.military_number, education_year=2, training_year=2026,
                      training_type='동원훈련Ⅱ형', training_round=3, attendance_status='무단불참',
-                     training_hours=0, confirmed_by='담당자', scheduled_date=date(2026, 5, 1)))
+                     training_hours=0, confirmed_by='담당자' if confirmed else None,
+                     scheduled_date=date(2026, 5, 1)))
     db.commit()
     data = get_training_hours(owner.military_number, db)
-    assert all(row['prosecution_trigger'] is False for row in data['records'])
-    assert list_prosecution_targets(db) == []
+    assert len(data['records']) == 1
+    assert data['records'][0]['prosecution_trigger'] is confirmed
+    assert len(list_prosecution_targets(db)) == int(confirmed)

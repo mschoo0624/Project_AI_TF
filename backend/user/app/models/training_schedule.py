@@ -19,6 +19,7 @@ class TrainingSchedule(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
+    location: Mapped[str | None] = mapped_column(String(200), nullable=True)
     training_type: Mapped[str] = mapped_column(String(50), nullable=False)
     training_round: Mapped[int] = mapped_column(Integer, nullable=False)
     service_year: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -67,6 +68,9 @@ class TrainingNotification(Base):
     )
     status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
     issued_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    recipient: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    deliverer: Mapped[str | None] = mapped_column(String(200), nullable=True)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     retries: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive, nullable=False)

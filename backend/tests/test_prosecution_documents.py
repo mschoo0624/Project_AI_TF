@@ -231,6 +231,34 @@ def test_changed_source_rejects_first_save_but_not_completed_request_retry(envir
     assert retried.json() == saved.json()
 
 
+@pytest.mark.parametrize('excluded', [set(), {'number', 'commander', 'complainant_address', 'office_phone', 'mobile_phone'},
+                                     prosecution_defaults.SERVER_OWNED_FIELDS - {'repeat'}, prosecution_defaults.SERVER_OWNED_FIELDS])
+def test_committed_request_retry_before_notice_facts_does_not_change_document(environment, excluded):
+    client, engine, _, payload, _ = environment
+    saved = client.post('/prosecution-documents', json=payload).json()
+    new_keys = {'location', 'delivered_at', 'recipient', 'deliverer', 'absence_reason', 'postponement_approved'}
+    old_snapshot = [{key: value for key, value in item.items() if key not in new_keys}
+                    for item in payload['training_snapshot']]
+    old_payload = {**payload, 'training_snapshot': old_snapshot}
+    content = {
+        'person_id': payload['person_id'],
+        'fields': {key: value for key, value in DraftCreate.model_validate(payload).fields.items() if key not in excluded},
+        'training_record_ids': payload['training_record_ids'], 'training_snapshot': old_snapshot,
+    }
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        row.training_snapshot_json = prosecution_documents._encode(old_snapshot)
+        row.creation_hash = hashlib.sha256(prosecution_documents._encode(content).encode('utf-8')).hexdigest()
+        db.commit()
+    retried = client.post('/prosecution-documents', json=old_payload)
+    assert retried.status_code == 201, retried.text
+    assert retried.json() == {**saved, 'training_snapshot': old_snapshot}
+    changed_snapshot = [{**item, 'recipient': '다른 수령자'} for item in old_snapshot]
+    assert client.post('/prosecution-documents', json={**old_payload, 'training_snapshot': changed_snapshot}).status_code == 409
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 1
+
+
 def test_update_rejects_stale_version_and_preserves_original_training(environment):
     client, engine, _, payload, _ = environment
     saved = client.post('/prosecution-documents', json=payload).json()
@@ -322,7 +350,7 @@ def test_preview_does_not_reserve_number_or_create_counter(environment):
         assert draft_sources(db, db.get(Person, payload['person_id']))['document_defaults']['number'] == '2026-02호'
 
 
-def test_repeat_uses_saved_person_history_and_cannot_be_overridden(environment):
+def test_unconfirmed_repeat_suggestion_uses_history_and_preserves_saved_recommendation(environment):
     client, engine, _, payload, _ = environment
     with Session(engine) as db:
         assert draft_sources(db, db.get(Person, payload['person_id']))['repeat'] == 'first'
@@ -345,6 +373,70 @@ def test_repeat_uses_saved_person_history_and_cannot_be_overridden(environment):
         })
         assert response.status_code == 200
         assert response.json()['fields']['repeat'] == saved['fields']['repeat']
+
+
+@pytest.mark.parametrize('choice', ['first', 'repeat', ''])
+def test_manual_repeat_survives_save_reload_and_update(environment, choice):
+    client, _, _, payload, _ = environment
+    fields = {**payload['fields'], 'repeat': choice, 'repeat_source': 'manual',
+              'repeat_note': '확인한 사건 기록'}
+    response = client.post('/prosecution-documents', json={**payload, 'fields': fields})
+    assert response.status_code == 201, response.text
+    saved = response.json()
+    reopened = client.get('/prosecution-documents/' + saved['id']).json()
+    for key in ('repeat', 'repeat_source', 'repeat_note'):
+        assert reopened['fields'][key] == fields[key]
+    changed_choice = '' if choice else 'first'
+    response = client.put('/prosecution-documents/' + saved['id'], json={
+        'version': saved['version'], 'fields': {**reopened['fields'], 'repeat': changed_choice,
+                                                'repeat_note': '다시 확인'},
+    })
+    assert response.status_code == 200, response.text
+    updated = client.get('/prosecution-documents/' + saved['id']).json()['fields']
+    assert updated['repeat'] == changed_choice and updated['repeat_source'] == 'manual'
+    assert updated['repeat_note'] == '다시 확인'
+    # A changed manual decision is a different request, not an idempotent retry.
+    conflict = client.post('/prosecution-documents', json={**payload, 'fields': {**fields, 'repeat': changed_choice}})
+    assert conflict.status_code == 409
+
+
+@pytest.mark.parametrize('field,value', [('repeat_source', 'invalid'), ('repeat_note', '가' * 1001)])
+def test_review_controls_validate_values(environment, field, value):
+    client, _, _, payload, _ = environment
+    response = client.post('/prosecution-documents', json={**payload, 'fields': {**payload['fields'], field: value}})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize('old_value', ['', 'confirmed'])
+def test_removed_receipt_control_does_not_break_saved_document_reopen_and_edit(environment, monkeypatch, old_value):
+    client, engine, _, payload, _ = environment
+    saved = client.post('/prosecution-documents', json=payload).json()
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        stored_fields = {**saved['fields'], 'notice_received': old_value}
+        row.fields_json = prosecution_documents._encode(stored_fields)
+        db.commit()
+        original_json = row.fields_json
+    reopened = client.get('/prosecution-documents/' + saved['id']).json()
+    assert reopened == saved
+    with Session(engine) as db:
+        assert db.get(ProsecutionDocument, saved['id']).fields_json == original_json
+    rendered = []
+    def render(fields):
+        rendered.append(fields)
+        return b'%PDF-test'
+    monkeypatch.setattr('user.app.api.prosecution_documents.render_document', render)
+    assert client.post('/prosecution-documents/preview', json={'fields': reopened['fields']}).status_code == 200
+    assert client.get('/prosecution-documents/' + saved['id'] + '/pdf').status_code == 200
+    assert all(fields == saved['fields'] for fields in rendered)
+    updated = client.put('/prosecution-documents/' + saved['id'], json={
+        'version': reopened['version'], 'fields': {**reopened['fields'], 'repeat_note': '수정 비고'},
+    })
+    assert updated.status_code == 200, updated.text
+    assert 'notice_received' not in updated.json()['fields']
+    with Session(engine) as db:
+        fields = json.loads(db.get(ProsecutionDocument, saved['id']).fields_json)
+        assert 'notice_received' not in fields and fields['repeat_note'] == '수정 비고'
 
 
 def test_repeat_matches_military_number_across_units_not_name(environment):

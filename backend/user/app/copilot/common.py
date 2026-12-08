@@ -35,7 +35,8 @@ class Tool:
 	description: str  # 한국어 한 문장: 언제 쓰는지
 	args_model: type[BaseModel]
 	kind: Literal["조회", "제안"]
-	run: Callable[[Session, BaseModel], ToolResult]
+	run: Callable[..., ToolResult]
+	uses_actor: bool = False
 
 
 def josa(word: str, with_final: str, without_final: str) -> str:

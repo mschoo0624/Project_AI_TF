@@ -42,6 +42,23 @@ def main_db_path() -> Path:
     return Path(engine.url.database)
 
 
+def ensure_training_complaint_columns(connection: Connection) -> None:
+    """Add recorded complaint facts without inferring values for existing rows."""
+    additions = {
+        "training_schedule": {"location": "VARCHAR(200)"},
+        "training_notification": {
+            "delivered_at": "DATETIME", "recipient": "VARCHAR(200)",
+            "deliverer": "VARCHAR(200)",
+        },
+        "education": {"absence_reason": "TEXT"},
+    }
+    for table, columns in additions.items():
+        existing = {column["name"] for column in inspect(connection).get_columns(table)}
+        for name, column_type in columns.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}"))
+
+
 def ensure_prosecution_document_schema(bind: Engine) -> None:
     """Allow unlinked drafts while preserving saved documents and child records.
 
@@ -132,6 +149,7 @@ def init_db() -> None:
     travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
     with engine.begin() as connection:
         ensure_person_detail_columns(connection)
+        ensure_training_complaint_columns(connection)
         from user.app.services.prosecution_defaults import seed_unit_settings
         seed_unit_settings(connection)
         if "departure_date" in travel_columns:

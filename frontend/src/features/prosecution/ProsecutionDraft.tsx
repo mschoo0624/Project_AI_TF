@@ -50,21 +50,26 @@ export default function ProsecutionDraft({ draft, active, onShowTargets }: { dra
           <legend>{group.title}</legend>
           <div className="prosecution-fields">{group.fields.map(([key, label]) => <label key={key}>{label}
             <input value={form[key] ?? ''} readOnly={isLinkedField(key, draft.mode === 'manual')} maxLength={fieldMaxLength(key)}
-              placeholder="확인 후 입력" inputMode={key === 'birth_digits' ? 'numeric' : undefined}
+              inputMode={key === 'birth_digits' ? 'numeric' : undefined}
               onChange={event => draft.changeField(key, event.target.value)} />
             {key === 'number' && generated && !saved && <small className="prosecution-field-hint">연도별 순번 · 저장 시 확정</small>}
           </label>)}</div>
         </fieldset>)}
         {textFields.map(([key, label]) => <label key={key}>{label}
           <textarea disabled={!generated || saving || draft.opening || (draft.mode === 'linked' && !saved && loading)} rows={5} maxLength={fieldMaxLength(key)} value={form[key]}
-            placeholder={key === 'evidence' ? '실제로 확보한 자료만 기재: 소집통지서 수령증, 예비군편성카드 사본 등' : ''}
             onChange={event => draft.changeField(key, event.target.value)} />
         </label>)}
-        <label>7. 관련 사건의 초범 또는 재범 여부
-          <select disabled value={form.repeat}>
-            <option value="">미확인</option><option value="first">초범</option><option value="repeat">재범</option>
-          </select>
-        </label>
+        <fieldset disabled={!generated || saving || draft.opening || (draft.mode === 'linked' && !saved && loading)}>
+          <legend>7. 관련 사건의 초범 또는 재범 여부</legend>
+          <div className="prosecution-repeat-options">
+            {[['first', '초범'], ['repeat', '재범']].map(([value, label]) => <label className="prosecution-confirmation-choice" key={value}>
+              <input type="radio" name="prosecution-repeat" checked={form.repeat === value} onChange={() => draft.changeField('repeat', value)} />{label}
+            </label>)}
+          </div>
+          <p className="prosecution-field-hint">{form.repeat_source === 'manual' ? '담당자 선택' : '저장된 고발장 이력에 따른 추천'} · 실제 사건 이력을 확인하여 수정할 수 있습니다.</p>
+          <label>비고<textarea rows={2} maxLength={fieldMaxLength('repeat_note')} value={form.repeat_note ?? ''}
+            onChange={event => draft.changeField('repeat_note', event.target.value)} /></label>
+        </fieldset>
         <p>원본 양식의 모든 항목을 확인하세요. 정보가 없는 항목은 출력물에서 빈칸으로 남습니다. 서명·관인은 자동 생성하지 않습니다.</p>
       </section>
       {active && <ProsecutionPreview key={draft.previewSession} draft={draft} />}

@@ -290,7 +290,7 @@ def test_estimated_hours_print_no_synthetic_details_and_suppress_annual_duplicat
 def test_training_period_uses_type_and_full_schedule_dates(db, training_type, days, status, display):
     saved = person(db, service_year=1)
     schedule = models.TrainingSchedule(
-        title='가상 다일 훈련', training_type=training_type, training_round=1,
+        title='가상 다일 훈련', location='가상 예비군훈련장', training_type=training_type, training_round=1,
         service_year=1, sessions=[
             models.TrainingSession(day_number=index + 1, session_date=date(2026, 5, day), credited_hours=8)
             for index, day in enumerate(days)
@@ -305,6 +305,7 @@ def test_training_period_uses_type_and_full_schedule_dates(db, training_type, da
     rows = build_card(db, saved, today=TODAY).years[0].records
     assert len(rows) == 1
     assert rows[0].dates == display
+    assert rows[0].location == '가상 예비군훈련장'
     planned = len(days) * 8
     assert rows[0].planned_hours == (str(planned) if planned else '')
     assert rows[0].completed_hours == str(hours)

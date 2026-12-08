@@ -73,12 +73,12 @@ class Turn:
 
 
 @router.post("/chat", response_model=ChatResponse)
-def chat(payload: ChatRequest, db: Session = Depends(get_db)) -> ChatResponse:
+def chat(payload: ChatRequest, db: Session = Depends(get_db), actor: User = Depends(get_current_user)) -> ChatResponse:
 	"""Answer, then save the question and answer to the conversation. Saving never blocks the answer."""
 	trace_id = uuid.uuid4().hex[:12]
 	started = time.perf_counter()
 	try:
-		turn = _answer(payload, db, trace_id)
+		turn = _answer(payload, db, trace_id, actor if isinstance(actor, User) else None)
 	except Exception:
 		db.rollback()
 		_save(db, payload, Turn(ChatResponse(message="처리 중 오류가 났어요.", routed_by="none", trace_id=trace_id), "error"), started)
@@ -96,7 +96,7 @@ def _save(db: Session, payload: ChatRequest, turn: Turn, started: float) -> None
 		logger.exception("Copilot 대화를 저장하지 못했습니다 (trace_id=%s)", turn.response.trace_id)
 
 
-def _answer(payload: ChatRequest, db: Session, trace_id: str) -> Turn:
+def _answer(payload: ChatRequest, db: Session, trace_id: str, actor: User | None = None) -> Turn:
 	if HELP_RE.search(payload.message):
 		return Turn(ChatResponse(message=HELP, routed_by="rule", trace_id=trace_id), "answered")
 	# 같은 대화의 후속 질문("그럼 2소대는?")이면 앞 조회의 조건을 이어받는다.
@@ -202,7 +202,8 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str) -> Turn:
 			), "asked_back", args)
 		args = _export_target(args, context.label, context.ids)
 		used_context = True
-	result = TOOLS[name].run(db, args)
+	tool = TOOLS[name]
+	result = tool.run(db, args, actor=actor) if tool.uses_actor else tool.run(db, args)
 	return Turn(ChatResponse(
 		message=result.message,
 		ui_actions=result.ui_actions,
