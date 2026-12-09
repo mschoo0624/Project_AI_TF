@@ -18,8 +18,8 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.assignment import (
-    FormationGroup, POSITION_SPECIALTIES, _audit_assignment, begin_assignment_write_lock, classify_person_specialty,
-    formation_group, personnel_category, rank_candidates_for_position,
+    _audit_assignment, begin_assignment_write_lock, classify_person_specialty,
+    formation_group, ordered_squad_nodes, personnel_category, rank_formation_candidates,
 )
 from user.app.services.audit import record_change
 from user.app.services.formation_designation import designate_for_assignment, restore_on_release
@@ -350,8 +350,8 @@ def plan_vacancies(db: Session, selected_id: int,
     nodes = _nodes(db)
     selected = _get(nodes, selected_id)
     root = _root_node(nodes, selected_id)
-    target_squads = [node for node in [selected, *_descendants(nodes, selected_id)]
-                     if node.kind == "squad" and node.squad_id is not None]
+    target_ids = {node.id for node in [selected, *_descendants(nodes, selected_id)]}
+    target_squads = [node for node in ordered_squad_nodes(db) if node.id in target_ids]
     if not target_squads:
         raise ValueError("선택한 단위에 분대가 없습니다. 분대를 추가하세요.")
 
@@ -361,7 +361,6 @@ def plan_vacancies(db: Session, selected_id: int,
         if person.squad_id is not None:
             squad_members.setdefault(person.squad_id, []).append(person)
 
-    position_order = {position: index for index, position in enumerate(POSITION_SPECIALTIES)}
     pool = members if people is None else people
     unassigned = [person for person in pool if person.squad_id is None]
     from user.app.services.person_status import assignment_blockers
@@ -372,11 +371,7 @@ def plan_vacancies(db: Session, selected_id: int,
     ]
     blockers = assignment_blockers(db, in_unit)
     available, _, excluded_by_reason = _candidate_pool(root.name, unassigned, blockers)
-    ordered: list[Person] = []
-    for position in sorted({person.position or "" for person in available},
-                           key=lambda p: (position_order.get(p, len(position_order)), p)):
-        ordered.extend(candidate.person for candidate in rank_candidates_for_position(
-            [person for person in available if (person.position or "") == position], position))
+    ordered = [candidate.person for candidate in rank_formation_candidates(available)]
 
     used: set[str] = set()
     planned: list[tuple[Person, int]] = []

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -129,6 +130,113 @@ FormationGroup = tuple[str, str, str | None, str | None]
 def formation_group(person: Person) -> FormationGroup:
 	branch_group = "해군·해병대" if person.branch in {"해군", "해병대"} else person.branch
 	return branch_group, personnel_category(person.rank), person.position, formation_year_band(person.service_year, person.rank)
+
+
+def formation_group_mismatch(left: FormationGroup, right: FormationGroup) -> str | None:
+	"""Explain the first shared formation-group rule that differs."""
+	if left[0] != right[0]:
+		return "군별 불일치"
+	if left[1] != right[1]:
+		return "인원 구분 불일치"
+	if left[2] != right[2]:
+		return "직책 불일치"
+	if left[3] != right[3]:
+		return "연차 구간 불일치"
+	return None
+
+
+def _natural_name_key(name: str) -> tuple[tuple[int, int | str], ...]:
+	normalized = unicodedata.normalize("NFC", name.strip()).casefold()
+	return tuple((0, int(part)) if part.isdigit() else (1, part)
+	             for part in re.split(r"(\d+)", normalized) if part)
+
+
+def ordered_squad_nodes(db: Session) -> list[OrganizationNode]:
+	"""Return squads in explicit tree order, never database/node-ID order."""
+	nodes = list(db.scalars(select(OrganizationNode)).all())
+	by_id = {node.id: node for node in nodes}
+
+	def path_key(node: OrganizationNode) -> tuple[tuple[int, tuple[tuple[int, int | str], ...]], ...]:
+		path: list[OrganizationNode] = []
+		current: OrganizationNode | None = node
+		seen: set[int] = set()
+		while current is not None:
+			if current.id in seen:
+				raise ValueError("편제 트리에 순환 참조가 있습니다.")
+			seen.add(current.id)
+			path.append(current)
+			current = by_id.get(current.parent_id) if current.parent_id is not None else None
+		kind_order = {"root": 0, "company": 1, "platoon": 2, "squad": 3}
+		return tuple((kind_order.get(part.kind, 4), _natural_name_key(part.name))
+		             for part in reversed(path))
+
+	squad_nodes = [node for node in nodes if node.kind == "squad" and node.squad_id is not None]
+	return sorted(squad_nodes, key=path_key)
+
+
+def rank_formation_candidates(people: Iterable[Person]) -> list[AssignmentCandidate]:
+	"""Apply the shared scoped auto-fill position and specialty ranking."""
+	people = list(people)
+	position_order = {position: index for index, position in enumerate(POSITION_SPECIALTIES)}
+	positions = sorted(
+		{person.position or "" for person in people},
+		key=lambda position: (position_order.get(position, len(position_order)), position),
+	)
+	return [
+		candidate
+		for position in positions
+		for candidate in rank_candidates_for_position(
+			[person for person in people if (person.position or "") == position], position,
+		)
+	]
+
+
+def _root_for_node(node: OrganizationNode, by_id: dict[int, OrganizationNode]) -> OrganizationNode | None:
+	current = node
+	seen: set[int] = set()
+	while current.kind != "root":
+		if current.id in seen or current.parent_id is None:
+			return None
+		seen.add(current.id)
+		parent = by_id.get(current.parent_id)
+		if parent is None:
+			return None
+		current = parent
+	return current
+
+
+def _squad_tree_context(db: Session) -> tuple[list[OrganizationNode], dict[int, OrganizationNode], dict[int, OrganizationNode]]:
+	nodes = list(db.scalars(select(OrganizationNode)).all())
+	by_id = {node.id: node for node in nodes}
+	roots = {
+		node.squad_id: root
+		for node in nodes if node.kind == "squad" and node.squad_id is not None
+		if (root := _root_for_node(node, by_id)) is not None
+	}
+	return nodes, by_id, roots
+
+
+def _matching_squad_ids(
+	db: Session, person: Person, exclude_squad_ids: set[int],
+) -> tuple[list[OrganizationNode], str | None]:
+	nodes = ordered_squad_nodes(db)
+	all_nodes, _, roots = _squad_tree_context(db)
+	if not all_nodes:
+		return nodes, None
+	root_names = {node.id: node.name for node in all_nodes if node.kind == "root"}
+	matching_roots = {
+		root_id for root_id, name in root_names.items()
+		if unicodedata.normalize("NFC", (person.unit or "").strip())
+		== unicodedata.normalize("NFC", name.strip())
+	}
+	if not matching_roots:
+		expected = ", ".join(sorted(set(root_names.values()))) or "등록된 최상위 편제 없음"
+		return [], f"소속명 불일치: 인원 소속 '{person.unit or '미등록'}' / 편제 소속 '{expected}'"
+	return [
+		node for node in nodes
+		if node.squad_id not in exclude_squad_ids
+		and node.squad_id in roots and roots[node.squad_id].id in matching_roots
+	], None
 
 
 def begin_assignment_write_lock(db: Session) -> None:
@@ -686,6 +794,24 @@ def recommend_squads_for_person(db: Session, person_id: str) -> list[dict[str, o
 	return recommend_squads_for(db, person)
 
 
+def transfer_assignment_recommendations(db: Session, transfer: object) -> dict[str, object]:
+	"""Return compatible squad choices and the shared reason when none can take the person."""
+	from user.app.models.transfer_intake import TransferIntake
+	from user.app.schemas.transfer_intake import TransferPersonDetails
+
+	if not isinstance(transfer, TransferIntake):
+		raise ValueError("전입 신청을 찾을 수 없습니다.")
+	person_data = TransferPersonDetails.model_validate(transfer.person_details).model_dump()
+	person_data["military_number"] = transfer.military_number
+	person = Person(**person_data)
+	recommendations = recommend_squads_for(db, person)
+	return {
+		"eligible": bool(eligible_assignment_people(db, [person])),
+		"recommendations": recommendations,
+		"reason": None if recommendations else squad_recommendation_failure_reason(db, person),
+	}
+
+
 def squad_capacity(db: Session, squad_id: int) -> int:
 	return db.scalar(select(OrganizationNode.planned_strength).where(OrganizationNode.squad_id == squad_id)) or DEFAULT_SQUAD_CAPACITY
 
@@ -695,25 +821,37 @@ def recommend_squads_for(
 	person: Person,
 	exclude_squad_ids: Iterable[int] = (),
 ) -> list[dict[str, object]]:
-	"""Rank squads that have room for a person; the person may be transient (e.g. a pending transfer preview).
-
-	Squads at capacity are never recommended. exclude_squad_ids is used when moving an
-	assigned person to another squad (재편성).
-	"""
+	"""Rank compatible vacancies: fullest partial squads first, then empty squads in tree order."""
 	if not eligible_assignment_people(db, [person]):
 		return []
 	group = formation_group(person)
 	excluded = set(exclude_squad_ids)
-	candidates = []
-	for squad in db.scalars(select(Squad).order_by(Squad.id)).all():
-		if squad.id in excluded:
+	squad_nodes, unit_error = _matching_squad_ids(db, person, excluded)
+	if unit_error:
+		return []
+	ordered_squad_ids = [node.squad_id for node in squad_nodes if node.squad_id is not None]
+	if not ordered_squad_ids and not db.scalar(select(OrganizationNode.id).limit(1)):
+		fallback_squads = list(db.scalars(select(Squad)))
+		ordered_squad_ids = [
+			squad.id for squad in sorted(fallback_squads, key=lambda item: _natural_name_key(item.name))
+		]
+	squads = {squad.id: squad for squad in db.scalars(
+		select(Squad).where(Squad.id.in_(ordered_squad_ids))
+	).all()} if ordered_squad_ids else {}
+	candidates: list[dict[str, object]] = []
+	for squad_id in ordered_squad_ids:
+		squad = squads.get(squad_id)
+		if squad is None:
 			continue
 		members = [member for member in squad.persons if member.military_number != person.military_number]
 		capacity = squad_capacity(db, squad.id)
 		if len(members) >= capacity:
 			continue
 		groups = {formation_group(member) for member in members}
-		if groups and groups != {group}:
+		if groups and (
+			len(groups) != 1
+			or formation_group_mismatch(group, next(iter(groups))) is not None
+		):
 			continue
 		position_count = sum(member.position == person.position for member in members)
 		tier = classify_person_specialty(person, person.position or "")
@@ -726,12 +864,127 @@ def recommend_squads_for(
 			"squad_id": squad.id,
 			"squad_name": squad.name,
 			"current_count": len(members),
+			"capacity": capacity,
+			"remaining_seats": capacity - len(members),
 			"same_position_count": position_count,
 			"same_tier_count": matching_specialty_count,
-			"reason": f"{person.branch} {personnel_category(person.rank)} · 빈자리 {capacity - len(members)} · {_position_mix(members)}",
-			"score": (len(members), position_count, matching_specialty_count, squad.id),
+			"reason": (
+				"군별·인원 구분·직책·연차 구간 호환 · "
+				f"현재 {len(members)}/{capacity}명 · 빈자리 {capacity - len(members)}석"
+			),
+			"score": (0 if members else 1, capacity - len(members) if members else 0,
+			          ordered_squad_ids.index(squad.id), -position_count, -matching_specialty_count),
 		})
 	return sorted(candidates, key=lambda item: item["score"])[:3]
+
+
+def squad_recommendation_failure_reason(db: Session, person: Person) -> str | None:
+	"""Explain why a person has no currently usable squad without changing eligibility."""
+	from user.app.services.person_status import assignment_blockers, assignment_exclusion_reason
+
+	blocker = assignment_blockers(db, [person]).get(person.military_number)
+	if blocker:
+		if "7년차 이상" in blocker.split(" · "):
+			return "7년차 이상은 동원편성 대상이 아닙니다."
+		return f"편성 자격 제외: {assignment_exclusion_reason(blocker) or '편성 확인 필요'}"
+	nodes, unit_error = _matching_squad_ids(db, person, set())
+	if unit_error:
+		return unit_error
+	if not nodes:
+		if db.scalar(select(OrganizationNode.id).limit(1)):
+			return "추가된 분대가 없습니다."
+		return "분대가 없습니다."
+	group = formation_group(person)
+	squad_ids = [node.squad_id for node in nodes if node.squad_id is not None]
+	squads = list(db.scalars(select(Squad).where(Squad.id.in_(squad_ids))).all())
+	compatible_full = False
+	mismatches: list[str] = []
+	for squad in squads:
+		members = list(squad.persons)
+		capacity = squad_capacity(db, squad.id)
+		groups = {formation_group(member) for member in members}
+		if not groups or groups == {group}:
+			if len(members) >= capacity:
+				compatible_full = True
+			else:
+				return None
+		else:
+			mismatches.extend(
+				mismatch for existing in groups
+				if (mismatch := formation_group_mismatch(group, existing)) is not None
+			)
+	if compatible_full:
+		return "호환 분대가 모두 만원입니다."
+	for reason in ("직책 불일치", "연차 구간 불일치", "군별 불일치", "인원 구분 불일치"):
+		if reason in mismatches:
+			return f"호환 가능한 분대가 없습니다: {reason}."
+	return "호환 가능한 빈 분대가 없습니다."
+
+
+def squad_candidate_people(db: Session, squad_id: int) -> dict[str, object]:
+	"""Return up to three shared auto-fill-ranked people per compatible group."""
+	from user.app.services.organization import _root_node
+	from user.app.services.person_status import assignment_blockers
+
+	node = db.scalar(select(OrganizationNode).where(
+		OrganizationNode.kind == "squad", OrganizationNode.squad_id == squad_id,
+	))
+	if node is None:
+		raise ValueError("선택한 분대가 없습니다.")
+	nodes, by_id, _ = _squad_tree_context(db)
+	root = _root_node(by_id, node.id)
+	members = list(db.scalars(select(Person).where(Person.squad_id == squad_id)
+	                          .order_by(Person.military_number)))
+	capacity = squad_capacity(db, squad_id)
+	if len(members) >= capacity:
+		return {"squad_id": squad_id, "squad_name": node.name, "current_count": len(members),
+		        "capacity": capacity, "groups": [], "reason": "분대 정원이 가득 찼습니다."}
+	member_groups = {formation_group(person) for person in members}
+	if len(member_groups) > 1:
+		return {"squad_id": squad_id, "current_count": len(members),
+		        "capacity": capacity, "groups": [],
+		        "reason": "분대의 군별·인원 구분·직책·연차 구간을 확인해야 합니다."}
+	unassigned = list(db.scalars(select(Person).where(Person.squad_id.is_(None))
+	                            .order_by(Person.military_number)))
+	blockers = assignment_blockers(db, unassigned)
+	from user.app.services.organization import _candidate_pool
+	eligible, _, _ = _candidate_pool(root.name, unassigned, blockers)
+	target_group = next(iter(member_groups), None)
+	if target_group is not None:
+		eligible = [person for person in eligible if formation_group(person) == target_group]
+	ranked = rank_formation_candidates(eligible)
+	grouped: dict[FormationGroup, list[dict[str, object]]] = {}
+	for candidate in ranked:
+		group = formation_group(candidate.person)
+		rows = grouped.setdefault(group, [])
+		if len(rows) >= 3:
+			continue
+		rows.append({
+			"military_number": candidate.person.military_number,
+			"name": candidate.person.name,
+			"branch": candidate.person.branch,
+			"category": candidate.personnel_category,
+			"position": candidate.person.position,
+			"service_year": candidate.person.service_year,
+			"specialty": candidate.person.specialty,
+			"tier": candidate.tier,
+			"rank": len(rows) + 1,
+			"reason": f"{len(rows) + 1}순위 · {candidate.tier} 주특기 · {candidate.person.service_year}년차",
+		})
+	return {
+		"squad_id": squad_id,
+		"squad_name": node.name,
+		"current_count": len(members),
+		"capacity": capacity,
+		"groups": [
+			{
+				"branch": group[0], "category": group[1], "position": group[2],
+				"year_band": group[3], "candidates": candidates,
+			}
+			for group, candidates in grouped.items()
+		],
+		"reason": None if grouped else "호환 가능한 편성 대상 인원이 없습니다.",
+	}
 
 
 def _position_mix(members: list[Person]) -> str:

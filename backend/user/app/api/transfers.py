@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from user.app.database import get_db
@@ -22,9 +22,12 @@ from user.app.schemas.transfer_intake import (
 	TransferIntakeRead,
 )
 from user.app.services.assignment import (
+	begin_assignment_write_lock,
 	confirm_assignment_selections,
 	eligible_assignment_people,
 	recommend_squads_for_person,
+	squad_recommendation_failure_reason,
+	transfer_assignment_recommendations,
 )
 from user.app.services.auth import require_approver, require_scheduler, require_viewer
 from user.app.schemas.person import OperationalStatus
@@ -52,15 +55,27 @@ def pending_assignment_review_warning(transfer_id: int, db: Session = Depends(ge
 	return {"flagged": transfer_review_warning(db, transfer)}
 
 
+@router.get("/{transfer_id}/assignment-recommendations", dependencies=[Depends(require_viewer)])
+def transfer_assignment_options(transfer_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+	transfer = db.get(TransferIntake, transfer_id)
+	if transfer is None:
+		raise HTTPException(status_code=404, detail="Transfer submission not found")
+	if transfer.status != "pending":
+		raise HTTPException(status_code=409, detail="Transfer submission is no longer pending")
+	return transfer_assignment_recommendations(db, transfer)
+
+
 def _read_transfer(
 	transfer: TransferIntake,
 	assigned_squad_id: int | None = None,
 	labels: list[OperationalStatus] | None = None,
+	assignment_reason: str | None = None,
 ) -> TransferIntakeRead:
 	return TransferIntakeRead.model_validate(transfer).model_copy(
 		update={"assigned_squad_id": assigned_squad_id,
 		        "operational_statuses": labels if labels is not None else [],
-		        "carryovers": transfer.carryovers or []}
+		        "carryovers": transfer.carryovers or [],
+		        "assignment_reason": assignment_reason}
 	)
 
 
@@ -185,69 +200,70 @@ def confirm_transfer_intake(
 	db: Session = Depends(get_db),
 	actor: User | None = Depends(require_approver),
 ) -> TransferIntakeRead:
-	transfer = db.get(TransferIntake, transfer_id)
-	if transfer is None:
-		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer submission not found")
-	if transfer.status != "pending":
-		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Transfer submission is no longer pending")
-	if db.get(Person, transfer.military_number) is not None:
-		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Military number already exists")
-
-	person_details = dict(transfer.person_details)
-	for date_field in ("discharge_date", "callup_release_date"):
-		if isinstance(person_details.get(date_field), str):
-			person_details[date_field] = date.fromisoformat(person_details[date_field])
-	person_details["squad_id"] = None
-	person_details["registration_type"] = "예비군 전입"
-	person = Person(**person_details)
-	db.add(person)
-	db.flush()
-	for item in transfer.training_records:
-		db.add(Education(
-			person_id=transfer.military_number,
-			education_year=item["service_year"],
-			training_year=item["training_year"],
-			training_type=item["training_type"],
-			training_round=item["training_round"],
-			attendance_status=item.get("attendance_status", "completed"),
-			training_hours=item["training_hours"],
-			source_kind="transfer",
-			confirmed_by=item.get("confirmed_by"),
-			notes=item.get("notes"),
-		))
-	for item in transfer.carryovers or []:
-		db.add(TrainingCarryover(
-			person_id=transfer.military_number,
-			origin_year=item["origin_year"],
-			training_type=item["training_type"],
-			origin_round=item["origin_round"],
-			current_round=item["current_round"],
-			original_hours=item["hours"],
-			imported_hours=item["hours"],
-			remaining_hours=item["hours"],
-			status="open",
-			reason_code="transfer_import",
-		))
-	transfer.status = "confirmed"
-	transfer.reviewed_at = datetime.now(timezone.utc)
+	assignment_reason: str | None = None
 	try:
+		begin_assignment_write_lock(db)
+		transfer = db.get(TransferIntake, transfer_id)
+		if transfer is None:
+			raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Transfer submission not found")
+		if transfer.status != "pending":
+			raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Transfer submission is no longer pending")
+		if db.get(Person, transfer.military_number) is not None:
+			raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Military number already exists")
+
+		person_details = dict(transfer.person_details)
+		for date_field in ("discharge_date", "callup_release_date"):
+			if isinstance(person_details.get(date_field), str):
+				person_details[date_field] = date.fromisoformat(person_details[date_field])
+		person_details["squad_id"] = None
+		person_details["registration_type"] = "예비군 전입"
+		person = Person(**person_details)
+		db.add(person)
+		db.flush()
+		for item in transfer.training_records:
+			db.add(Education(
+				person_id=transfer.military_number,
+				education_year=item["service_year"],
+				training_year=item["training_year"],
+				training_type=item["training_type"],
+				training_round=item["training_round"],
+				attendance_status=item.get("attendance_status", "completed"),
+				training_hours=item["training_hours"],
+				source_kind="transfer",
+				confirmed_by=item.get("confirmed_by"),
+				notes=item.get("notes"),
+			))
+		for item in transfer.carryovers or []:
+			db.add(TrainingCarryover(
+				person_id=transfer.military_number,
+				origin_year=item["origin_year"],
+				training_type=item["training_type"],
+				origin_round=item["origin_round"],
+				current_round=item["current_round"],
+				original_hours=item["hours"],
+				imported_hours=item["hours"],
+				remaining_hours=item["hours"],
+				status="open",
+				reason_code="transfer_import",
+			))
+		transfer.status = "confirmed"
+		transfer.reviewed_at = datetime.now(timezone.utc)
 		recalculate_person(
 			db, person.military_number, 1, "transfer", actor.username if isinstance(actor, User) else "transfer intake",
 			actor_user_id=actor.id if isinstance(actor, User) else None,
 		)
 		if eligible_assignment_people(db, [person]):
 			recommendations = recommend_squads_for_person(db, person.military_number)
-			if not recommendations:
-				db.rollback()
-				raise HTTPException(
-					status_code=status.HTTP_409_CONFLICT,
-					detail="No compatible squad is available. Add a squad before confirming this transfer.",
+			if recommendations:
+				confirm_assignment_selections(
+					db, [(person.military_number, int(recommendations[0]["squad_id"]))],
+					commit=False, actor_user_id=actor.id if isinstance(actor, User) else None,
+					actor_label=actor.username if isinstance(actor, User) else "transfer intake",
 				)
-			confirm_assignment_selections(
-				db, [(person.military_number, int(recommendations[0]["squad_id"]))],
-				commit=False, actor_user_id=actor.id if isinstance(actor, User) else None,
-				actor_label=actor.username if isinstance(actor, User) else "transfer intake",
-			)
+			else:
+				assignment_reason = squad_recommendation_failure_reason(db, person)
+		else:
+			assignment_reason = squad_recommendation_failure_reason(db, person)
 		if isinstance(actor, User):
 			db.add(AuditLog(
 				user_id=actor.id,
@@ -263,12 +279,20 @@ def confirm_transfer_intake(
 	except IntegrityError as error:
 		db.rollback()
 		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Unable to confirm transfer submission") from error
+	except OperationalError as error:
+		db.rollback()
+		raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+		                    detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 	except ValueError as error:
 		db.rollback()
 		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from error
+	except HTTPException:
+		db.rollback()
+		raise
 	db.refresh(transfer)
 	return _read_transfer(transfer, person.squad_id,
-	                      operational_statuses(db, [person])[person.military_number])
+	                      operational_statuses(db, [person])[person.military_number],
+	                      assignment_reason)
 
 
 @router.patch("/{transfer_id}/reject", response_model=TransferIntakeRead,
