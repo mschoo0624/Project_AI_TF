@@ -345,6 +345,12 @@ def init_db() -> None:
             connection.execute(
                 text("ALTER TABLE person ADD COLUMN mobilization_status VARCHAR(20)")
             )
+        if "is_test_data" not in person_columns:
+            connection.execute(text("ALTER TABLE person ADD COLUMN is_test_data BOOLEAN NOT NULL DEFAULT 0"))
+            # Legacy fixtures were identified only by the TEST-0001..TEST-0120 key format.
+            connection.execute(text(
+                "UPDATE person SET is_test_data = 1 WHERE military_number GLOB 'TEST-[0-9][0-9][0-9][0-9]'"
+            ))
         if "training_year" not in education_columns:
             connection.execute(text("ALTER TABLE education ADD COLUMN training_year INTEGER"))
         if "scheduled_date" not in education_columns:

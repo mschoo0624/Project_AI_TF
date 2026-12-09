@@ -222,8 +222,7 @@ def classify_specialty(position: str, specialty: str | None) -> str:
 
 
 def is_test_fixture_person(person: Person) -> bool:
-	match = re.fullmatch(r"TEST-(\d{4})", person.military_number)
-	return match is not None and 1 <= int(match.group(1)) <= 120
+	return bool(person.is_test_data)
 
 
 def classify_person_specialty(person: Person, position: str) -> str:
