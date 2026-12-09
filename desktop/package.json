@@ -4,6 +4,7 @@
   "private": true,
   "main": "main.cjs",
   "scripts": {
+    "prepare-offline": "..\\backend\\.venv\\Scripts\\python.exe offline_assets.py",
     "build": "..\\backend\\.venv\\Scripts\\python.exe build.py",
     "test": "node --test test/*.test.cjs"
   },

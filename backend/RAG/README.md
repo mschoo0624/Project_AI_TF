@@ -43,6 +43,8 @@ python -m scripts.ask --search-only "직장 보장"      # LLM 없이 조문만 
 
 데스크톱 빌드(`desktop`에서 `npm run build`)는 전처리와 `scripts.build_index --if-needed`를 자동 실행하고 생성된 세 파일을 배포 폴더에 포함합니다. `--if-needed`는 조문 원문 해시·모델·조문 순서 및 벡터 무결성이 같을 때만 기존 인덱스를 재사용합니다. 원본 법령이나 모델이 달라지면 다시 생성하며, 실패하면 데스크톱 빌드를 중단합니다.
 
+데스크톱은 먼저 저장소 루트에서 `npm --prefix desktop run prepare-offline`으로 모델과 Electron ZIP을 준비합니다. 이후 빌드는 `desktop/.offline/`의 검증된 파일만 사용하고 인터넷에 접속하지 않습니다. 위의 RAG 단독 실행 명령은 기존처럼 사용자 모델 캐시를 사용합니다. 자세한 준비 절차는 [데스크톱 안내](../../desktop/README.md)를 참고하세요.
+
 법령을 추가/교체할 때: 국가법령정보센터(law.go.kr)에서 법령을 **한글(.doc)** 로 저장해 `data/raw/`에 넣고
 1), 2) 단계를 다시 실행하면 됩니다.
 
