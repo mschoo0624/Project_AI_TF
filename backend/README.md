@@ -152,17 +152,22 @@ npm run build
 npm --prefix frontend ci --include=dev
 npm --prefix desktop ci --include=dev
 
-# EXE와 ZIP 생성 (이후 빌드할 때는 이 명령만 실행)
+# 인터넷 연결 중 최초 1회: Electron ZIP과 법령 임베딩 모델 준비
+npm --prefix desktop run prepare-offline
+
+# EXE와 ZIP 생성 (이후에는 인터넷 없이 실행 가능)
 npm --prefix desktop run build
 ```
 
 빌드 시작 시 Node 의존성을 검사합니다. `@electron/packager`를 찾지 못한다면 위의 **desktop 설치 명령**을 실행하세요. 프론트엔드 의존성 설치만으로는 EXE 패키징 도구가 설치되지 않습니다.
 
+오프라인 빌드 파일은 Git에서 제외되는 `desktop/.offline/`에 저장합니다. 빌드는 파일 무결성을 확인하고 로컬 파일만 사용하며, 누락 시 자동 다운로드 대신 준비 명령을 안내합니다. Electron 버전이나 임베딩 모델 변경 시 준비 명령을 다시 실행하세요. 자세한 파일 구조와 준비 범위는 [데스크톱 빌드 안내](../desktop/README.md)를 참고하세요.
+
 결과는 `dist-desktop/<빌드시간>/Onbitnuri-win32-x64/Onbitnuri.exe`와 같은 위치의 `Onbitnuri-demo.zip`입니다. 폴더 전체가 실행 단위이며, ZIP은 별도 보관·공유용입니다. Python은 `backend/.venv/Scripts/python.exe`, Ollama는 설치 경로를 빌드 시 기록합니다. 다른 PC에서 빌드하려면 그 PC에도 의존성 설치가 필요합니다. 완성된 빌드 폴더를 다른 PC로 옮기는 경우 `resources/runtime.json`에서 설치 경로를 맞추세요.
 
 빌드 전에 `backend/project_ai_tf.db`와 `backend/classifier_agent/data/`의 제출 원본 PDF를 준비하세요. 출입국 첨부가 등록되어 있다면 `backend/travel_files/`에도 해당 원본이 필요합니다(`TRAVEL_FILES_DIR` 설정 시 해당 경로 사용). Git에서 제외된 데이터는 다른 작업자에게 별도로 전달해야 합니다. 빌드 당시 현재 기록 전체가 읽기 전용 SQLite 백업으로 복사되며, 원본은 수정하지 않습니다. 제출 PDF와 출입국 첨부는 DB에서 참조하는 파일만 포함하고, 누락 시 빌드를 중단합니다. 실행할 때마다 `%APPDATA%/OnbitnuriDemo/data`를 이 복사본으로 초기화합니다. 시연에서 변경한 기록은 다음 실행 시 사라집니다. 브라우저 저장소도 실행마다 새로 시작합니다.
 
-`npm run build`는 먼저 법령 원본을 전처리하고 검색 인덱스를 생성해 아래 위치에 자동 포함합니다. 최초에는 `BAAI/bge-m3` 임베딩 모델을 다운로드하므로 시간이 걸립니다. 조문 내용·모델이 같고 기존 인덱스가 정상이면 벡터를 재사용합니다. 생성 실패 시 배포 빌드를 중단합니다. 빌드 후 세 파일을 수동으로 교체하는 방식도 계속 지원하며, 앱을 재실행하면 반영됩니다.
+`npm run build`는 먼저 법령 원본을 전처리하고 준비된 로컬 임베딩 모델로 검색 인덱스를 생성해 아래 위치에 자동 포함합니다. 모델 다운로드는 `prepare-offline` 단계에서만 수행합니다. 조문 내용·모델이 같고 기존 인덱스가 정상이면 벡터를 재사용합니다. 생성 실패 시 배포 빌드를 중단합니다. 빌드 후 세 파일을 수동으로 교체하는 방식도 계속 지원하며, 앱을 재실행하면 반영됩니다.
 
 ```text
 resources/backend/RAG/data/processed/laws.jsonl

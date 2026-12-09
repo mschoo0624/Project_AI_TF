@@ -1,5 +1,6 @@
 /dist-desktop/
 /desktop/.stage/
+/desktop/.offline/
 /desktop/node_modules/
 /desktop/runtime.local.json
 /desktop/__pycache__/

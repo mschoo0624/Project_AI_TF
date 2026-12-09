@@ -12,6 +12,15 @@ spec.loader.exec_module(build)
 
 
 class BuildTests(unittest.TestCase):
+    def test_missing_offline_assets_stop_before_preprocessing_or_packaging(self):
+        with patch.object(build.sys, 'platform', 'win32'), \
+                patch.object(build, 'check_npm_dependencies'), \
+                patch.object(build, 'check_assets', side_effect=RuntimeError('offline assets missing')), \
+                patch.object(build, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'offline assets missing'):
+                build.main()
+            run.assert_not_called()
+
     def test_missing_npm_dependencies_fail_before_preparing_rag(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build.sys, 'platform', 'win32'), \
                 patch.object(build, 'ROOT', Path(folder)), \

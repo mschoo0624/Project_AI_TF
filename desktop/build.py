@@ -11,6 +11,9 @@ import sys
 from urllib.parse import quote
 from PIL import Image, ImageOps
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from offline_assets import check_assets, offline_environment
+
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'desktop'
 
@@ -32,7 +35,7 @@ def check_npm_dependencies():
 
 def run(args, cwd):
     subprocess.run([str(x) for x in args], cwd=cwd, check=True,
-                   env={**os.environ, 'PYTHONUTF8': '1',
+                   env={**os.environ, **offline_environment(),
                         'VITE_API_BASE_URL': '/api', 'VITE_CLASSIFIER_API_BASE_URL': '/classifier-api',
                         'VITE_RAG_API_BASE_URL': '/rag-api'})
 
@@ -140,6 +143,8 @@ def main():
     if sys.platform != 'win32':
         raise SystemExit('This build targets the existing Windows development PC.')
     check_npm_dependencies()
+    # Never download during a build, including when the legal index needs regeneration.
+    os.environ['RAG_EMBEDDING_MODEL'] = check_assets()
     backend = ROOT / 'backend'
     # Fail before packaging if legal data cannot be generated. Unchanged vectors are reused.
     run([sys.executable, '-m', 'scripts.preprocess'], backend / 'RAG')
@@ -208,7 +213,8 @@ def main():
     for name in ('processed/laws.jsonl', 'index/embeddings.npy', 'index/index_info.json'):
         if not (target / 'RAG/data' / name).exists():
             raise RuntimeError(f'RAG data missing: resources/backend/RAG/data/{name}')
-    manifest = {'builtAt': stamp, 'initialState': 'snapshot of the business database (includes classifier submissions)',
+    manifest = {'builtAt': stamp, 'offlineBuild': True,
+                'initialState': 'snapshot of the business database (includes classifier submissions)',
                 'includedPublicFiles': included, 'excludedPublicFiles': excluded, 'warnings': warnings}
     (resources / 'build-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     out = ROOT / 'dist-desktop' / stamp
