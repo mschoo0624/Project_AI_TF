@@ -36,6 +36,8 @@ backend/.venv/Scripts/python.exe backend/classifier_agent/evaluation/export_pdf_
 추가했으므로 이 평가기 결과를 운영 구현의 성능 수치로 사용하면 안 된다.
 
 `prepare_pdf_cases.py`는 원본 PDF에서 입력을 다시 준비하는 도구다.
+`fixtures/demo_pdf_fields.json`은 삭제된 구형 PDF 생성기의 본문·공통값을 보존한 평가 자료다.
+`audit_pdf_text.py`는 이 JSON과 추출 텍스트를 비교하며 구형 실행 코드를 읽거나 가져오지 않는다.
 `test_scoring.py`는 형식/근거/자료형 채점 및 정답 누출 방지를 검사한다.
 아래 자동 테스트는 Ollama 없이 실행하며, 나머지 평가 실행기는 명령을 직접 실행할 때만 모델을 호출한다.
 

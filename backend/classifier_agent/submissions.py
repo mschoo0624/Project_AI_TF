@@ -60,6 +60,26 @@ def get(id):
         return get_in_transaction(db, id)
 
 
+def analysis_state(id):
+    """Read cancellation state without decoding the stored PDF and model response."""
+    with connect() as db:
+        row = db.execute(
+            "SELECT json_extract(payload, '$.analysis_state'), json_extract(payload, '$.analysis_run') "
+            'FROM submissions WHERE id=?', (id,),
+        ).fetchone()
+    if row is None:
+        raise KeyError(id)
+    return row[0] or 'completed', row[1]
+
+
+def unfinished_ids():
+    with connect() as db:
+        return [row[0] for row in db.execute(
+            "SELECT id FROM submissions WHERE json_extract(payload, '$.analysis_state') "
+            "IN ('queued', 'analyzing') ORDER BY rowid DESC"
+        )]
+
+
 def get_in_transaction(connection, id):
     """Read using the caller's transaction without creating or committing a schema."""
     try:

@@ -1,7 +1,25 @@
-## Security Notice
-Authentication and role enforcement are temporarily disabled across API workflows. Personnel and training data, exports, and write operations are accessible without a token. Do not expose this service to untrusted networks.
+# 통합 백엔드
 
-For a new local database, start the backend with `make dev`; `init_db()` creates missing tables and initial structure. `DB_PATH` or `DATABASE_URL` can select a separate database. The test seed below is destructive and must only be run intentionally.
+## 인증 상태
+
+일부 일반 업무 API의 `require_roles`는 개발용 권한 우회 상태이며, 토큰 없는 요청을 임시 approver로 처리합니다. 반면 전투편성 변경, 부대 일정, 고발장 작성·저장, 업무일지 작성·결재 등은 실제 로그인 계정 또는 부대코드를 별도로 확인합니다. 로그인 화면이 있다는 이유로 모든 API가 보호된 것으로 보면 안 됩니다. 신뢰할 수 없는 네트워크에 노출하지 마세요.
+
+서버 시작 시 `init_db()`가 누락된 테이블·열을 추가합니다. 다른 DB는 `DB_PATH` 또는 `DATABASE_URL`로 지정합니다. 아래 테스트 초기화는 별도 명령으로 실행할 때만 데이터를 삭제합니다.
+
+## 코드 구조
+
+| 경로 | 역할 |
+| --- | --- |
+| `user/app/main.py` | 업무·문서·법령 API 통합, 시작·종료 처리 |
+| `user/app/api/`, `schemas/`, `models/` | HTTP 경로, 요청·응답 검증, SQLAlchemy 모델 |
+| `user/app/services/` | 편성·훈련·출입국·고발장 등의 업무 규칙과 공통 조회 |
+| `user/app/formation_card/` | 예비군 편성카드 조회·PDF 출력 |
+| `user/app/worklog/` | 업무일지 사건 수집, 디지털 기록, PDF·결재 |
+| `user/app/copilot/` | 업무 챗봇의 도구 선택·제안·조회·내보내기 |
+| `classifier_agent/`, `prediction_agent/`, `RAG/` | 문서 검증, 예측, 법령 검색 |
+| `tests/` | 임시 DB를 사용하는 업무 API·서비스 회귀 테스트 |
+
+현재 업무 규칙과 조회 재사용 구조는 [서비스 문서](user/app/services/README.md), 테스트 실행은 [테스트 안내](tests/README.md)를 참고하세요. 실제 등록 API는 서버의 `/docs`에서 확인합니다.
 
 ## 통합 DB 테스트 자료 초기화
 
@@ -291,143 +309,6 @@ sqlite3 project_ai_tf.db < sql/sample_transfer_60.sql
 
 샘플 군번은 `26-TEST-001`부터 `26-TEST-060`까지이며, 모두 미배정 상태로 생성됩니다. SQL은 `INSERT OR IGNORE`를 사용하므로 여러 번 실행해도 중복되지 않습니다.
 
-## Development Roadmap
-### Phase 1 — Database
- SQLite 설정
- Person 모델
- Squad 모델
- Assignment 모델
- Education 모델
- Postponement 모델
- User 모델
- AuditLog 모델
-### Phase 2 — Basic API
- Person CRUD
- Squad CRUD
- Assignment API
- Dashboard API
-### Phase 3 — Business Logic
- 편성 규칙 구현
- 가용 인원 계산
- 보류/연기 상태 관리
- 교육시간 관리
- 데이터 검증
-### Phase 4 — Approval System
- 보류/연기 신청
- 결재 대기 목록
- 승인/거절
- 알림
- Audit Log
-### Phase 5 — Authentication
- Login
- User roles
- Permission system
- Backend authorization
-### Phase 6 — Frontend Integration
- Dashboard
- 인원 관리 화면
- 분대 편성 화면
- 결재 화면
- 통계 화면
-### Phase 7 — Testing & Deployment
- pytest
- API 테스트
- Business Logic 테스트
- Docker
- Linux server
- Logging
- Deployment
-
-## The Checklists:
-1. 전투편성
-전투편성은 현재 자동 테스트가 가장 잘 마련된 부분입니다. 다음을 추가로 확인하세요.
-
-정확히 quota만큼 인원이 배정되는 경우
-후보자가 부족한 경우
-이미 다른 분대에 배정된 인원이 재사용되지 않는 경우
-같은 사람에게 중복 assignment가 생기지 않는 경우
-군별 우선순위가 실제 결과에 반영되는 경우
-allow_branch_merge=false일 때 군 통합이 발생하지 않는 경우
-존재하지 않는 분대에 편성 요청하는 경우
-quota가 음수이거나 비정상적인 값인 경우
-같은 요청을 두 번 실행했을 때 중복 배정이 생기지 않는 경우
-현재 테스트는 test_assignment.py에서 서비스 함수 중심으로만 검증합니다. 다음에는 FastAPI HTTP API를 호출하는 통합 테스트를 추가하는 것이 좋습니다.
-
-1. 📊 메인 대시보드 (Dashboard) 탭 구현 (추천 1순위)
-백엔드에 구현되어 있는 GET /dashboard API를 프론트엔드와 연동합니다.
-대시보드 화면에 전체 인원, 가용 인원, 연기/보류 인원 요약 카운터 및 고발 위험 예비군 알림 카드를 구성합니다.
-- in the dashboard, I want to show the graph, data results, resluts and current situations, as a 자원 현항, 훈련 관리등등. 
-2. 📝 보류 및 연기 (Postponements) 신청/결재 관리 UI
-백엔드 /postponements API와 연동하여 예비군의 연기/보류 신청 등록 및 담당자 승인/반려(Workflow) 화면을 구현합니다.
-
-### Core API Examples
-예비군
-GET    /persons
-GET    /persons/{id}
-POST   /persons
-PATCH  /persons/{id}
-DELETE /persons/{id}
-
-편성
-GET  /assignments
-POST /assignments
-PATCH /assignments/{id}
-
-보류 / 연기
-GET   /postponements
-POST  /postponements
-PATCH /postponements/{id}/approve
-PATCH /postponements/{id}/reject
-
-Dashboard
-GET /dashboard/summary
-GET /dashboard/statistics
-
-Data Model
-주요 데이터는 다음과 같이 구성합니다.
-
-User
- │
- ├── Permission / Role
- │
- └── AuditLog
-
-Person
- │
- ├── Assignment
- ├── Education
- └── Postponement
-
-Squad
- │
- └── Assignment
-
-Postponement
- │
- ├── Approval
- └── Notification
-
-## Run Backend (Windows PowerShell)
-
-VS Code의 PowerShell 터미널에서 프로젝트 최상위 `AITF` 폴더를 기준으로 실행합니다.
-
-```powershell
-cd .\backend
-.\.venv\Scripts\python.exe -m uvicorn user.app.main:app --host 127.0.0.1 --port 8002
-```
-
-이미 `backend` 폴더에 있다면 `cd .\backend`는 생략합니다. `backend\.venv`에 의존성이 설치되어 있어야 하며, 가상환경을 별도로 활성화할 필요는 없습니다.
-이 서버 하나가 업무 API, 문서 API(`/classifier-api`), 법령 챗봇 API(`/rag-api`)를 모두 제공합니다. 프런트엔드 기능을 위해 별도의 classifier 또는 RAG Uvicorn 서버를 시작하지 않습니다.
-
-가상환경이나 라이브러리가 아직 준비되지 않았다면 `backend` 폴더에서 한 번만 다음을 실행합니다.
-
-```powershell
-uv venv --python 3.14
-uv pip install --python .\.venv\Scripts\python.exe -r .\requirements.txt
-```
-
-서버가 실행된 동안 <http://127.0.0.1:8002/docs>에서 API 문서를 확인할 수 있습니다. 종료하려면 서버 터미널에서 `Ctrl + C`를 누릅니다.
-
 ## 단일 업무 DB
 
 - 업무 데이터는 모두 `backend/project_ai_tf.db` 한 파일에 있습니다: 인원·편성·훈련·보류/연기·전입·고발장, 업무일지(`worklog_*`), AI 서류 제출(`submissions`), 출국자/귀국자(`travel_record`), 부대 일정(`unit_schedule`). 새 기능도 별도 SQLite 파일을 만들지 말고 `user.app.database.Base`/`get_db`를 사용합니다. 서류 원본 PDF만 `classifier_agent/data/`에 파일로 둡니다.
@@ -439,23 +320,23 @@ uv pip install --python .\.venv\Scripts\python.exe -r .\requirements.txt
 
 화면 조회·집계의 중복 계산 방지 구조와 검증 명령은 [서비스 문서](user/app/services/README.md)를 참고하세요.
 
-Annual training results are rebuilt from source records by the service layer. The rebuild keeps obligation year separate from calendar training year, stores per-type carryover and round state separately, and writes an audit diff. It does not infer an absence from an overdue session. An absence requires a confirmer; write routes derive the actor only from a verified bearer session. Overdue sessions remain unconfirmed and appear in the training-review list.
+Annual training results are rebuilt from source records by the service layer. The rebuild keeps obligation year separate from calendar training year, stores per-type carryover and round state separately, and writes an audit diff. It does not infer an absence from an overdue session. An absence requires confirmer metadata. Some general training routes still use the development role bypass described above; they do not all require a verified bearer session. Overdue sessions remain unconfirmed and appear in the training-review list.
 
 The SQLite initializer applies additive migrations and creates the status-policy table. It does not delete or reseed the active database. Admin endpoints are `POST /reservists/training/recalculate/{military_number}`, `POST /reservists/training/recalculate-all`, `GET /reservists/training/status-policies`, and `PATCH /reservists/training/status-policies/{status_key}`. The Jan 1 rollover runs through the existing scheduled background loop and has a database year marker.
 
 ### Training Schedule and Results
 
-The education-training workflow has separate schedule, roster assignment, and result-confirmation steps. A multi-day event has one education record per reservist; session dates are schedule details, not separate attendance results. Scheduled events can be moved or cancelled until any roster result is confirmed; moves update linked roster dates and are audited. Assignments do not create results, and overdue sessions are review work items rather than automatic absences. Result batches are atomic and idempotent, and stale edits require reloading before confirmation. Approved postponements can reverse a confirmed absence and advance the round state; the next round still requires an explicit roster assignment.
+The education-training workflow has separate schedule, roster assignment, and result-confirmation steps. A multi-day event has one education record per reservist; session dates are schedule details, not separate attendance results. Scheduled events can be moved or cancelled until any roster result is confirmed; moves update linked roster dates and are audited. Assignments do not create results, and overdue sessions are review work items rather than automatic absences. Result batches are atomic and idempotent, and stale edits require reloading before confirmation. Approved postponements can reverse a confirmed absence and recalculate the round state; the next round still requires an explicit roster assignment.
 
-Training writes require an authenticated account. Roles are `viewer` (read), `scheduler` (schedules, rosters, and ordinary results), and `approver` (approval-sensitive results and account creation). No default training username or password is created. For the first account, call `POST /auth/bootstrap` from localhost with a username/password you choose. Bootstrap is available only until the first supported-role account exists; legacy accounts with unsupported roles do not block it. The existing `admin` account with role `admin` is not accepted by training auth, and its password cannot be recovered from its stored hash. The approver can create subsequent accounts through `POST /auth/users`; users sign in at `POST /auth/login` and send the returned bearer token as `Authorization: Bearer <token>`. Passwords must be at least 12 characters.
+계정 역할은 `viewer`(감사실), `scheduler`(상근예비역), `approver`(동대장)입니다. 로그인은 `POST /auth/login`이며 발급된 bearer token을 `Authorization: Bearer <token>`으로 전달합니다. 계정 생성·비밀번호 재설정의 현재 최소 길이는 8자입니다.
 
-On the login page, choose **첫 approver 계정 만들기**, then enter the username and password for the first account. The backend only accepts this one-time setup request from a loopback address (`127.0.0.1` or `::1`); the route does not use a bootstrap token. Later accounts are created by a signed-in approver using the header's **계정 생성** action or `POST /auth/users`.
+서버는 개발 계정을 자동 생성하지 않으며 DB에 저장된 기존 계정으로 로그인합니다. `POST /auth/bootstrap`은 localhost 요청이며 계정 테이블이 완전히 비었을 때만 첫 동대장 계정을 생성하고, 기존 계정이 하나라도 있으면 거부합니다. 일반 역할 의존성은 위의 개발용 우회가 남아 있으므로 운영 권한 보장이 아닙니다.
 
 교육훈련 계정·업무 API는 위의 통합 백엔드(8002)를 사용합니다.
 
 | Setting | Default | Behavior |
 | --- | --- | --- |
-| `TRAINING_RESULT_GRACE_DAYS` | `7` | Keeps completed sessions on the result worklist for this many days. |
+| `TRAINING_RESULT_GRACE_DAYS` | `7` | 미확정 예정 훈련을 기한 경과로 표시하기까지의 유예일. 없으면 `TRAINING_OVERDUE_GRACE_DAYS`를 사용합니다. |
 | `EARLY_DISMISSAL_COUNTS_HOURS` | `true` | When true, `조기퇴소` requires positive hours and contributes them to recalculation; when false it requires zero hours. Confirm the applicable directive before operational use. |
 
 Spreadsheet import is intentionally not implemented until an anonymized unit export sample and its column semantics are available. There is no automatic-absence setting: staff confirmation is required to record an absence.
@@ -465,7 +346,7 @@ Roster assignment currently records a pending notification state, but there is n
 | Setting | Default | Status |
 | --- | --- | --- |
 | `TRAINING_OBLIGATION_YEAR_END_MONTH` / `TRAINING_OBLIGATION_YEAR_END_DAY` | `12` / `31` | Configurable; Dec 31 is the specified default. |
-| `TRAINING_OVERDUE_GRACE_DAYS` | `0` | Configurable; verify the operational grace period. |
+| `TRAINING_OVERDUE_GRACE_DAYS` | `7` | `TRAINING_RESULT_GRACE_DAYS`가 없을 때 사용하는 유예일 별칭. |
 | `TRAINING_ROLLOVER_ENABLED` | `true` | Configurable. The job runs on Jan 1 (Korea-local calendar date). |
 | `TRAINING_TYPE1_DEFERRAL_CONVERTS_TO_TYPE2` | `true` | **UNVERIFIED** legal/business rule; set `false` to retain Type I. |
 | `TRAINING_LEGACY_SERVICE_YEAR_FALLBACK` | `true` | **UNVERIFIED** compatibility rule for people without a discharge/s소집해제 date. Set `false` to emit `NEEDS_REVIEW`. |
@@ -481,16 +362,16 @@ Status behavior is configurable in `training_status_policy`; defaults are insert
 
 ## Run Law Chatbot (RAG, Windows PowerShell)
 
-화면 오른쪽 위 **법령 챗봇**은 통합 백엔드의 `/rag-api` 경로에서 제공됩니다. 앞의 **Run Backend** 명령만 실행하면 되며 별도 포트나 RAG 서버는 필요하지 않습니다. 시작 후 임베딩 모델(bge-m3)을 불러오는 데 1~2분이 걸릴 수 있습니다.
+화면 오른쪽 위 **법령 챗봇**은 통합 백엔드의 `/rag-api` 경로에서 제공됩니다. 앞의 **통합 개발 환경 실행** 순서를 따르면 되며 별도 포트나 RAG 서버는 필요하지 않습니다. 시작 시 임베딩 모델을 불러오며 준비 상태는 아래 상태 API에서 확인합니다.
 - 답변 생성에는 Ollama가 실행 중이어야 합니다. 모델은 `backend\RAG\.env`의 `OPENAI_MODEL`에서 정합니다 (예: `ollama pull qwen3:4b-instruct`). Ollama가 없으면 관련 조문 검색만 동작합니다.
 - 가상환경 준비, 법령 추가, 인덱스 재생성은 [`RAG/README.md`](RAG/README.md)를 참고하세요.
 - 상태 확인: <http://127.0.0.1:8002/rag-api/api/status>.
 
-> **브랜치를 받은 뒤 한 번만:** 법령 검색을 항(項) 단위로 바꿨기 때문에 인덱스 형식이 달라졌습니다. 예전 인덱스가 있으면 상태 화면에 `Index is out of date`가 뜨니, `backend\RAG`에서 `python -m scripts.build_index`를 다시 실행하세요(CPU에서 약 3~4분). 모델은 `qwen3:4b-instruct`이고 Ollama 컨텍스트는 환경 변수 `OLLAMA_CONTEXT_LENGTH=8192` 이상이어야 합니다.
+> `Index is out of date` 오류는 법령 데이터와 인덱스가 맞지 않는다는 뜻입니다. `backend\RAG`에서 `python -m scripts.build_index`로 현재 데이터에 맞게 다시 생성하세요. 생성 LLM(`OPENAI_MODEL`)과 검색용 임베딩 모델(`RAG_EMBEDDING_MODEL`)은 별도 설정입니다.
 
 ## Run Work Chatbot (업무 Copilot)
 
-화면의 **업무 챗봇**도 통합 백엔드(`/copilot`)가 처리합니다. 자주 쓰는 요청은 규칙으로 바로(0.1초 안팎), 나머지는 Ollama의 LLM이 도구를 골라 처리하고, 숫자·문장은 항상 DB와 고정 양식에서 만듭니다. 데이터 변경은 제안 카드의 [승인]을 눌렀을 때만 일어나고 변경 기록에 남습니다.
+화면의 **업무 챗봇**도 통합 백엔드(`/copilot`)가 처리합니다. 자주 쓰는 요청은 규칙으로 처리하고, 나머지는 Ollama의 LLM이 도구를 골라 처리하며, 숫자·문장은 항상 DB와 고정 양식에서 만듭니다. 데이터 변경은 제안 카드의 [승인]을 눌렀을 때만 일어나고 변경 기록에 남습니다.
 
 | 기능 | 예시 질문 |
 | --- | --- |
@@ -502,4 +383,4 @@ Status behavior is configurable in `training_status_policy`; defaults are insert
 
 - **보고서 양식:** `user/app/copilot/report_template.txt`를 고치면 서버를 다시 켜지 않아도 다음 보고서부터 바뀝니다. 쓸 수 있는 `{자리 표시}`는 파일 맨 위 주석에 있습니다.
 - **내보내기 파일:** 서버 메모리에 15분만 두고, 받을 때마다 변경 기록(`copilot.export.download`)에 파일 이름과 건수만 남깁니다(이름·군번은 남기지 않음).
-- **메모리:** Ollama 모델은 `OLLAMA_KEEP_ALIVE` 동안 약 4GB를 차지합니다. 메모리가 모자라면 값을 줄이거나(`5m`) `ollama stop qwen3:4b-instruct`로 내리세요.
+- **메모리:** 사용량은 선택한 모델과 컨텍스트에 따라 달라집니다. `ollama ps`로 현재 모델을 확인하고, 사용하지 않는 모델은 `ollama stop <모델명>`으로 내릴 수 있습니다.

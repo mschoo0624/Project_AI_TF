@@ -1,13 +1,10 @@
-import importlib.util
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-spec = importlib.util.spec_from_file_location('offline_assets', Path(__file__).with_name('offline_assets.py'))
-assets = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(assets)
+import offline_assets as assets
 
 
 class OfflineAssetsTests(unittest.TestCase):

@@ -1,14 +1,14 @@
 """
 Web server (FastAPI).
 
-    python -m uvicorn legalrag.server:app --port 8000
-    -> open http://127.0.0.1:8000
+    python -m uvicorn legalrag.server:app --port 8005
+    -> open http://127.0.0.1:8005 (optional standalone server)
 
 Endpoints
     GET  /                 web UI (ui/index.html)
     GET  /api/status       is the model loaded? is an LLM configured?
-    POST /api/search       {"question": "...", "top_k": 6}  -> retrieved articles only
-    POST /api/ask          {"question": "...", "top_k": 6}  -> answer + articles (JSON)
+    POST /api/search       {"question": "...", "top_k": 3}  -> retrieved articles only
+    POST /api/ask          {"question": "...", "top_k": 3}  -> answer + articles (JSON)
     POST /api/ask/stream   same, streamed as NDJSON lines: {"type":"hits"...} then {"type":"token"...}
 """
 from __future__ import annotations

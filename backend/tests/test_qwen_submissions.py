@@ -86,6 +86,7 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
     import importlib
     from types import ModuleType
     from fastapi import APIRouter
+    cached_main = sys.modules.get('user.app.main')
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
     # Exercise the actual main app; bypass unrelated model loading and real DB writes.
     monkeypatch.setitem(sys.modules, 'classifier_agent.API', api)
@@ -93,7 +94,17 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
     rag.router = APIRouter()
     rag.start_loading = lambda: None
     monkeypatch.setitem(sys.modules, 'RAG.legalrag.server', rag)
-    main = importlib.import_module('user.app.main')
+    rag_package = importlib.import_module('RAG.legalrag')
+    monkeypatch.setattr(rag_package, 'server', rag, raising=False)
+    # Other tests import main while collecting. Load a separate app rather than
+    # reusing or reloading that module with a different classifier instance.
+    spec = importlib.util.spec_from_file_location(
+        'classifier_integration_main', Path(__file__).resolve().parents[1] / 'user/app/main.py')
+    main = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, main)
+    spec.loader.exec_module(main)
+    assert main.rag_server is rag
+    assert main.start_analysis_service is api.start_analysis_service
     monkeypatch.setattr(main.copilot_llm, 'warm_up', lambda: None)
     monkeypatch.setattr('user.app.worklog.middleware.capture_state', lambda *args: None)
     for name in ('init_db', 'initialize_prediction_cache', 'initialize_attendance_cache', '_reconcile_due_training_records'):
@@ -107,6 +118,7 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
         id = response.json()['id']
     assert api.submissions.get(id)['analysis_state'] == 'failed'
     assert api.jobs_closed
+    assert sys.modules.get('user.app.main') is cached_main
 
 
 def upload(client):
@@ -384,6 +396,27 @@ def test_summary_route_skips_pdf_enrichment_and_preserves_detail(client, monkeyp
     assert 'extraction' not in result.json()[0]
     assert client.get('/submissions').json()[0]['extraction'] == item['extraction']
     assert client.get(f'/submissions/{item["id"]}').json()['extraction'] == item['extraction']
+
+
+def test_analysis_state_polling_and_pdf_download_skip_review_enrichment(client, monkeypatch):
+    item = enqueue(client)
+    calls = []
+    monkeypatch.setattr(api, 'refine_evidence_boxes', lambda *args: calls.append(args))
+    original = api.extract_application
+
+    def extract(path, application_type, **kwargs):
+        for _ in range(5):
+            assert kwargs['cancelled']() is False
+        return original(path, application_type, **kwargs)
+
+    monkeypatch.setattr(api, 'extract_application', extract)
+    api.analyze_submission(item['id'])
+    assert calls == []
+    response = client.get(f'/submissions/{item["id"]}/pdf?download=true')
+    assert response.content == b'%PDF-fixture'
+    assert calls == []
+    assert client.get(f'/submissions/{item["id"]}').status_code == 200
+    assert len(calls) == 1
 
 
 def test_shared_decision_rejects_stale_revision_and_rules_then_revokes(client):

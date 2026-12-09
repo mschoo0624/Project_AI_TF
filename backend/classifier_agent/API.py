@@ -38,11 +38,11 @@ def start_analysis_service():
 
 
 def interrupt_analysis_jobs(message):
-    for item in submissions.list_all():
+    for id in submissions.unfinished_ids():
         def interrupt(row):
             if row.get('analysis_state') in ('queued', 'analyzing'):
                 row.update(analysis_state='failed', analysis_error=message)
-        if item.get('analysis_state') in ('queued', 'analyzing'): submissions.update(item['id'], interrupt)
+        submissions.update(id, interrupt)
 
 
 def stop_analysis_service():
@@ -85,7 +85,7 @@ def review_item(item):
 
 def analyze_submission(id):
     with busy:
-        if stored(id)['analysis_state'] != 'queued': return
+        if submissions.analysis_state(id)[0] != 'queued': return
         run_id = None
         def start(row):
             if row.get('analysis_state') != 'queued': raise CancelledError()
@@ -94,8 +94,7 @@ def analyze_submission(id):
             item = submissions.update(id, start)
             run_id = item.get('analysis_run')
             def cancelled():
-                current = stored(id)
-                return current['analysis_state'] != 'analyzing' or current.get('analysis_run') != run_id
+                return submissions.analysis_state(id) != ('analyzing', run_id)
             extraction = extract_application(submissions.root()/(id+'.pdf'), item['application_type'],
                 applicant_name=item['applicant_name'] or None,
                 cancelled=cancelled)
@@ -246,8 +245,10 @@ def submission_list(summary: bool = False):
     return [review_item(item) for item in submissions.list_all() if not item.get('archived')]
 
 
-def stored(id):
-    try: return review_item(submissions.get(id))
+def stored(id, *, review=True):
+    try:
+        item = submissions.get(id)
+        return review_item(item) if review else item
     except KeyError as exc: raise HTTPException(404, '제출 건을 찾을 수 없습니다.') from exc
 
 
@@ -258,7 +259,7 @@ def submission_detail(id: str):
 
 @router.get('/submissions/{id}/pdf')
 def submission_pdf(id: str, download: bool = False):
-    item = stored(id)
+    item = stored(id, review=False)
     path = submissions.root() / (item['id'] + '.pdf')
     if not path.is_file(): raise HTTPException(404, '원본 PDF를 찾을 수 없습니다.')
     return FileResponse(path, media_type='application/pdf', filename=item['filename'] if download else None,
@@ -268,23 +269,18 @@ def submission_pdf(id: str, download: bool = False):
 @router.post('/submissions', status_code=202)
 def create_submission(application_type: str = Form(...), military_number: str = Form(''),
                       applicant_name: str = Form(''), file: UploadFile = File(...)):
-    try: selected_fields(application_type)
+    try: application, _ = selected_fields(application_type)
     except ValueError as exc: raise HTTPException(422, str(exc)) from exc
     id = 'qwen_' + uuid4().hex
     path = None
     completed = False
     try:
         path = submissions.root() / (id + '.pdf')
-        size = 0
-        with path.open('xb') as stream:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > 20 * 1024 * 1024: raise HTTPException(413, 'PDF는 20MB 이하만 지원합니다.')
-                stream.write(chunk)
+        write_upload(file, path)
         item = submissions.save({'id': id, 'filename': Path(file.filename or 'document.pdf').name,
             'saved_path': f'/submissions/{id}/pdf', 'military_number': military_number.strip(),
             'applicant_name': applicant_name, 'application_type': application_type,
-            'reason_category': catalog()[1][application_type]['label'], 'extraction': {'fields': {}, 'application_type': application_type},
+            'reason_category': application['label'], 'extraction': {'fields': {}, 'application_type': application_type},
             'analysis_state': 'queued', 'analysis_error': None, 'review_checks': {}, 'review_revision': 0,
             'verification': None, 'context': {}, 'status': 'pending', 'note': None,
             'confirmation_requested': False, 'created_at': submissions.now(), 'decided_at': None})
@@ -335,7 +331,7 @@ def reanalyze_submission(id: str):
 
 @router.get('/submissions/{id}/pages/{page}/image')
 def page_image(id: str, page: int):
-    stored(id)
+    stored(id, review=False)
     with render_busy, pdfplumber.open(submissions.root()/(id+'.pdf')) as pdf:
         if page < 1 or page > len(pdf.pages): raise HTTPException(404, '해당 페이지가 없습니다.')
         image = pdf.pages[page-1].to_image(resolution=180, antialias=True).original
@@ -429,6 +425,17 @@ def request_confirmation(id: str, payload: ConfirmationRequest):
     return submissions.update(id, mutate)
 
 
+def write_upload(file, path):
+    """Apply the same upload size limit to stored and temporary PDF requests."""
+    size = 0
+    with path.open('xb') as stream:
+        while chunk := file.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > 20 * 1024 * 1024:
+                raise HTTPException(413, 'PDF는 20MB 이하만 지원합니다.')
+            stream.write(chunk)
+
+
 @router.post('/extract-pdf')
 def extract_pdf_endpoint(application_type: str = Form(...), file: UploadFile = File(...),
                          applicant_name: str | None = Form(None)):
@@ -441,13 +448,7 @@ def extract_pdf_endpoint(application_type: str = Form(...), file: UploadFile = F
     try:
         with TemporaryDirectory(prefix='qwen-pdf-') as folder:
             path = Path(folder) / 'document.pdf'
-            size = 0
-            with path.open('wb') as stream:
-                while chunk := file.file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > 20 * 1024 * 1024:
-                        raise HTTPException(413, 'PDF는 20MB 이하만 지원합니다.')
-                    stream.write(chunk)
+            write_upload(file, path)
             return extract_application(path, application_type, applicant_name=applicant_name)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

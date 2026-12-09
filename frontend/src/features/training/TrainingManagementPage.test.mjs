@@ -43,7 +43,7 @@ function formHarness(trainingType) {
         },
       },
       './trainingRounds': rounds,
-      './auth': {
+      '../auth/auth': {
         apiBase: () => '',
         authenticatedFetch: async (url, options) => {
           requests.push({ url, ...options, body: JSON.parse(options.body) })

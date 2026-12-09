@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Callable
@@ -13,14 +12,12 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from user.app.database import get_db
 from user.app.models.auth_session import AuthSession
 from user.app.models.user import User
 
-PASSWORD_ITERATIONS = 310_000
 SESSION_HOURS = 12
 ALLOWED_ROLES = {"viewer", "scheduler", "approver"}
 POSITION_ROLES = {"동대장": "approver", "상근예비역": "scheduler", "감사실": "viewer"}
@@ -134,21 +131,3 @@ require_viewer = require_roles("viewer", "scheduler", "approver")
 require_scheduler = require_roles("scheduler", "approver")
 require_approver = require_roles("approver")
 require_authenticated_scheduler = require_authenticated_roles("scheduler", "approver")
-
-
-def seed_dev_account(db: Session) -> None:
-    """개발용 시드 계정 (부대코드/아이디/비밀번호 모두 1234). SEED_DEV_ACCOUNT=0 이면 건너뜀."""
-    if os.getenv("SEED_DEV_ACCOUNT", "1") != "1":
-        return
-    if db.scalar(select(User).where(User.username == "1234")) is not None:
-        return
-    db.add(User(
-        username="1234",
-        password_hash=hash_password("1234"),
-        role=POSITION_ROLES["동대장"],
-        unit_code="1234",
-        position="동대장",
-        service_number="1234",
-        is_active=True,
-    ))
-    db.commit()

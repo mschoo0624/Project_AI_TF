@@ -1,3 +1,11 @@
+import { jsonRequest, readErrorDetail } from '../../shared/http'
+export { jsonRequest } from '../../shared/http'
+
+const approvalTimeFormatter = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 export const CLASSIFIER_BASE = import.meta.env.VITE_CLASSIFIER_API_BASE_URL ?? '/classifier-api'
 export type Fact = { value: string | boolean | number | null; source: string }
@@ -34,14 +42,13 @@ export async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
   if (!response.ok) {
     let message = `요청 실패 (HTTP ${response.status})`
-    try { const error = await response.json(); if (typeof error.detail === 'string') message = error.detail
-      else if (Array.isArray(error.detail)) message = error.detail.map((e: { msg: string }) => e.msg).join(' ')
-    } catch { /* proxy response */ }
+    const detail = await readErrorDetail(response)
+    if (typeof detail === 'string') message = detail
+    else if (Array.isArray(detail)) message = detail.map((e: { msg: string }) => e.msg).join(' ')
     throw new Error(message)
   }
   return response.json() as Promise<T>
 }
-export const jsonRequest = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 export const notifyReviewChanged = () => window.dispatchEvent(new Event('review-data-changed'))
 export const pdfUrl = (id: string) => `${CLASSIFIER_BASE}/submissions/${encodeURIComponent(id)}/pdf`
 export const analysisComplete = (item: SubmissionSummary) => !item.analysis_state || item.analysis_state === 'completed'
@@ -52,7 +59,7 @@ export function formatApprovalTime(value?: string | null): string {
   // The business DB stores UTC without an offset; classifier timestamps include it.
   const date = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) ? value : `${value}Z`)
   if (Number.isNaN(date.getTime())) return '기록 없음'
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(date)
+  return approvalTimeFormatter.format(date)
 }
 export function fieldValue(submission: Submission, key: string): string {
   const value = submission.extraction.fields[key]?.value

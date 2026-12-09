@@ -1,7 +1,7 @@
 // 교육훈련의 훈련일정을 읽어 부대 일정·대시보드에 함께 보여줍니다.
 // 복사해 두지 않으므로 등록·수정·취소는 교육훈련 화면에서만 합니다. 훈련일정은 동대 구분이 없는 전체 공용입니다.
 import { useEffect, useState } from 'react'
-import { apiBase, authenticatedFetch } from '../training/auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
 import { hasTrainingRounds } from '../training/trainingRounds'
 
 type ScheduleResponse = {

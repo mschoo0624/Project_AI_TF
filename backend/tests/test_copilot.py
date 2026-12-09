@@ -30,7 +30,7 @@ def make_session() -> Session:
 def add_person(db: Session, number: str, rank: str, squad_id: int | None, branch: str = "육군", registration_type: str | None = None) -> None:
 	db.add(Person(
 		military_number=number, name=number, branch=branch, rank=rank, service_year=5,
-		position="소총수", mobilization_status="동원지정", status="active",
+		position="소총수", mobilization_status="동원지정", status="active", unit="전투편성",
 		squad_id=squad_id, registration_type=registration_type,
 	))
 

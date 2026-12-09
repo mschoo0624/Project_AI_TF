@@ -1,4 +1,4 @@
-import { apiBase, authenticatedFetch, readAuth } from '../training/auth'
+import { apiBase, authenticatedFetch, readAuth } from '../auth/auth'
 
 export type Kind = 'stay' | 'seaman' | 'aircrew'
 export const KIND_LABELS: Record<Kind, string> = {

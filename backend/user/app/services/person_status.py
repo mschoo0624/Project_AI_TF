@@ -12,8 +12,9 @@ from user.app.schemas.person import OperationalStatus
 from user.app.services.formation_year import formation_year_band
 from user.app.services.training import (
     DESIGNATED, NON_DESIGNATED, PARTIAL_HOLD, STUDENT, TrainingInputs,
-    UNEXCUSED_ABSENCE, all_training_progress, load_training_inputs,
+    load_training_inputs,
 )
+from user.app.services.training_summary import prosecution_reasons
 from user.app.services.training_recalculation import _hold_is_eligible, _today_korea
 
 
@@ -138,14 +139,7 @@ def assignment_exclusion_reason(blocker: str | None) -> str | None:
 def prosecution_review_people(
     db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
 ) -> set[str]:
-    inputs = inputs if inputs is not None else load_training_inputs(db, people)
-    return {
-        person.military_number for person in people
-        if any(record.attendance_status in UNEXCUSED_ABSENCE and record.confirmed_by
-               for record in inputs[person.military_number].records)
-        and any(item.get("prosecution_status") == "고발대상자"
-                for item in all_training_progress(db, person, inputs=inputs[person.military_number]))
-    }
+    return set(prosecution_reasons(db, people, inputs=inputs))
 
 
 def transfer_review_warning(db: Session, transfer: TransferIntake) -> bool:

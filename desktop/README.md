@@ -43,3 +43,12 @@ npm --prefix desktop run build
 npm --prefix desktop test
 .\backend\.venv\Scripts\python.exe -m unittest discover -s desktop -p "test_*.py"
 ```
+
+## 코드 구성
+
+- `build.py`: 법령 준비 → 프론트엔드 빌드 → 리소스 수집 → 패키징·ZIP 생성 순서를 관리합니다.
+- `build_environment.py`: 준비·빌드가 함께 쓰는 경로와 의존성 검사를 정의합니다.
+- `build_resources.py`: PDF 양식 매핑, 사용 자산 수집, DB 스냅샷·첨부 복사를 담당합니다.
+- `offline_assets.py`, `electron-assets.cjs`: 모델과 Electron을 준비하고 로컬 파일의 무결성을 검사합니다.
+- `package.cjs`: 검증한 Electron으로 Windows 폴더를 패키징합니다.
+- `main.cjs`, `gateway.cjs`, `loading.html`: 실행 시 창·로컬 서버·프록시·로딩 화면을 담당합니다.

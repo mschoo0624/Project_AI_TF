@@ -25,7 +25,8 @@ from user.app.copilot import work_log
 from user.app.services import prosecution_documents
 from user.app.copilot.approvals import TYPE_NAMES, PendingPostponementsArgs, pending_items
 from user.app.copilot.changes import ChangeKind, Period, changed_people, clock, label_for
-from user.app.copilot.common import ToolResult, josa, squad_label
+from user.app.copilot.common import ToolResult, josa
+from user.app.services.organization_labels import squad_labels
 from user.app.copilot.filters import PersonFilter, resolve_people
 from user.app.copilot.insights import KST, collect_status
 from user.app.copilot.schemas import Download
@@ -99,11 +100,6 @@ def lookup(token: str) -> tuple[str, bytes, int] | None:
 		return found[0], found[1], found[3]
 
 
-def fetch(token: str) -> tuple[str, bytes] | None:
-	found = lookup(token)
-	return (found[0], found[1]) if found else None
-
-
 def content_disposition(filename: str) -> str:
 	return f"attachment; filename=\"export.csv\"; filename*=UTF-8''{quote(filename)}"
 
@@ -156,7 +152,7 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 		return ToolResult(f"{label}{len(people)}명은 한 번에 내보내기엔 많아요. 조건을 좁혀 주세요.", conditions=chips)
 
 	people.sort(key=lambda person: person.military_number)
-	squads: dict[int, str] = {}
+	squads = squad_labels(db, (person.squad_id for person in people))
 	headers = ["군번", "이름", "군별", "계급", "구분", "연차", "직책", "소속", "동원 상태", "상태"]
 	statuses = operational_statuses(db, people)
 	extra: list[str] = []
@@ -166,8 +162,6 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 		extra = ["고발 검토 사유"]
 	rows: list[list[object]] = []
 	for person in people:
-		if person.squad_id is not None and person.squad_id not in squads:
-			squads[person.squad_id] = squad_label(db, person.squad_id)
 		row: list[object] = [
 			person.military_number, person.name, person.branch, person.rank, personnel_category(person.rank),
 			person.service_year, person.position, squads.get(person.squad_id, "미편성") if person.squad_id is not None else "미편성",

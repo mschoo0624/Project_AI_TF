@@ -60,7 +60,7 @@ def transfer_payload() -> TransferIntakeCreate:
 	("동원훈련Ⅰ형", [1], True),
 	("기본훈련", [3], True),
 	("동원훈련Ⅱ형", [1, 2, 3], True),
-	("동원훈련Ⅱ형", [3], False),
+	("동원훈련Ⅱ형", [3], True),
 	("동원훈련Ⅱ형", [1, 2], False),
 ])
 def test_pending_review_warning_is_readonly_and_matches_assignment_audit(training_type, round_numbers, expected_flag):

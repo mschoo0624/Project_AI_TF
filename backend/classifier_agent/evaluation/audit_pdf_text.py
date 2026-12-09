@@ -1,30 +1,20 @@
-"""Compare extracted text against literal demo fields in the PDF generator (no execution)."""
+"""Compare extracted text against preserved demo-PDF fixture values."""
 import argparse
-import ast
 import hashlib
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURE = Path(__file__).with_name('fixtures') / 'demo_pdf_fields.json'
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('extraction_dir', type=Path)
     args = parser.parse_args()
-    source = ROOT/'frontend/src/features/review/archive/generate_pdfs.py'
-    tree = ast.parse(source.read_text(encoding='utf-8'))
-    bodies, default = {}, None
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
-            continue
-        names = [t.id for t in node.targets if isinstance(t, ast.Name)]
-        if 'BODY' in names:
-            bodies = {k.attr.lower(): ast.literal_eval(v) for k, v in zip(node.value.keys, node.value.values)}
-        elif 'DEFAULT_BODY' in names:
-            default = ast.literal_eval(node.value)
-    if not bodies or default is None:
-        raise ValueError('Generator structure changed; review manually')
+    source = FIXTURE
+    fixture = json.loads(source.read_text(encoding='utf-8'))
+    bodies, default = fixture['bodies'], fixture['default_body']
     results = []
     for path in sorted(args.extraction_dir.glob('*.lines.json')):
         name = path.name.removesuffix('.lines.json')

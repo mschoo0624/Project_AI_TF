@@ -55,6 +55,20 @@ def test_summary_projects_only_observed_list_values(monkeypatch):
     assert submissions.list_summaries()[0]['occupation'] is None
 
 
+def test_analysis_queries_project_state_without_parsing_document_payloads(monkeypatch):
+    submissions.save({'id': 'queued', 'analysis_state': 'queued', 'analysis_run': 'one',
+                      'extraction': {'pdf': {'pages': [{'text': 'large document'}]}}})
+    submissions.save({'id': 'analyzing', 'analysis_state': 'analyzing', 'analysis_run': 'two'})
+    submissions.save({'id': 'finished'})
+    submissions.save({'id': 'archived', 'archived': True, 'analysis_state': 'queued'})
+    monkeypatch.setattr(submissions.json, 'loads', lambda value: pytest.fail('State queries must not deserialize documents'))
+    assert submissions.analysis_state('queued') == ('queued', 'one')
+    assert submissions.analysis_state('finished') == ('completed', None)
+    assert submissions.unfinished_ids() == ['archived', 'analyzing', 'queued']
+    with pytest.raises(KeyError):
+        submissions.analysis_state('missing')
+
+
 def test_json_cache_refreshes_on_file_change_and_never_shares_mutable_values(tmp_path, monkeypatch):
     path = tmp_path/'rules.json'
     path.write_text('{"version":1,"rules":[{"label":"first"}]}', encoding='utf-8')

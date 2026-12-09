@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session, selectinload
 
 from user.app.models.assignment import Assignment
 from user.app.models.education import Education
-from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
 from user.app.models.training_recalculation import TrainingYearResult
 from user.app.models.training_schedule import TrainingSchedule
 from user.app.services.training import UNEXCUSED_ABSENCE
+from user.app.services.organization_labels import squad_labels
 from user.app.services.training_recalculation import (
     _current_service_year, _today_korea, _training_type_key,
 )
@@ -49,15 +49,7 @@ def _formation_fields(db: Session, person: Person) -> dict[str, str]:
     squad = db.get(Squad, person.squad_id) if person.squad_id is not None else None
     if squad is None:
         return fields
-    nodes = {node.id: node for node in db.scalars(select(OrganizationNode))}
-    node = next((item for item in nodes.values() if item.squad_id == squad.id), None)
-    names: list[str] = []
-    visited: set[int] = set()
-    while node is not None and node.id not in visited:
-        visited.add(node.id)
-        names.append(node.name)
-        node = nodes.get(node.parent_id)
-    fields['formation_unit'] = ' > '.join(reversed(names)) if names else squad.name
+    fields['formation_unit'] = squad_labels(db, [squad.id], full_path=True)[squad.id]
     assignment = db.scalar(select(Assignment).where(
         Assignment.person_id == person.military_number,
         Assignment.squad_id == person.squad_id,

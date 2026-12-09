@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
-// Compile only the two data adapters in memory; all HTTP responses below are explicit fixtures.
+// Compile the data adapters and shared transport helpers; HTTP responses below are explicit fixtures.
 function compile(name, imports = {}) {
   const source = readFileSync(new URL(`../src/features/review/${name}.ts`, import.meta.url), 'utf8').replaceAll('import.meta.env', '({})')
   let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
   for (const [name, url] of Object.entries(imports)) js = js.replaceAll(`'${name}'`, `'${url}'`).replaceAll(`"${name}"`, `'${url}'`)
   return `data:text/javascript;base64,${Buffer.from(js).toString('base64')}`
 }
-const classifierUrl = compile('classifierApi')
+const classifierUrl = compile('classifierApi', { '../../shared/http': compile('../../shared/http') })
 const api = await import(compile('api', { './classifierApi': classifierUrl }))
 const classifier = await import(classifierUrl)
 let calls, events, rows

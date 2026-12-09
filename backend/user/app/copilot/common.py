@@ -1,4 +1,4 @@
-"""Shared pieces for Copilot tools: result types, Korean particles, squad labels."""
+"""Shared Copilot result types, personnel literals, and Korean particles."""
 
 from __future__ import annotations
 
@@ -7,12 +7,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from user.app.copilot.schemas import Download, Proposal, Suggestion, UiAction
-from user.app.models.organization import OrganizationNode
-from user.app.models.squad import Squad
 
 Branch = Literal["육군", "해군", "공군", "해병대"]
 Category = Literal["병사", "부사관", "장교", "간부"]
@@ -45,14 +40,3 @@ def josa(word: str, with_final: str, without_final: str) -> str:
 	if "가" <= last <= "힣":
 		return with_final if (ord(last) - ord("가")) % 28 else without_final
 	return with_final if last.isdigit() and last in "013678" else without_final
-
-
-def squad_label(db: Session, squad_id: int) -> str:
-	"""'1소대 3분대' 형식. 조직도에 없으면 분대 이름을 그대로 쓴다."""
-	node = db.scalar(select(OrganizationNode).where(OrganizationNode.squad_id == squad_id))
-	if node is not None and node.parent_id is not None:
-		parent = db.get(OrganizationNode, node.parent_id)
-		if parent is not None and parent.kind == "platoon" and not node.name.startswith(parent.name):
-			return f"{parent.name} {node.name}"
-	squad = db.get(Squad, squad_id)
-	return squad.name if squad is not None else f"{squad_id}번 분대"

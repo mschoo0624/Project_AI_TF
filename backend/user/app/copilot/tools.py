@@ -25,7 +25,8 @@ from user.app.copilot.prosecution import (
 	propose_prosecution_draft, show_prosecution_basis,
 )
 from user.app.copilot.report import StatusReportArgs, draft_status_report
-from user.app.copilot.common import TRANSFER_REGISTRATION, Tool, ToolResult, josa, squad_label
+from user.app.copilot.common import TRANSFER_REGISTRATION, Tool, ToolResult, josa
+from user.app.services.organization_labels import squad_label, squad_labels
 from user.app.copilot.filters import PersonFilter, resolve_people
 from user.app.copilot.schemas import PlannedAssignment, Proposal, SquadOption, Suggestion, UiAction
 from user.app.models.organization import OrganizationNode
@@ -132,10 +133,11 @@ class TransferSquadArgs(BaseModel):
 
 
 def _options(db: Session, recommendations: list[dict[str, object]]) -> list[SquadOption]:
+	names = squad_labels(db, (int(item["squad_id"]) for item in recommendations))
 	return [
 		SquadOption(
 			squad_id=int(item["squad_id"]),
-			squad_name=squad_label(db, int(item["squad_id"])),
+			squad_name=names[int(item["squad_id"])],
 			current_count=int(item["current_count"]),
 			reason=str(item["reason"]),
 		)
@@ -415,7 +417,7 @@ def propose_bulk_assignment(db: Session, args: BulkAssignmentArgs) -> ToolResult
 	if result is None:
 		return ToolResult("편제가 없어요. 편제 화면에서 소대와 분대를 먼저 만들어 주세요.")
 	planned, reasons, no_room = result
-	names = {squad_id: squad_label(db, squad_id) for squad_id in {int(item["squad_id"]) for item in planned}}
+	names = squad_labels(db, (int(item["squad_id"]) for item in planned))
 	notes = [f"제외 {count}명: {reason}" for reason, count in sorted(reasons.items(), key=lambda pair: -pair[1])]
 	if planned and no_room:
 		notes.append(no_room_note(no_room))
@@ -500,7 +502,7 @@ def propose_release(db: Session, args: ReleaseArgs) -> ToolResult:
 	if not people:
 		return ToolResult(f"{label} 중 편성된 인원이 없어요.", conditions=chips)
 	people.sort(key=lambda person: (person.squad_id, person.military_number))
-	names = {squad_id: squad_label(db, squad_id) for squad_id in {person.squad_id for person in people}}
+	names = squad_labels(db, (person.squad_id for person in people))
 	return ToolResult(
 		f"편성된 {label} {len(people)}명({len(names)}개 분대)의 편성을 해제하는 안이에요. 카드에서 확인하고 [승인]하면 해제됩니다.",
 		[UiAction(type="navigate", tab="roster", subtab="people"),

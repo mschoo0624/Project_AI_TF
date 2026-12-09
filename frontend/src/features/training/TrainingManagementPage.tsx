@@ -1,7 +1,7 @@
 import type { TrainingTabId as TrainingTab } from './trainingtabs'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { apiBase, authenticatedFetch } from './auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
 import { hasTrainingRounds } from './trainingRounds'
 import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours } from './trainingHours.mjs'
 import { MonthCalendar, MonthList, PageHeading, SummaryCards } from '../unit/ScheduleBoard'

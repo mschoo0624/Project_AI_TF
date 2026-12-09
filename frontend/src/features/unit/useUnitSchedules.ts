@@ -1,7 +1,7 @@
 // 부대 일정 상태. 화면에 들어올 때(그리고 동대를 바꿀 때) 서버에서 새로 불러옵니다.
 import { useCallback, useEffect, useState } from 'react'
 import { dongdaesOfAudit } from '../mypage/orgData'
-import { readAuth } from '../training/auth'
+import { readAuth } from '../auth/auth'
 import { listSchedules } from './scheduleApi'
 import type { UnitSchedule } from './types'
 

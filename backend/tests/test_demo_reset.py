@@ -215,16 +215,18 @@ def test_simplified_test_positions_auto_assign_with_branch_and_eligibility_rules
             item for item in assigned
             if item["branch"] == "육군" and item["category"] == "병사" and item["position"] == "소총수"
         ]
-        assert len(army_rifle_assigned) >= 22, [
-            (person.military_number, blockers.get(person.military_number))
-            for person in people
+        expected_rifle = {
+            person.military_number for person in people
             if person.branch == "육군" and person.rank == "병장" and person.position == "소총수"
-            and person.military_number not in assigned_ids
-        ]
-        assert sum(item["branch"] == "육군" and item["category"] == "병사" and item["position"] == "보병"
-                   for item in assigned) >= 11
-        assert sum(item["branch"] == "해군" and item["category"] == "병사" and item["position"] == "보병"
-                   for item in assigned) >= 11
+            and person.military_number not in blockers
+        }
+        assert expected_rifle
+        assert {item['military_number'] for item in army_rifle_assigned} == expected_rifle
+        for branch in ("육군", "해군"):
+            expected = {person.military_number for person in people
+                        if person.branch == branch and person.rank == "병장" and person.position == "보병"
+                        and person.military_number not in blockers}
+            assert expected and expected <= assigned_ids
         assert all(item["tier"] == "적소" for item in assigned)
         group_counts = Counter((item["branch"], item["category"], item["position"]) for item in assigned)
         full_groups = {

@@ -3,7 +3,7 @@
 // 개발 모드(import.meta.env.DEV)에서만 보이며, 백엔드를 호출하지 않고 화면에서 보이는 사용자 정보만 바꿉니다.
 // (실제 로그인 토큰은 그대로라 다른 화면의 데이터 조회는 로그인한 실제 계정 권한으로 동작합니다.)
 import { useEffect, useState } from 'react'
-import { readDevUser, setDevUser } from '../training/auth'
+import { readDevUser, setDevUser } from '../auth/auth'
 import { DEV_ACCOUNTS } from './devAccounts'
 import './DevAccountSwitcher.css'
 

@@ -8,8 +8,7 @@ import shutil
 import subprocess
 import sys
 
-DESKTOP = Path(__file__).resolve().parent
-ROOT = DESKTOP.parent
+from build_environment import ROOT, DESKTOP, check_npm_dependencies
 ASSETS = DESKTOP / '.offline'
 PREPARE = 'npm --prefix desktop run prepare-offline'
 
@@ -117,7 +116,6 @@ def probe_model(download=False):
 
 
 def prepare():
-    from build import check_npm_dependencies
     check_npm_dependencies()
     subprocess.run(['node', str(DESKTOP / 'electron-assets.cjs'), '--prepare', str(ASSETS / 'electron')],
                    cwd=DESKTOP, check=True)

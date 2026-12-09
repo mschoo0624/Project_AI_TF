@@ -5,12 +5,11 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from user.app.models.education import Education
-from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
-from user.app.models.squad import Squad
 from user.app.models.training_schedule import TrainingNotification, TrainingSchedule
 from user.app.models.prosecution_document import ProsecutionDocument
 from user.app.services import prosecution_defaults
+from user.app.services.organization_labels import squad_labels
 from user.app.services.training import (
     load_training_inputs, training_absence_assessment,
 )
@@ -32,22 +31,7 @@ def repeat_status(db: Session, person_id: str | None, *, exclude_id: str | None 
 
 def reserve_unit_names(db: Session, people: list[Person]) -> dict[int, str]:
     """Resolve actual unit names once, independent of the number of people."""
-    squad_ids = {person.squad_id for person in people if person.squad_id is not None}
-    if not squad_ids:
-        return {}
-    names_by_squad = dict(db.execute(select(Squad.id, Squad.name).where(Squad.id.in_(squad_ids))).all())
-    nodes = {node.id: node for node in db.scalars(select(OrganizationNode)).all()}
-    for node in nodes.values():
-        if node.squad_id not in squad_ids:
-            continue
-        squad_id = node.squad_id
-        names, visited = [], set()
-        while node is not None and node.id not in visited:
-            names.append(node.name)
-            visited.add(node.id)
-            node = nodes.get(node.parent_id)
-        names_by_squad[squad_id] = ' > '.join(reversed(names))
-    return names_by_squad
+    return squad_labels(db, (person.squad_id for person in people), full_path=True)
 
 
 def draft_sources(db: Session, person: Person, *, unit_code: str | None = None,

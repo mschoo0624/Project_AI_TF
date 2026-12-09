@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { authenticatedFetch } from '../training/auth'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { authenticatedFetch } from '../auth/auth'
 import { automaticAssignmentSummary, type FormationFillResult, operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
 import ResourceRosterPage from './ResourceRosterPage'
+import { indexOrganization, type OrganizationNode } from './organizationTree'
 
 type Squad = {
   id: number
@@ -72,17 +73,6 @@ type FormationOverview = {
   total_shortfall: number
 }
 
-type OrganizationNode = {
-  id: number
-  parent_id: number | null
-  kind: 'root' | 'company' | 'platoon' | 'squad'
-  name: string
-  squad_id: number | null
-  person_count: number
-  planned_strength: number | null
-  planned_actual: number | null
-  shortfall: number | null
-}
 type ScopedResult = FormationFillResult & {
   scope_id: number
   assigned?: { military_number: string; squad_id: number; name?: string }[]
@@ -358,15 +348,17 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     return () => controller.abort()
   }, [selectedId, refreshKey])
 
-  const selected = nodes.find(node => node.id === selectedId) ?? null
-  const childrenOf = (id: number) => nodes.filter(node => node.parent_id === id)
-  const descendants = (id: number): OrganizationNode[] => childrenOf(id).flatMap(node => [node, ...descendants(node.id)])
-  const scopedNodes = selected ? [selected, ...descendants(selected.id)] : []
-  const scopedIds = new Set(scopedNodes.map(node => node.squad_id).filter((id): id is number => id !== null))
-  const squadNames = new Map(squads.map(squad => [squad.id, squad.name]))
-  const rosterDetails = new Map(squads.flatMap(squad =>
-    (squad.roster ?? []).map(person => [person.military_number, person] as const)))
-  const roster: FormationRow[] = overview
+  const tree = useMemo(() => indexOrganization(nodes), [nodes])
+  const { childrenOf } = tree
+  const selected = selectedId === null ? null : tree.byId.get(selectedId) ?? null
+  const scopedNodes = useMemo(() => selected ? [selected, ...tree.descendantsOf(selected.id)] : [], [selected, tree])
+  const scopedNodeIds = useMemo(() => new Set(scopedNodes.map(node => node.id)), [scopedNodes])
+  const scopedIds = useMemo(() => new Set(scopedNodes.map(node => node.squad_id)
+    .filter((id): id is number => id !== null)), [scopedNodes])
+  const squadNames = useMemo(() => new Map(squads.map(squad => [squad.id, squad.name])), [squads])
+  const rosterDetails = useMemo(() => new Map(squads.flatMap(squad =>
+    (squad.roster ?? []).map(person => [person.military_number, person] as const))), [squads])
+  const roster = useMemo<FormationRow[]>(() => overview
     ? overview.people.map(person => ({
       ...person,
       ...rosterDetails.get(person.military_number),
@@ -376,29 +368,29 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
       (squad.roster ?? []).map(person => ({
         ...person, squad_id: squad.id, squad_name: squad.name, squadName: squad.name,
         assignment_state: 'assigned' as const, exclusion_reason: null,
-      })))
-  const newAssignmentIds = new Set(
+      }))), [overview, rosterDetails, scopedIds, squadNames, squads])
+  const newAssignmentIds = useMemo(() => new Set(
     (result?.assigned ?? overview?.assignments ?? []).map(person => person.military_number),
-  )
-  const poolRows = activePool === 'eligible' ? roster.filter(person => person.assignment_state === 'eligible')
+  ), [result, overview])
+  const poolRows = useMemo(() => activePool === 'eligible' ? roster.filter(person => person.assignment_state === 'eligible')
     : activePool === 'excluded' ? roster.filter(person => person.assignment_state === 'excluded')
     : activePool === 'new' ? roster.filter(person => newAssignmentIds.has(person.military_number))
     : activePool === 'vacancies' ? []
     : roster.filter(person => person.assignment_state === 'assigned' && person.squad_id !== null
-      && scopedIds.has(person.squad_id))
-  const filtered = poolRows.filter(person => {
+      && scopedIds.has(person.squad_id)), [activePool, roster, newAssignmentIds, scopedIds])
+  const filtered = useMemo(() => {
     const q = applied.query.trim().toLowerCase()
-    return (!q || person.name.toLowerCase().includes(q) || person.military_number.toLowerCase().includes(q))
+    return poolRows.filter(person => (!q || person.name.toLowerCase().includes(q) || person.military_number.toLowerCase().includes(q))
       && (!applied.category || person.category === applied.category)
       && (!applied.branch || person.branch === applied.branch)
       && (!applied.position || person.position === applied.position)
       && (!applied.squadId || String(person.squad_id ?? '') === applied.squadId)
       && (!applied.specialtyCategory || person.specialty_category === applied.specialtyCategory)
-      && (!applied.status || operationalStatusKeys(person.operational_statuses).includes(applied.status))
-  })
+      && (!applied.status || operationalStatusKeys(person.operational_statuses).includes(applied.status)))
+  }, [poolRows, applied])
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const actualPage = Math.min(page, pageCount)
-  const sorted = [...filtered].sort((a, b) => {
+  const sorted = useMemo(() => [...filtered].sort((a, b) => {
     const left = sort.key === 'status' ? operationalStatusLabels(a.operational_statuses).join(', ') : a[sort.key]
     const right = sort.key === 'status' ? operationalStatusLabels(b.operational_statuses).join(', ') : b[sort.key]
     if (left == null && right != null) return 1
@@ -406,34 +398,23 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     const comparison = rosterCollator.compare(String(left ?? ''), String(right ?? ''))
     return (sort.direction === 'ascending' ? comparison : -comparison)
       || rosterCollator.compare(a.military_number, b.military_number)
-  })
+  }), [filtered, sort])
   const pageRows = sorted.slice((actualPage - 1) * pageSize, actualPage * pageSize)
   const selectedMembers = poolRows.filter(person => checkedMembers.has(person.military_number))
   const allMembersChecked = filtered.length > 0 && filtered.every(person => checkedMembers.has(person.military_number))
-  const positions = [...new Set(roster.map(person => person.position).filter((value): value is string => !!value))].sort()
-  const branches = [...new Set(roster.map(person => person.branch).filter(Boolean))].sort(rosterCollator.compare)
+  const positions = useMemo(() => [...new Set(roster.map(person => person.position)
+    .filter((value): value is string => !!value))].sort(), [roster])
+  const branches = useMemo(() => [...new Set(roster.map(person => person.branch).filter(Boolean))].sort(rosterCollator.compare), [roster])
   const canReleaseSelected = selectedMembers.length > 0 && selectedMembers.every(person =>
     person.assignment_state === 'assigned' && person.squad_id !== null && scopedIds.has(person.squad_id))
-  const breadcrumb: OrganizationNode[] = []
-  if (selected) {
-    let current: OrganizationNode | undefined = selected
-    while (current) {
-      breadcrumb.unshift(current)
-      current = nodes.find(node => node.id === current?.parent_id)
-    }
-  }
+  const breadcrumb = useMemo(() => selected ? tree.pathTo(selected.id) : [], [selected, tree])
   const mayAdd = selected ? canAdd[selected.kind] : []
   const canAutoFill = scopedNodes.some(node =>
     node.kind === 'squad' && node.planned_strength !== null)
-  const candidateParents = selected ? nodes.filter(node =>
-    node.id !== selected.id && canAdd[node.kind].includes(selected.kind)
-      && !descendants(selected.id).some(child => child.id === node.id)) : []
-  const selectedPathIds = new Set<number>()
-  let selectedAncestor: OrganizationNode | undefined = selected ?? undefined
-  while (selectedAncestor) {
-    if (childrenOf(selectedAncestor.id).length) selectedPathIds.add(selectedAncestor.id)
-    selectedAncestor = nodes.find(node => node.id === selectedAncestor?.parent_id)
-  }
+  const candidateParents = useMemo(() => selected ? nodes.filter(node =>
+    !scopedNodeIds.has(node.id) && canAdd[node.kind].includes(selected.kind)) : [], [selected, nodes, scopedNodeIds])
+  const selectedPathIds = useMemo(() => new Set(breadcrumb.filter(node => childrenOf(node.id).length)
+    .map(node => node.id)), [breadcrumb, childrenOf])
   const retry = () => {
     setLoading(true)
     setOverviewLoading(true)
@@ -448,21 +429,20 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     setOverviewError('')
     onRefresh()
   }
-  const treeVisibleIds = new Set<number>()
-  const treeSearchExpandedIds = new Set<number>()
-  if (treeQuery.trim()) {
+  const { treeVisibleIds, treeSearchExpandedIds } = useMemo(() => {
+    const treeVisibleIds = new Set<number>()
+    const treeSearchExpandedIds = new Set<number>()
     const query = treeQuery.trim().toLocaleLowerCase()
-    const matches = nodes.filter(node => node.name.toLocaleLowerCase().includes(query))
+    const matches = query ? nodes.filter(node => node.name.toLocaleLowerCase().includes(query)) : []
     for (const match of matches) {
       treeVisibleIds.add(match.id)
-      let parent = nodes.find(node => node.id === match.parent_id)
-      while (parent) {
+      for (const parent of tree.pathTo(match.id).slice(0, -1)) {
         treeVisibleIds.add(parent.id)
         treeSearchExpandedIds.add(parent.id)
-        parent = nodes.find(node => node.id === parent?.parent_id)
       }
     }
-  }
+    return { treeVisibleIds, treeSearchExpandedIds }
+  }, [nodes, tree, treeQuery])
   const selectNode = (node: OrganizationNode) => {
     setSelectedId(node.id)
     setOverview(null)
@@ -472,13 +452,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     setActivePool(null)
     setResult(null)
     setCheckedMembers(new Set())
-    const path = new Set<number>()
-    let current: OrganizationNode | undefined = node
-    while (current) {
-      if (childrenOf(current.id).length) path.add(current.id)
-      current = nodes.find(item => item.id === current?.parent_id)
-    }
-    setExpanded(path)
+    setExpanded(new Set(tree.pathTo(node.id).filter(item => childrenOf(item.id).length).map(item => item.id)))
   }
 
   const mutate = async (path: string, init: RequestInit, failure: string) => {
@@ -551,11 +525,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   }
 
   const treeRows = (parentId: number | null, level: number): React.ReactNode =>
-    nodes.filter(node => node.parent_id === parentId && (!treeQuery.trim() || treeVisibleIds.has(node.id)))
-      .sort((a, b) => {
-        const order = { root: 0, platoon: 1, company: 2, squad: 3 }
-        return order[a.kind] - order[b.kind] || a.id - b.id
-      }).map(node => {
+    childrenOf(parentId).filter(node => !treeQuery.trim() || treeVisibleIds.has(node.id)).map(node => {
       const hasChildren = childrenOf(node.id).length > 0
       const open = treeQuery.trim() ? treeSearchExpandedIds.has(node.id)
         : expanded.has(node.id) || selectedPathIds.has(node.id)

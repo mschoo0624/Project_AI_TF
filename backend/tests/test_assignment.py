@@ -837,15 +837,14 @@ def test_auto_assign_resets_everyone_and_keeps_branch_category_groups_separate()
     assert db.get(Person, "inactive").squad_id is None
     assigned_groups = {
         squad_id: {
-            (person.branch, personnel_category(person.rank), person.position)
+            formation_group(person)
             for person in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()
         }
-        for squad_id in (1, 2)
+        for squad_id in db.scalars(select(Squad.id))
     }
     assert all(len(groups) <= 1 for groups in assigned_groups.values())
-    assert db.get(Person, "first").squad_id == 1
-    assert db.get(Person, "second").squad_id == 1
-    assert db.get(Person, "third").squad_id == 2
+    # First/second have different year bands; third also differs by category and role.
+    assert len({db.get(Person, number).squad_id for number in ("first", "second", "third")}) == 3
     assert db.get(Person, "first").mobilization_status == "동원지정"
     assert db.get(Person, "second").mobilization_status == "동원지정"
     assert db.get(Person, "third").mobilization_status == "동원지정"

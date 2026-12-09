@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 
 from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm, prosecution
-from user.app.copilot.common import josa, squad_label
+from user.app.copilot.common import josa
+from user.app.services.organization_labels import squad_label
 from user.app.copilot.exports import ExportArgs
 from user.app.copilot.filters import PersonFilter
 from user.app.copilot.insights import PersonSummaryArgs

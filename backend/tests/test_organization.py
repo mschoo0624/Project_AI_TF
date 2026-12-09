@@ -35,7 +35,7 @@ def test_scoped_formation_prefers_matching_supplied_army_specialty():
         for number, code in (("a-other", "1112"), ("z-exact", "1111")):
             db.add(Person(military_number=number, name=number, branch="육군", rank="병장",
                           specialty=code, position="소총수", service_year=1,
-                          status="active", mobilization_status="동원지정"))
+                          status="active", mobilization_status="동원지정", unit="test"))
         db.commit()
         result = assign_vacancies(db, squad.id)
         assert result["total_assigned"] == 1
@@ -44,9 +44,10 @@ def test_scoped_formation_prefers_matching_supplied_army_specialty():
 
 
 def add_person(db: Session, number: str, squad_id: int | None = None, branch: str = "육군") -> None:
+    unit = db.scalar(select(OrganizationNode.name).where(OrganizationNode.kind == "root"))
     db.add(Person(military_number=number, name=number, branch=branch, rank="병장",
                   specialty="3111101", position="행정병", service_year=1,
-                  status="active", mobilization_status="동원지정", squad_id=squad_id))
+                  status="active", mobilization_status="동원지정", squad_id=squad_id, unit=unit))
 
 
 @pytest.mark.parametrize("capacity", [2, 11, 14])
@@ -102,7 +103,7 @@ def test_scoped_fill_allows_navy_and_marine_but_not_different_personnel_category
         assert db.get(Person, "marine-candidate").squad_id == node.squad_id
         assert db.get(Person, "nco-candidate").squad_id is None
         members = list(db.scalars(select(Person).where(Person.squad_id == node.squad_id)))
-        assert {formation_group(person) for person in members} == {("해군·해병대", "병사", "행정병")}
+        assert {formation_group(person) for person in members} == {("해군·해병대", "병사", "행정병", "1~4년차")}
 
 
 def test_restart_preserves_configured_squad_capacity():

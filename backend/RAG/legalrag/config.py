@@ -1,7 +1,7 @@
 """
 All settings in one place. Every value can be overridden with an environment variable
 (e.g. `set RAG_TOP_K=8` on Windows cmd, `$env:RAG_TOP_K=8` in PowerShell).
-Values can also be written once in a `.env` file in the project root (KEY=value per line);
+Values can also be written once in `backend/RAG/.env` (KEY=value per line);
 real environment variables take precedence over `.env`.
 """
 from __future__ import annotations

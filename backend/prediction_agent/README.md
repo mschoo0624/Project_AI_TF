@@ -19,8 +19,14 @@ The backend's existing requirements also include these dependencies. From the
 `backend` directory, the API imports `prediction_agent.cache` and initializes
 both forecasts on startup. Dashboard HTTP routes remain unchanged.
 
-Input paths and cache paths are resolved relative to this package. The existing
-`RESERVE_FORCES_DATA_DIR` override remains supported; update an externally
-configured path if it explicitly points to the former `backend/prediction/data`.
+Population input paths use `RESERVE_FORCES_DATA_DIR` when set, otherwise this
+package's `dataset/` or `data/`. Attendance inputs remain in `data/`. Generated
+cache paths use `PREDICTION_CACHE_DIR` when set (the desktop app supplies its own
+runtime directory), otherwise this package directory.
 Population forecasting imports perform model training; attendance forecasting
 can be used separately without loading the population model.
+
+The population graph estimates the male population aged 20–29, not a count of
+identified reservists. Attendance rates are the arithmetic mean of each logged
+session's attended/final ratio; provisional 2026 planned headcounts are explicit
+constants in `attendance.py`. Neither forecast changes personnel or training DB records.

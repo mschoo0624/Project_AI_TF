@@ -12,7 +12,9 @@ function load(code, require, window, document) {
   return module.exports
 }
 const helpers = load(compile('./digital.ts'), name => { throw new Error(name) })
-const api = load(compile('./api.ts'), () => ({ authenticatedFetch() { throw new Error('Live HTTP disabled') }, apiBase: () => '' }))
+const http = load(compile('../../shared/http.ts'), name => { throw new Error(name) })
+const api = load(compile('./api.ts'), name => name === '../../shared/http' ? http
+  : ({ authenticatedFetch() { throw new Error('Live HTTP disabled') }, apiBase: () => '' }))
 const hookCode = compile('./useWorkLogEditor.ts')
 const day = (overrides = {}) => ({
   date: '2026-12-08', notes: '', version: 1, status: 'draft', last_event_id: 4, events: [], revisions: [], has_unconfirmed_changes: true,

@@ -1,144 +1,67 @@
-# 31사단 AI TF
-## 프로젝트 소개
-31사단 AI TF는 예비군 관련 개인 정보를 한곳에서 관리하고, 전투편성·연기·보류·교육·결재 업무를 효율화하기 위한 내부 업무 시스템입니다.
+# 31사단 AI TF · 온빛누리
 
-기존에 분산되어 있던 개인 정보를 통합하고, 실무자가 필요한 정보를 대시보드에서 빠르게 확인하고 수정할 수 있도록 하는 것을 목표로 합니다.
+예비군 인원·편성·훈련과 관련 행정 업무를 한곳에서 처리하는 웹 애플리케이션입니다. Windows 개발 PC에서 실행하는 Electron 시연 빌드도 제공합니다.
 
-## MVP 목표: 실시간에 가까운 통합 관리 대시보드 구축
+## 현재 구현 범위
 
-### 주요 기능
-1. 예비군 정보 통합 관리
-개인 정보 통합 조회
-군번, 군별, 계급, 특기, 소속부대 등 관리
-전입자 정보 등록 및 관리
-개인 정보 수정/삭제
-데이터 변경사항 즉시 반영
-2. 전투편성
-개인의 정보를 기반으로 적절한 분대에 편성합니다.
+- **인원·편성:** 인적사항 조회·수정, 전입, 편제 관리, 자동·수동 편성, 출입국 기록 관리
+- **훈련:** 훈련 일정·결과·차수·미이수 이월 관리, 무단불참에 따른 고발 대상 판정
+- **보류·연기:** 전자 PDF 접수, 유형별 정보 추출과 규칙 검증, 근거 확인·승인·반려, 처리 명부
+- **문서:** 고발장 작성·저장·첨부자료, 예비군 편성카드 PDF, 디지털·종이 일일업무일지 저장·결재
+- **현황·업무 지원:** 대시보드, 병력·참석 예측, 부대 일정, 법령 검색 챗봇, 업무 Copilot
 
-### 주요 판단 기준:
-소속부대
-군별
-간부/병사 여부
-특기
-동원일시
-집결일시
-보류/연기 여부
-편성 기준이 명확한 경우 AI보다 Backend Business Logic을 우선적으로 사용합니다.
+PDF의 텍스트·표·좌표는 pdfplumber로 읽고 Qwen이 유형별 정보를 추출합니다. 보류·연기 요건은 코드의 규칙으로 검사하며 최종 처리는 담당자가 결정합니다. 법령 챗봇은 준비된 법령 자료를 검색해 답변에 활용합니다. 현재 구현은 제출 문서의 진위를 자동 인증하거나 모든 행정 판단을 AI로 대체하는 시스템이 아닙니다.
 
-### 3. 보류 / 연기 관리
-예비군을 다음과 같이 관리합니다.
+## 실행과 문서
 
-일반
-보류
-연기
-결재 대기
-고발 검토
-고발
-보류/연기 신청 → 실무자 검토 → 승인/거절의 workflow를 제공합니다.
+설치 의존성·모델·초기 데이터 준비 후 저장소 루트에서 각각 다른 터미널로 실행합니다.
 
-### 4. Dashboard
-한 화면에서 주요 현황을 확인할 수 있도록 합니다.
+```powershell
+# 통합 백엔드
+.\backend\.venv\Scripts\python.exe -m uvicorn user.app.main:app --app-dir backend --host 127.0.0.1 --port 8002
 
-전체 인원
-가용 인원
-분대별 인원
-보류 인원
-연기 인원
-고발 관련 인원
-통계 및 시각화
-결재 대기 인원
+# 프론트엔드
+npm --prefix frontend run dev
+```
 
-### 5. 교육시간 관리
-교육연도가 변경될 때 발생하는 교육시간 관리 문제를 해결합니다.
+문서 AI와 챗봇의 로컬 모델 호출에는 Ollama가 필요합니다. 이미 실행 중인 경우 중복 실행하지 않습니다. API는 하나의 백엔드에 통합되어 있으며 Vite가 업무 API, `/classifier-api`, `/rag-api`를 8002로 전달합니다.
 
-과거 교육 기록을 보존하면서 새로운 교육연도의 교육시간을 관리하는 것을 목표로 합니다.
+| 문서 | 내용 |
+| --- | --- |
+| [백엔드](backend/README.md) | 설치·실행, DB, 테스트 자료, 계정과 API |
+| [프론트엔드](frontend/README.md) | 웹 실행·공통 설정·페이지별 문서 |
+| [문서 분류기](backend/classifier_agent/README.md) | PDF 추출·검증·검토 처리 |
+| [법령 검색](backend/RAG/README.md) | 법령 전처리·검색 인덱스·모델 설정 |
+| [예측 모델](backend/prediction_agent/README.md) | 대시보드 예측과 캐시 |
+| [데스크톱 빌드](desktop/README.md) | 오프라인 빌드 준비·EXE·ZIP 생성 |
+| [테스트](backend/tests/README.md) | 전체 검사와 임시 데이터 격리 |
 
-### 6. 알림
-보류서 등 업무 요청이 생성되면 실무자가 확인할 수 있도록 알림을 제공합니다.
+고발장·업무일지 등 개별 화면의 사용법과 저장 방식은 해당 기능 폴더의 README에서 관리합니다. 개발용 권한 우회가 남은 API와 실제 로그인을 요구하는 API가 함께 있으므로 현재 권한 범위는 백엔드 안내를 확인하세요.
 
-## AI
-AI는 MVP의 필수 요소가 아닙니다.
+## 파일 구조
 
-현재 핵심 기능은 다음과 같습니다.
+```text
+AITF/
+├── frontend/
+│   └── src/
+│       ├── features/          업무별 화면·상태·API, 공통 인증(auth)
+│       ├── components/        공용 UI
+│       ├── shared/            기능 간 공통 HTTP 처리
+│       └── assets/            화면 자산과 문서 원본 양식
+├── backend/
+│   ├── user/app/
+│   │   ├── api/               업무 HTTP 경로
+│   │   ├── models/, schemas/  DB 모델과 입력·응답 구조
+│   │   ├── services/          업무 규칙과 공통 조회·처리
+│   │   ├── copilot/           업무 챗봇
+│   │   ├── formation_card/    편성카드 PDF
+│   │   └── worklog/           일지 저장·결재·PDF
+│   ├── classifier_agent/     문서 추출·규칙 검증, specifications/, evaluation/
+│   ├── RAG/                  법령 전처리·검색·답변
+│   ├── prediction_agent/     인원·참석 예측
+│   └── tests/                업무·문서 회귀 테스트
+├── desktop/                  실행기, 빌드·오프라인 자산 준비 도구
+└── presentations/            발표자료
+```
 
-Data Management
-       +
-Business Rules
-       +
-Approval Workflow
-       +
-Dashboard
-
-향후 필요에 따라 AI를 추가할 수 있습니다.
-
-예:
-
-문서 정보 자동 추출
-보류/연기 사유 분류 보조
-규정 검색
-이상 데이터 탐지
-자연어 기반 데이터 조회
-
-## Development Roadmap
-### Phase 1 — Database
- SQLite 설정
- Person 모델
- Squad 모델
- Assignment 모델
- Education 모델
- Postponement 모델
- User 모델
- AuditLog 모델
-### Phase 2 — Basic API
- Person CRUD
- Squad CRUD
- Assignment API
- Dashboard API
-### Phase 3 — Business Logic
- 편성 규칙 구현
- 가용 인원 계산
- 보류/연기 상태 관리
- 교육시간 관리
- 데이터 검증
-### Phase 4 — Approval System
- 보류/연기 신청
- 결재 대기 목록
- 승인/거절
- 알림
- Audit Log
-### Phase 5 — Authentication
- Login
- User roles
- Permission system
- Backend authorization
-### Phase 6 — Frontend Integration
- Dashboard
- 인원 관리 화면
- 분대 편성 화면
- 결재 화면
- 통계 화면
-### Phase 7 — Testing & Deployment
- pytest
- API 테스트
- Business Logic 테스트
- Docker
- Linux server
- Logging
- Deployment
-## MVP Priority
-🔴 1. Database
-🔴 2. FastAPI
-🔴 3. SQL / PostgreSQL
-🔴 4. CRUD API
-🔴 5. 편성 Business Logic
-🔴 6. 보류/연기 Workflow
-🔴 7. Dashboard
-🟠 8. Authentication / Authorization
-🟠 9. Audit Log
-🟠 10. Testing
-🟡 11. Docker / Deployment
-🟡 12. AI
-
-# Goal
-"분산된 예비군 관련 정보를 하나의 시스템에서 관리하고, 편성·보류·연기·교육·결재 업무를 빠르고 정확하게 처리할 수 있는 통합 업무 시스템 구축."
+`backend/project_ai_tf.db`가 기본 업무 DB입니다. DB 경로를 변경하거나 테스트 자료를 초기화하는 작업은 백엔드 안내의 명시적인 명령으로 수행합니다. 실행 데이터·제출 원본과 빌드 결과는 소스와 구분해 관리합니다.

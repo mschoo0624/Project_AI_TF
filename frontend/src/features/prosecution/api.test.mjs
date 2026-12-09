@@ -7,11 +7,16 @@ const source = readFileSync(new URL('./api.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
+const sharedModule = { exports: {} }
+new Function('module', 'exports', ts.transpileModule(readFileSync(new URL('../../shared/http.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText)(sharedModule, sharedModule.exports)
 
 function loadApi(authenticatedFetch) {
   const module = { exports: {} }
   new Function('require', 'module', 'exports', outputText)(name => {
-    assert.equal(name, '../training/auth')
+    if (name === '../../shared/http') return sharedModule.exports
+    assert.equal(name, '../auth/auth')
     return { authenticatedFetch, apiBase: () => '/api' }
   }, module, module.exports)
   return module.exports

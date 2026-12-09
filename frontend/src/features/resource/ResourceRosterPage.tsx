@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { RosterHeading, RosterSummary, RosterPagination } from '../../components/PersonnelRosterParts'
 import type { FormEvent } from 'react'
-import { authenticatedFetch } from '../training/auth'
+import { authenticatedFetch } from '../auth/auth'
 import PersonProfileFields from './PersonProfileFields'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'

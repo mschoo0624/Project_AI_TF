@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiBase, authenticatedFetch } from '../training/auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
+import { readErrorDetail } from '../../shared/http'
 
 export default function FormationCardDownloadButton({ militaryNumber, name }: { militaryNumber: string; name: string }) {
   const [loading, setLoading] = useState(false)
@@ -27,8 +28,7 @@ export default function FormationCardDownloadButton({ militaryNumber, name }: { 
         signal: controller.signal, cache: 'no-store',
       })
       if (!response.ok) {
-        const data: unknown = await response.json().catch(() => null)
-        const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
+        const detail = await readErrorDetail(response)
         throw new Error(`${typeof detail === 'string' ? detail : '편성카드를 생성하지 못했습니다.'} (HTTP ${response.status})`)
       }
       if (!response.headers.get('Content-Type')?.toLowerCase().includes('application/pdf')) {

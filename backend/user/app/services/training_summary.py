@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from user.app.models.education import Education
 from user.app.models.person import Person
-from user.app.services.training import COMPLETED, all_training_progress, load_training_inputs, training_progress
+from user.app.services.training import (
+	TrainingInputs, UNEXCUSED_ABSENCE, all_training_progress, load_training_inputs,
+	training_absence_assessment,
+)
 
 
 @dataclass(frozen=True)
@@ -23,10 +24,12 @@ class YearHours:
 	needs_review_reason: str | None = None
 
 
-def current_year_hours(db: Session, people: list[Person]) -> dict[str, YearHours]:
+def current_year_hours(
+	db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
+) -> dict[str, YearHours]:
 	"""Military number → current service year hours. People without a valid year are skipped."""
 	valid_people = [person for person in people if person.service_year is not None and person.service_year >= 0]
-	inputs = load_training_inputs(db, valid_people)
+	inputs = inputs if inputs is not None else load_training_inputs(db, valid_people)
 	result: dict[str, YearHours] = {}
 	for person in valid_people:
 		current = person.service_year
@@ -43,18 +46,22 @@ def current_year_hours(db: Session, people: list[Person]) -> dict[str, YearHours
 	return result
 
 
-def prosecution_reasons(db: Session, people: list[Person], hours: dict[str, YearHours]) -> dict[str, str]:
-	"""Military number → 고발 검토 사유. 판단은 training_progress 그대로 하되,
-	미이수·불참 기록이 있는 3년차 이상만 계산한다(그 외에는 대상이 될 수 없다)."""
-	ids = [person.military_number for person in people if (person.service_year or 0) >= 3]
-	with_failures = set(db.scalars(
-		select(Education.person_id).where(Education.person_id.in_(ids), Education.attendance_status.not_in(COMPLETED))
-	).all())
+def prosecution_reasons(
+	db: Session, people: list[Person], *, inputs: dict[str, TrainingInputs] | None = None,
+) -> dict[str, str]:
+	"""Use the roster's incident assessment, including earlier obligations and first-year reservists."""
+	inputs = inputs if inputs is not None else load_training_inputs(db, people)
 	result: dict[str, str] = {}
 	for person in people:
-		if person.military_number not in with_failures or person.military_number not in hours:
+		source = inputs[person.military_number]
+		if not any(record.attendance_status in UNEXCUSED_ABSENCE and record.confirmed_by
+		           for record in source.records):
 			continue
-		progress = training_progress(db, person, person.service_year, hours[person.military_number].carryover)
-		if progress["prosecution_risk"]:
-			result[person.military_number] = str(progress["prosecution_reason"])
+		reasons_by_year: dict[int, str] = {}
+		for trigger in training_absence_assessment(db, person, inputs=source).triggers:
+			year = int(trigger['service_year'])
+			if 0 <= year <= max(8, person.service_year or 0):
+				reasons_by_year.setdefault(year, str(trigger['reason']))
+		if reasons_by_year:
+			result[person.military_number] = reasons_by_year[max(reasons_by_year)]
 	return result

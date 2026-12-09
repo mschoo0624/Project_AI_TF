@@ -5,7 +5,7 @@ import TodoBar from './TodoBar'
 import { refreshTodo } from './todoStore'
 import { useStickToBottom } from './useStickToBottom'
 import { assignmentReviewWarning, confirmProsecutionReview, transferReviewWarning } from '../resource/personStatus'
-import { authenticatedFetch } from '../training/auth'
+import { authenticatedFetch } from '../auth/auth'
 
 // 업무 Copilot (main app /copilot/chat). Copilot은 조회·제안만 하고,
 // 저장은 제안 카드의 [승인]을 눌렀을 때 이 화면이 기존 API를 직접 호출합니다.

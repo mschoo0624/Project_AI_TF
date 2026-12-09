@@ -25,8 +25,10 @@ class DataIssue:
 	fix: str | None = None  # Copilot에 이어서 보낼 수 있는 요청
 
 
-def find_data_issues(db: Session) -> list[DataIssue]:
-	people = list(db.scalars(select(Person).order_by(Person.military_number)).all())
+def find_data_issues(
+	db: Session, *, people: list[Person] | None = None, blocked: dict[str, str] | None = None,
+) -> list[DataIssue]:
+	people = people if people is not None else list(db.scalars(select(Person).order_by(Person.military_number)).all())
 	members: dict[int, list[Person]] = defaultdict(list)
 	for person in people:
 		if person.squad_id is not None:
@@ -42,7 +44,7 @@ def find_data_issues(db: Session) -> list[DataIssue]:
 		names[node.squad_id] = f"{parent.name} {node.name}" if parent is not None and parent.kind == "platoon" else node.name
 	issues: list[DataIssue] = []
 
-	blocked = assignment_blockers(db, people)
+	blocked = blocked if blocked is not None else assignment_blockers(db, people)
 	wrong = [person for person in people if person.squad_id is not None and person.military_number in blocked]
 	if wrong:
 		reasons: dict[str, int] = defaultdict(int)

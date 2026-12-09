@@ -14,8 +14,10 @@ function load(code, require, window) {
 }
 
 const helpers = load(compile('./draft.ts'), name => { throw new Error(`Unexpected import ${name}`) })
+const http = load(compile('../../shared/http.ts'), name => { throw new Error(`Unexpected import ${name}`) })
 const apiHelpers = load(compile('./api.ts'), name => {
-  if (name === '../training/auth') return { authenticatedFetch: () => { throw new Error('Live HTTP is disabled') }, apiBase: () => '' }
+  if (name === '../../shared/http') return http
+  if (name === '../auth/auth') return { authenticatedFetch: () => { throw new Error('Live HTTP is disabled') }, apiBase: () => '' }
   throw new Error(`Unexpected import ${name}`)
 })
 const hookCode = compile('./useProsecutionDraft.ts')
