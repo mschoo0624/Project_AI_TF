@@ -944,7 +944,7 @@ def test_recommend_skips_full_squads_and_shows_positions() -> None:
 
     recommendations = recommend_squads_for_person(db, "new")
     assert [item["squad_id"] for item in recommendations] == [2]
-    assert recommendations[0]["reason"] == "육군 부사관 · 빈자리 9 · 소총수 2"
+    assert recommendations[0]["reason"] == "군별·인원 구분·직책·연차 구간 호환 · 현재 2/11명 · 빈자리 9석"
 
 
 def test_zero_year_reservists_are_never_assigned() -> None:

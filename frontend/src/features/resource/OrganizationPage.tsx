@@ -46,6 +46,33 @@ type FormationPerson = {
   exclusion_reason: string | null
 }
 type FormationRow = FormationPerson & { squadName: string }
+type SquadCandidate = {
+  military_number: string
+  name: string
+  branch: string
+  category: string
+  position: string | null
+  service_year: number | null
+  specialty: string | null
+  tier: string
+  rank: number
+  reason: string
+}
+type SquadCandidateGroup = {
+  branch: string
+  category: string
+  position: string
+  year_band: string | null
+  candidates: SquadCandidate[]
+}
+type SquadCandidateResponse = {
+  squad_id: number
+  squad_name: string
+  current_count: number
+  capacity: number
+  groups: SquadCandidateGroup[]
+  reason: string | null
+}
 type FormationOverview = {
   counts: {
     total_people: number
@@ -240,6 +267,10 @@ export default function OrganizationPage({
         <button type="button" disabled={rolloverWorking} onClick={() => setRolloverRefresh(value => value + 1)}>다시 조회</button>
         <button type="button" disabled={rolloverWorking} onClick={() => setRolloverOpen(false)}>닫기</button>
       </div>
+      <div className="rm-org-tree-legend" aria-label="분대 편성 상태 범례">
+        <span className="is-empty">○ 공석</span><span className="is-partial">◐ 일부</span>
+        <span className="is-full">● 만원</span><span className="is-alert">! 과원 / 확인 필요</span>
+      </div>
     </dialog>
     {detailPersonId !== null && <ResourceRosterPage key={detailPersonId}
       revision={revision} onDataChanged={onDataChanged} onOpenTrainingEvent={onOpenTrainingEvent}
@@ -261,6 +292,13 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   const [overview, setOverview] = useState<FormationOverview | null>(null)
   const [overviewLoading, setOverviewLoading] = useState(true)
   const [overviewError, setOverviewError] = useState('')
+  const [candidateState, setCandidateState] = useState<{
+    key: string
+    data: SquadCandidateResponse | null
+    loading: boolean
+    error: string
+  }>({ key: '', data: null, loading: false, error: '' })
+  const [candidateRefresh, setCandidateRefresh] = useState(0)
   const [treeQuery, setTreeQuery] = useState('')
   const [activePool, setActivePool] = useState<'new' | 'vacancies' | 'eligible' | 'excluded' | null>(null)
   const [showTree, setShowTree] = useState(true)
@@ -339,7 +377,10 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         if (!response.ok) throw new Error(await responseError(response, '편성 현황을 불러오지 못했습니다.'))
         return response.json() as Promise<FormationOverview>
       }).then(data => {
-        if (!controller.signal.aborted) setOverview(data)
+        if (!controller.signal.aborted) {
+          setOverview(data)
+          setOverviewError('')
+        }
       }).catch(cause => {
         if (!controller.signal.aborted) {
           setOverviewError(cause instanceof Error ? cause.message : '편성 현황을 불러오지 못했습니다.')
@@ -351,6 +392,36 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   const tree = useMemo(() => indexOrganization(nodes), [nodes])
   const { childrenOf } = tree
   const selected = selectedId === null ? null : tree.byId.get(selectedId) ?? null
+  const candidateSquadId = selected?.kind === 'squad' ? selected.squad_id : null
+  const candidateRequestKey = candidateSquadId !== null && activePool === 'eligible'
+    ? `${candidateSquadId}:${refreshKey}:${candidateRefresh}` : null
+  useEffect(() => {
+    if (!candidateRequestKey || candidateSquadId === null) return
+    const controller = new AbortController()
+    fetch(`${API_BASE}/squads/${candidateSquadId}/candidates`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error(await responseError(response, '편성 대상 추천을 불러오지 못했습니다.'))
+        return response.json() as Promise<SquadCandidateResponse>
+      }).then(data => {
+        if (!controller.signal.aborted) setCandidateState({
+          key: candidateRequestKey, data, loading: false, error: '',
+        })
+      }).catch(cause => {
+        if (!controller.signal.aborted) {
+          setCandidateState({
+            key: candidateRequestKey, data: null, loading: false,
+            error: cause instanceof Error ? cause.message : '편성 대상 추천을 불러오지 못했습니다.',
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [candidateRequestKey, candidateSquadId])
+  const currentCandidateState = candidateRequestKey && candidateState.key === candidateRequestKey
+    ? candidateState : {
+      key: candidateRequestKey ?? '', data: null,
+      loading: candidateRequestKey !== null, error: '',
+    }
+
   const scopedNodes = useMemo(() => selected ? [selected, ...tree.descendantsOf(selected.id)] : [], [selected, tree])
   const scopedNodeIds = useMemo(() => new Set(scopedNodes.map(node => node.id)), [scopedNodes])
   const scopedIds = useMemo(() => new Set(scopedNodes.map(node => node.squad_id)
@@ -445,6 +516,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   }, [nodes, tree, treeQuery])
   const selectNode = (node: OrganizationNode) => {
     setSelectedId(node.id)
+    setCandidateRefresh(value => value + 1)
     setOverview(null)
     setOverviewLoading(true)
     setOverviewError('')
@@ -524,15 +596,28 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     finally { setWorking(false) }
   }
 
+  const needsReviewSquadIds = new Set(squads.filter(squad =>
+    squad.roster?.some(person => person.operational_statuses.includes('편성 확인 필요'))).map(squad => squad.id))
   const treeRows = (parentId: number | null, level: number): React.ReactNode =>
     childrenOf(parentId).filter(node => !treeQuery.trim() || treeVisibleIds.has(node.id)).map(node => {
       const hasChildren = childrenOf(node.id).length > 0
       const open = treeQuery.trim() ? treeSearchExpandedIds.has(node.id)
         : expanded.has(node.id) || selectedPathIds.has(node.id)
-      const complete = node.planned_strength === null ? '—' : `${node.person_count}/${node.planned_strength}`
-      const fill = node.planned_strength ? Math.min(100, node.person_count / node.planned_strength * 100) : null
-      const fillState = fill === null || node.person_count === 0 ? 'empty'
+      const childSquads = node.kind === 'squad' ? [node] : tree.descendantsOf(node.id).filter(child => child.kind === 'squad')
+      const fillCount = node.kind === 'squad' ? node.person_count
+        : childSquads.reduce((count, squad) => count + squad.person_count, 0)
+      const fillCapacity = node.kind === 'squad' ? node.planned_strength
+        : childSquads.reduce((count, squad) => count + (squad.planned_strength ?? 0), 0)
+      const overfilled = fillCapacity !== null && fillCapacity > 0 && fillCount > fillCapacity
+      const needsReview = childSquads.some(squad => squad.squad_id !== null && needsReviewSquadIds.has(squad.squad_id))
+      const fill = fillCapacity ? Math.min(100, fillCount / fillCapacity * 100) : null
+      const fillState = overfilled || needsReview ? 'alert'
+        : fill === null || fillCount === 0 ? 'empty'
         : fill >= 100 ? 'full' : 'partial'
+      const stateLabel = overfilled ? '과원' : needsReview ? '확인 필요'
+        : fill === null ? '정원 미설정' : fillState === 'full' ? '만원'
+        : fillState === 'partial' ? '일부 편성' : '공석'
+      const complete = fillCapacity ? `${fillCount}/${fillCapacity}` : `${fillCount}/—`
       return <div key={node.id}>
         <div className={`rm-org-tree-item ${selectedId === node.id ? 'is-active' : ''}`}
           style={{ paddingLeft: `${12 + level * 13}px` }}>
@@ -546,7 +631,9 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
             <span aria-hidden="true" className="rm-org-folder">{node.kind === 'squad' ? '▢' : '▱'}</span>
             <span className="rm-org-tree-name">{node.name}<small>{unitNames[node.kind]}</small></span>
           </button>
-          <span className={`rm-org-tree-count is-${fillState}`}>{complete}
+          <span className={`rm-org-tree-count is-${fillState}`} aria-label={`${stateLabel}, ${complete}명`}>
+            <span className="rm-org-tree-state">{overfilled ? '!' : needsReview ? '⚠' : fillState === 'full' ? '●' : fillState === 'partial' ? '◐' : '○'} {stateLabel}</span>
+            <span>{complete}</span>
             {fill !== null && <span className="rm-org-tree-fill" aria-hidden="true"><i style={{ width: `${fill}%` }} /></span>}
           </span>
         </div>
@@ -613,7 +700,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
       </footer>
     </aside>}
 
-    <main className="rm-org-main" aria-busy={loading || overviewLoading || rosterLoading}>
+    <main className="rm-org-main" aria-busy={loading || overviewLoading || rosterLoading || currentCandidateState.loading}>
       <header className="rm-org-page-header">
         <div className="rm-org-page-title">
           <span>전투편성기구도</span>
@@ -743,7 +830,31 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         </div>}
       </section>}
 
-      {selected && activePool !== 'vacancies' && <section className="rm-org-roster" aria-label={`${poolTitle} 목록`}>
+      {selected && activePool === 'eligible' && selected.kind === 'squad' && <section className="rm-org-candidates" aria-label="분대 편성 대상 추천">
+        <header><div><h2>{selected.name} 편성 대상</h2>
+          <span>현재 {currentCandidateState.data?.current_count ?? selected.person_count}/{currentCandidateState.data?.capacity ?? selected.planned_strength ?? '—'}명</span></div>
+          <small>공유 편성 규칙 및 자동편성 순위 기준 · 그룹별 최대 3명</small>
+        </header>
+        {currentCandidateState.loading && <div className="rm-org-table-skeleton" aria-label="편성 대상 추천 로딩 중" role="status"><i /><i /><i /></div>}
+        {!currentCandidateState.loading && currentCandidateState.error && <div className="rm-org-empty-state is-error" role="alert">
+          <strong>편성 대상 추천을 불러오지 못했습니다.</strong><p>{currentCandidateState.error}</p>
+          <button type="button" onClick={() => setCandidateRefresh(value => value + 1)}>다시 시도</button>
+        </div>}
+        {!currentCandidateState.loading && !currentCandidateState.error && currentCandidateState.data?.groups.length
+          ? <div className="rm-org-candidate-groups">{currentCandidateState.data.groups.map(group => <section key={`${group.branch}-${group.category}-${group.position}-${group.year_band}`}>
+            <h3>{group.branch} {group.category} · {group.position} · {group.year_band ?? '연차 미등록'}</h3>
+            <ol>{group.candidates.map(candidate => <li key={candidate.military_number}>
+              <span className="rm-org-candidate-rank">{candidate.rank}순위</span>
+              <span><strong>{candidate.name}</strong><small>{candidate.military_number} · {candidate.reason}</small></span>
+            </li>)}</ol>
+          </section>)}</div>
+          : !currentCandidateState.loading && !currentCandidateState.error && <div className="rm-org-empty-state">
+            <strong>{currentCandidateState.data?.reason ?? '편성 대상이 없습니다.'}</strong>
+            <p>현재 분대와 호환되는 편성 대상이 없거나 분대 정원이 가득 찼습니다.</p>
+          </div>}
+      </section>}
+
+      {selected && activePool !== 'vacancies' && !(activePool === 'eligible' && selected.kind === 'squad') && <section className="rm-org-roster" aria-label={`${poolTitle} 목록`}>
         <header className="rm-org-roster-heading"><div><h2>{poolTitle}</h2><span>{filtered.length}명</span></div>
           {activePool === 'eligible' && <small>편성 대상 여부는 서버 판정을 표시합니다.</small>}
         </header>

@@ -9,13 +9,13 @@ const code = ts.transpileModule(readFileSync(new URL('./organizationTree.ts', im
 const { indexOrganization } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 const node = (id, parent_id, kind = 'squad') => ({ id, parent_id, kind, name: `부대${id}`, squad_id: kind === 'squad' ? id : null })
 
-test('indexed tree retains sibling order, breadcrumbs and the exact selected subtree', () => {
+test('indexed tree orders sibling squads by number, not node ID, and keeps the exact selected subtree', () => {
   const nodes = [node(1, null, 'root'), node(4, 1, 'company'), node(3, 1, 'platoon'),
-    node(7, 3), node(6, 3), node(8, 4), node(9, 1)]
+    { ...node(6, 3), name: '10분대' }, { ...node(7, 3), name: '2분대' }, node(8, 4), node(9, 1)]
   const original = structuredClone(nodes)
   const tree = indexOrganization(nodes)
   assert.deepEqual(tree.childrenOf(1).map(item => item.id), [3, 4, 9])
-  assert.deepEqual(tree.descendantsOf(3).map(item => item.id), [6, 7])
+  assert.deepEqual(tree.descendantsOf(3).map(item => item.id), [7, 6])
   assert.deepEqual(tree.pathTo(7).map(item => item.id), [1, 3, 7])
   assert.deepEqual(tree.pathTo(999), [])
   assert.deepEqual(tree.childrenOf(999), [])

@@ -107,7 +107,7 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
         unit="가상동대A" if variant < 3 else "가상동대B", specialty=specialty.code,
         origin_type="현역", service_year=year, discharge_date=date(today.year - year, 1, 1),
         position=specialty.position, status="active", mobilization_status=mobilization,
-        registration_type="신규" if scenario == 0 else "예비군 전입",
+        registration_type="신규" if scenario == 0 else "예비군 전입", is_test_data=True,
     )
     if scenario == 22:
         person.rank = "병장"

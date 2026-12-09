@@ -11,6 +11,7 @@ export type OrganizationNode = {
 }
 
 const kindOrder: Record<OrganizationNode['kind'], number> = { root: 0, platoon: 1, company: 2, squad: 3 }
+const nameCollator = new Intl.Collator('ko', { numeric: true })
 
 /** Build once per server response; every tree lookup uses these same indexes. */
 export function indexOrganization(nodes: OrganizationNode[]) {
@@ -23,7 +24,7 @@ export function indexOrganization(nodes: OrganizationNode[]) {
     else byParent.set(node.parent_id, [node])
   }
   for (const siblings of byParent.values()) {
-    siblings.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || a.id - b.id)
+    siblings.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || nameCollator.compare(a.name, b.name))
   }
   const childrenOf = (id: number | null) => byParent.get(id) ?? []
   const pathTo = (id: number): OrganizationNode[] => {

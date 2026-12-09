@@ -28,6 +28,7 @@ from user.app.services.assignment import (
 	fill_squad_positions,
 	personnel_category,
 	recommend_squads_for_person,
+	squad_candidate_people,
 	reset_assignment_pool,
 )
 
@@ -137,6 +138,14 @@ def assignment_recommendations(person_id: str, db: Session = Depends(get_db)) ->
 		return recommend_squads_for_person(db, person_id)
 	except ValueError as error:
 		raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.get("/{squad_id}/candidates", dependencies=[Depends(require_viewer)])
+def squad_candidates(squad_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+	try:
+		return squad_candidate_people(db, squad_id)
+	except ValueError as error:
+		raise HTTPException(status_code=404, detail=str(error)) from error
 
 @router.get("", dependencies=[Depends(require_viewer)])
 def list_squads(db: Session = Depends(get_db)) -> list[dict[str, object]]:
