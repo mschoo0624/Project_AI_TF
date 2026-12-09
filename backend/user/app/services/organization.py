@@ -18,7 +18,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.assignment import (
-    POSITION_SPECIALTIES, _audit_assignment, begin_assignment_write_lock, classify_person_specialty,
+    FormationGroup, POSITION_SPECIALTIES, _audit_assignment, begin_assignment_write_lock, classify_person_specialty,
     formation_group, personnel_category, rank_candidates_for_position,
 )
 from user.app.services.audit import record_change
@@ -116,10 +116,12 @@ def _candidate_pool(
     for person in people:
         if person.squad_id is not None:
             continue
-        if _normalized_unit(person.unit) != normalized_root:
+        blocker = blockers.get(person.military_number)
+        if blocker and "7년차 이상" in blocker.split(" · "):
+            reason = "7년차 이상"
+        elif _normalized_unit(person.unit) != normalized_root:
             reason = "소속 불일치"
         else:
-            blocker = blockers.get(person.military_number)
             if blocker is None:
                 eligible.append(person)
                 continue
@@ -399,7 +401,7 @@ def plan_vacancies(db: Session, selected_id: int,
     remaining_eligible = len(available) - len(planned)
     unplaced_reason = (
         "선택한 단위에 남은 빈자리가 없습니다." if shortfall == 0
-        else "군별·인원구분·직책이 호환되는 빈자리가 없습니다."
+        else "군별·인원구분·직책·연차 구간이 호환되는 빈자리가 없습니다."
     )
     return {"planned": planned, "shortfall": shortfall,
             "eligible_candidates": len(available),
@@ -435,7 +437,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
     plan = plan_vacancies(db, selected_id, people=people)
     planned = plan["planned"]
     planned_by_squad: dict[int, list[Person]] = defaultdict(list)
-    planned_by_group: Counter[tuple[str, str, str | None]] = Counter()
+    planned_by_group: Counter[FormationGroup] = Counter()
     for person, squad_id in planned:
         planned_by_squad[squad_id].append(person)
         planned_by_group[formation_group(person)] += 1
@@ -445,8 +447,8 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
         if person.squad_id is not None:
             existing_by_squad[person.squad_id].append(person)
 
-    group_capacity: Counter[tuple[str, str, str | None]] = Counter()
-    group_existing: Counter[tuple[str, str, str | None]] = Counter()
+    group_capacity: Counter[FormationGroup] = Counter()
+    group_existing: Counter[FormationGroup] = Counter()
     candidate_counts = Counter(formation_group(person) for person in eligible)
     remaining_slots = 0
     for node in target_nodes:
@@ -464,7 +466,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
 
     gap_groups = set(candidate_counts) | set(group_capacity)
     gaps = []
-    for group in sorted(gap_groups):
+    for group in sorted(gap_groups, key=lambda group: tuple(value or "" for value in group)):
         vacancy_count = max(0, group_capacity[group] - group_existing[group])
         candidate_count = candidate_counts[group]
         difference = candidate_count - vacancy_count
@@ -472,6 +474,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
             "branch": group[0],
             "category": group[1],
             "position": group[2],
+            "year_band": group[3],
             "vacancies": vacancy_count,
             "compatible_candidates": candidate_count,
             "gap": difference,
@@ -500,7 +503,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
             continue
         group = formation_group(person)
         reason = ("선택한 단위에 남은 빈자리가 없습니다." if remaining_slots == 0
-                  else "군별·인원구분·직책이 호환되는 빈자리가 없습니다.")
+                  else "군별·인원구분·직책·연차 구간이 호환되는 빈자리가 없습니다.")
         unplaced.append({
             "military_number": person.military_number,
             "name": person.name,
@@ -508,7 +511,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
             "category": personnel_category(person.rank),
             "position": person.position,
             "reason": reason,
-            "group": {"branch": group[0], "category": group[1], "position": group[2]},
+            "group": {"branch": group[0], "category": group[1], "position": group[2], "year_band": group[3]},
         })
 
     rows = []
@@ -523,6 +526,7 @@ def _formation_plan_data(db: Session, selected_id: int) -> dict[str, object]:
             "category": personnel_category(person.rank),
             "position": person.position,
             "specialty": person.specialty,
+            "service_year": person.service_year,
             "squad_id": person.squad_id,
             "squad_name": squads[person.squad_id].name if person.squad_id in squads else None,
             "operational_statuses": list(statuses[person.military_number]),

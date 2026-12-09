@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { authenticatedFetch } from '../training/auth'
 import { automaticAssignmentSummary, type FormationFillResult, operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
+import ResourceRosterPage from './ResourceRosterPage'
 
 type Squad = {
   id: number
@@ -59,6 +60,7 @@ type FormationOverview = {
     branch: string
     category: string
     position: string | null
+    year_band: string | null
     vacancies: number
     compatible_candidates: number
     gap: number
@@ -86,12 +88,21 @@ type ScopedResult = FormationFillResult & {
   assigned?: { military_number: string; squad_id: number; name?: string }[]
 }
 type ExpansionResult = { created_platoons: { id: number; name: string }[]; created_squads: { id: number; squad_id: number; name: string }[]; total_platoons: number; total_squads: number }
+type RolloverPreview = {
+  preview_id: string
+  calendar_year: number
+  changes: { military_number: string; name: string; rank: string | null; old_year: number | null;
+    new_year: number | null; old_band: string | null; new_band: string | null; squad_name: string | null }[]
+  releases: { military_number: string; name: string; squad_name: string | null; reason: string }[]
+  mixed_squads: { squad_id: number; squad_name: string | null }[]
+}
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
-type RosterSortKey = 'name' | 'branch' | 'position' | 'specialty' | 'status' | 'squadName'
+type RosterSortKey = 'name' | 'branch' | 'position' | 'specialty' | 'service_year' | 'status' | 'squadName'
 const rosterColumns: { key: RosterSortKey; label: string }[] = [
   { key: 'name', label: '이름 · 군번' }, { key: 'branch', label: '군별 · 계급' },
   { key: 'position', label: '직책' }, { key: 'specialty', label: '주특기' },
+  { key: 'service_year', label: '연차' },
   { key: 'status', label: '상태' },
   { key: 'squadName', label: '소속 분대(편성 부대)' },
 ]
@@ -116,14 +127,63 @@ async function responseError(response: Response, fallback: string) {
 export default function OrganizationPage({
   revision,
   onDataChanged,
+  onOpenTrainingEvent,
 }: {
   revision: number
   onDataChanged: () => void
+  onOpenTrainingEvent?: (scheduleId: number) => void
 }) {
   const [squads, setSquads] = useState<Squad[]>([])
   const [rosterError, setRosterError] = useState('')
   const [rosterLoading, setRosterLoading] = useState(true)
   const [retryCount, setRetryCount] = useState(0)
+  const [detailPersonId, setDetailPersonId] = useState<string | null>(null)
+  const [rollover, setRollover] = useState<RolloverPreview | null>(null)
+  const [rolloverError, setRolloverError] = useState('')
+  const [rolloverLoadedKey, setRolloverLoadedKey] = useState('')
+  const [rolloverWorking, setRolloverWorking] = useState(false)
+  const [rolloverOpen, setRolloverOpen] = useState(false)
+  const [rolloverRefresh, setRolloverRefresh] = useState(0)
+  const rolloverDialog = useRef<HTMLDialogElement>(null)
+  const rolloverKey = `${revision}:${rolloverRefresh}`
+  const rolloverLoading = rolloverLoadedKey !== rolloverKey
+
+  useEffect(() => {
+    if (rolloverOpen) rolloverDialog.current?.showModal()
+    else rolloverDialog.current?.close()
+  }, [rolloverOpen])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`${API_BASE}/organization/year-rollover/preview`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error(await responseError(response, '연차 변경을 불러오지 못했습니다.'))
+        return response.json() as Promise<RolloverPreview>
+      })
+      .then(data => { if (!controller.signal.aborted) { setRollover(data); setRolloverError('') } })
+      .catch(cause => { if (!controller.signal.aborted) {
+        setRollover(null)
+        setRolloverError(cause instanceof Error ? cause.message : '연차 변경을 불러오지 못했습니다.')
+      } })
+      .finally(() => { if (!controller.signal.aborted) setRolloverLoadedKey(rolloverKey) })
+    return () => controller.abort()
+  }, [rolloverKey])
+
+  const applyRollover = async () => {
+    if (!rollover || rolloverWorking) return
+    setRolloverWorking(true); setRolloverError('')
+    try {
+      const response = await authenticatedFetch(`${API_BASE}/organization/year-rollover/confirm`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preview_id: rollover.preview_id }),
+      })
+      if (!response.ok) throw new Error(await responseError(response, '연차 변경을 적용하지 못했습니다.'))
+      setRolloverOpen(false)
+      onDataChanged()
+    } catch (cause) {
+      setRolloverError(cause instanceof Error ? cause.message : '연차 변경을 적용하지 못했습니다.')
+    } finally { setRolloverWorking(false) }
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -152,13 +212,56 @@ export default function OrganizationPage({
     setRosterError('')
     onDataChanged()
   }
-  return <OrganizationView squads={squads} refreshKey={`${revision}:${retryCount}`}
-    onRefresh={refresh} onRetry={retry} rosterError={rosterError} rosterLoading={rosterLoading} />
+  return <>
+    <OrganizationView squads={squads} refreshKey={`${revision}:${retryCount}`}
+      onRefresh={refresh} onRetry={retry} rosterError={rosterError} rosterLoading={rosterLoading}
+      onOpenPerson={setDetailPersonId} onOpenRollover={() => setRolloverOpen(true)}
+      rolloverCount={rollover ? new Set([...rollover.changes, ...rollover.releases].map(person => person.military_number)).size : null} />
+    <dialog ref={rolloverDialog} className="rm-org-release-dialog rm-org-rollover-dialog"
+      aria-labelledby="rm-rollover-title" onCancel={event => {
+        if (rolloverWorking) event.preventDefault()
+        else setRolloverOpen(false)
+      }}>
+      <h2 id="rm-rollover-title">연차 변경 검토</h2>
+      <p>확인 전에는 연차 변경과 그에 따른 편성 해제가 적용되지 않습니다.</p>
+      {rolloverLoading && <p role="status">연차 변경을 불러오는 중입니다.</p>}
+      {rolloverError && <p className="rm-org-error" role="alert">{rolloverError}</p>}
+      {rollover && !rolloverLoading && <>
+        <h3>연차 변경 {rollover.changes.length}명</h3>
+        <ul>{rollover.changes.map(person => <li key={person.military_number}>
+          {person.name} ({person.military_number}, {person.rank ?? '계급 미등록'}):
+          {' '}{person.old_year ?? '미등록'} → {person.new_year ?? '미등록'}년차
+          {' '}({person.old_band ?? '편성 제외'} → {person.new_band ?? '편성 제외'})
+          {person.squad_name && ` · ${person.squad_name}`}
+        </li>)}</ul>
+        <h3>승인 시 편성 해제 {rollover.releases.length}명</h3>
+        <ul>{rollover.releases.map(person => <li key={person.military_number}>
+          {person.name} ({person.military_number}) · {person.squad_name ?? '분대 미등록'} · {person.reason}
+        </li>)}</ul>
+        {rollover.mixed_squads.length > 0 && <p>연차가 섞인 분대 {rollover.mixed_squads.length}개: {' '}
+          {rollover.mixed_squads.map(squad => squad.squad_name ?? `${squad.squad_id}번 분대`).join(', ')}.
+          기존 혼합 분대는 자동으로 분리하지 않습니다.
+        </p>}
+      </>}
+      <div className="rm-org-release-actions">
+        <button type="button" className="rm-org-save" disabled={rolloverWorking || rolloverLoading || !rollover
+          || (!rollover.changes.length && !rollover.releases.length)}
+          onClick={() => void applyRollover()}>{rolloverWorking ? '적용 중…' : '검토 후 적용'}</button>
+        <button type="button" disabled={rolloverWorking} onClick={() => setRolloverRefresh(value => value + 1)}>다시 조회</button>
+        <button type="button" disabled={rolloverWorking} onClick={() => setRolloverOpen(false)}>닫기</button>
+      </div>
+    </dialog>
+    {detailPersonId !== null && <ResourceRosterPage key={detailPersonId}
+      revision={revision} onDataChanged={onDataChanged} onOpenTrainingEvent={onOpenTrainingEvent}
+      detailPersonId={detailPersonId} onCloseDetail={() => setDetailPersonId(null)} />}
+  </>
 }
 
-function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError, rosterLoading }: {
+function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError, rosterLoading, onOpenPerson, onOpenRollover, rolloverCount }: {
   squads: Squad[]; refreshKey: string; onRefresh: () => void; onRetry: () => void;
   rosterError: string; rosterLoading: boolean;
+  onOpenPerson: (id: string) => void;
+  onOpenRollover: () => void; rolloverCount: number | null;
 }) {
   const [nodes, setNodes] = useState<OrganizationNode[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -300,7 +403,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     const right = sort.key === 'status' ? operationalStatusLabels(b.operational_statuses).join(', ') : b[sort.key]
     if (left == null && right != null) return 1
     if (left != null && right == null) return -1
-    const comparison = rosterCollator.compare(left ?? '', right ?? '')
+    const comparison = rosterCollator.compare(String(left ?? ''), String(right ?? ''))
     return (sort.direction === 'ascending' ? comparison : -comparison)
       || rosterCollator.compare(a.military_number, b.military_number)
   })
@@ -550,6 +653,9 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         <div className="rm-org-header-actions">
           {!showTree && <button type="button" onClick={() => setShowTree(true)}>트리 열기</button>}
           {!showDetail && <button type="button" onClick={() => setShowDetail(true)}>상세 열기</button>}
+          <button type="button" className="rm-org-secondary-action" onClick={onOpenRollover}>
+            연차 변경 검토 {rolloverCount === null ? '' : `(${rolloverCount})`}
+          </button>
           <details className="rm-org-rule-popover">
             <summary aria-label="편성 안내 보기"><span aria-hidden="true">i</span> 편성 안내</summary>
             <div role="note">후보는 최상위 동대 이름과 인원 소속이 양끝 공백 제거·NFC 정규화 후 정확히 일치해야 합니다. 다른 소속과 동원 상태 충돌은 제외하며, 동원미지정은 그 자체로 편성을 막지 않습니다.</div>
@@ -655,9 +761,10 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         <header><div><span>호환성 요약</span><h2>빈자리 분석</h2></div><p>편성 단위의 빈자리와 서버가 계산한 호환 후보 수입니다.</p></header>
         {overviewLoading && <div className="rm-org-table-skeleton" aria-label="빈자리 분석 로딩 중"><i /><i /><i /></div>}
         {!overviewLoading && overview?.gap_analysis.length ? <div className="rm-org-gap-scroll"><table>
-          <thead><tr><th>군별</th><th>인원 구분</th><th>직책</th><th>빈자리</th><th>호환 후보</th><th>부족 / 잔여</th></tr></thead>
+          <thead><tr><th>군별</th><th>인원 구분</th><th>직책</th><th>연차 구간</th><th>빈자리</th><th>호환 후보</th><th>부족 / 잔여</th></tr></thead>
           <tbody>{overview.gap_analysis.map((gap, index) => <tr key={`${gap.branch}-${gap.category}-${gap.position}-${index}`}>
             <td>{gap.branch}</td><td>{gap.category}</td><td>{gap.position ?? '미등록'}</td>
+            <td>{gap.year_band ?? '미등록'}</td>
             <td>{gap.vacancies}</td><td>{gap.compatible_candidates}</td>
             <td>{gap.shortage > 0 ? `후보 부족 ${gap.shortage}` : gap.surplus > 0 ? `후보 잔여 ${gap.surplus}` : '균형'}</td>
           </tr>)}</tbody>
@@ -687,7 +794,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
               && <button type="button" onClick={resetFilters}>검색 조건 초기화</button>}
           </div>}
           {!loading && !rosterLoading && !overviewLoading && filtered.length > 0 && <table>
-            <colgroup>{[4, 24, 13, 12, 18, 17, 12].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
+            <colgroup>{[4, 21, 12, 11, 16, 8, 16, 12].map((width, index) => <col key={index} style={{ width: `${width}%` }} />)}</colgroup>
             <thead><tr><th className="rm-org-check-column"><input type="checkbox" aria-label="현재 필터 결과 전체 선택"
               title="현재 필터 결과 전체 선택" checked={allMembersChecked} disabled={working || filtered.length === 0}
               ref={element => { if (element) element.indeterminate = !allMembersChecked && selectedMembers.length > 0 }}
@@ -703,9 +810,18 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
             </tr></thead>
             <tbody>{pageRows.map(person => {
               const labels = operationalStatusLabels(person.operational_statuses)
-              return <tr key={person.military_number}>
+              return <tr key={person.military_number} tabIndex={0}
+                onClick={() => onOpenPerson(person.military_number)}
+                onKeyDown={event => {
+                  if (event.target !== event.currentTarget) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    onOpenPerson(person.military_number)
+                  }
+                }}>
                 <td className="rm-org-check-column"><input type="checkbox" aria-label={`${person.name} 선택`}
                   checked={checkedMembers.has(person.military_number)} disabled={working}
+                  onClick={event => event.stopPropagation()}
                   onChange={event => { const checked = event.target.checked; setCheckedMembers(previous => {
                     const next = new Set(previous); if (checked) next.add(person.military_number)
                     else next.delete(person.military_number); return next
@@ -716,6 +832,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
                 <td title={person.position ?? undefined}>{person.position ?? '직책 미등록'}</td>
                 <td className="rm-org-specialty-cell"><span>{person.specialty ?? '주특기 미등록'}</span>
                   {person.specialty_name && <small>{person.specialty_name}</small>}</td>
+                <td>{person.service_year == null ? '—' : `${person.service_year}년차`}</td>
                 <td><div className="rm-org-status-chips" aria-label={`${person.name} 상태`}>
                   {labels.slice(0, 2).map(label => {
                     const tone = label === '편성 완료' ? 'complete'

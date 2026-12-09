@@ -66,7 +66,7 @@ def test_formation_overview_uses_shared_blockers_and_prioritizes_each_exclusion(
     with Session(engine) as db:
         node = _formation(db, capacity=2)
         _person(db, "marine", branch="해병대")
-        _person(db, "hold", status="hold", mobilization_status="학생예비군")
+        _person(db, "hold", status="hold", mobilization_status="학생예비군", service_year=None)
         _person(db, "delay", status="delay")
         _person(db, "inactive", status="inactive")
         _person(db, "zero-year", service_year=0)
@@ -88,6 +88,10 @@ def test_formation_overview_uses_shared_blockers_and_prioritizes_each_exclusion(
             "학생예비군": 1, "편성 확인 필요": 1,
         }
         rows = {row["military_number"]: row for row in overview["people"]}
+        assert rows["existing"]["service_year"] == 1
+        assert rows["marine"]["service_year"] == 1
+        assert rows["zero-year"]["service_year"] == 0
+        assert rows["hold"]["service_year"] is None
         assert rows["marine"]["assignment_state"] == "eligible"
         assert "편성 가능" in rows["marine"]["operational_statuses"]
         assert rows["hold"]["exclusion_reason"] == "보류"
@@ -95,6 +99,7 @@ def test_formation_overview_uses_shared_blockers_and_prioritizes_each_exclusion(
             "branch": "해군·해병대",
             "category": "병사",
             "position": "행정병",
+            "year_band": "1~4년차",
             "vacancies": 1,
             "compatible_candidates": 1,
             "gap": 0,

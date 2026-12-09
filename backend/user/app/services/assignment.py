@@ -18,6 +18,7 @@ from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.audit import record_change
 from user.app.services.formation_designation import designate_for_assignment, restore_on_release
+from user.app.services.formation_year import formation_year_band
 from user.app.services.specialties import ARMY_REFERENCE, POSITION_SPECIALTIES, TEST_POSITION_SPECIALTIES
 
 SPECIALTY_TO_POSITION: dict[str, str] = {
@@ -122,9 +123,12 @@ def eligible_assignment_people(db: Session, people: list[Person]) -> list[Person
 	return [person for person in people if person.military_number not in blocked]
 
 
-def formation_group(person: Person) -> tuple[str, str, str | None]:
+FormationGroup = tuple[str, str, str | None, str | None]
+
+
+def formation_group(person: Person) -> FormationGroup:
 	branch_group = "해군·해병대" if person.branch in {"해군", "해병대"} else person.branch
-	return branch_group, personnel_category(person.rank), person.position
+	return branch_group, personnel_category(person.rank), person.position, formation_year_band(person.service_year, person.rank)
 
 
 def begin_assignment_write_lock(db: Session) -> None:
@@ -137,6 +141,7 @@ def reconcile_assignment_eligibility(
 	db: Session, people: list[Person] | None = None, *,
 	actor_user_id: int | None = None, actor_label: str = "system",
 	today: date | None = None,
+	defer_year_changes: bool = True,
 ) -> dict[str, object]:
 	"""Release invalid memberships and restore assignment-created designation changes."""
 	from user.app.services.person_status import assignment_blockers
@@ -144,14 +149,18 @@ def reconcile_assignment_eligibility(
 	members = list(db.scalars(select(Person).where(Person.squad_id.is_not(None))))
 	targets = members if people is None else [person for person in people if person.squad_id is not None]
 	blocked = assignment_blockers(db, targets, today=today)
-	groups: dict[int, set[tuple[str, str, str | None]]] = {}
+	groups: dict[int, set[FormationGroup]] = {}
 	for member in members:
 		groups.setdefault(member.squad_id, set()).add(formation_group(member))
 	released: list[dict[str, object]] = []
 	for person in targets:
 		reason = blocked.get(person.military_number)
-		if reason is None and len(groups.get(person.squad_id, set())) > 1:
-			reason = "분대의 군별·인원 구분·직책 불일치"
+		if reason and defer_year_changes:
+			reason = " · ".join(label for label in reason.split(" · ") if label != "7년차 이상") or None
+		member_groups = groups.get(person.squad_id, set())
+		incompatible = len({group[:3] for group in member_groups}) > 1 if defer_year_changes else len(member_groups) > 1
+		if reason is None and incompatible:
+			reason = "분대의 군별·인원 구분·직책·연차 구간 불일치"
 		if reason is None:
 			continue
 		previous_squad = person.squad_id
@@ -354,7 +363,10 @@ def fill_squad_positions(
 							if candidate.person.branch in branch_order else len(branch_order),
 						),
 					)
-				selected.extend(ranked[:quota])
+				if not squad_group and ranked and quota > 0:
+					squad_group.add(formation_group(ranked[0].person))
+				selected.extend([candidate for candidate in ranked
+				                 if formation_group(candidate.person) in squad_group][:quota])
 			if not allow_branch_merge:
 				selected = [candidate for candidate in selected if candidate.person.branch == branch_order[0]]
 			assigned = []
@@ -364,7 +376,7 @@ def fill_squad_positions(
 				person = candidate.person
 				person_group = formation_group(person)
 				if squad_group and squad_group != {person_group}:
-					raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
+					raise ValueError("A squad cannot mix incompatible branches, personnel categories, 직책 or year bands")
 				squad_group.add(person_group)
 				person.squad_id = squad_id
 				db.add(
@@ -467,7 +479,7 @@ def confirm_assignment_selections(
 		                   if (person := db.get(Person, person_id)) is not None]
 		blocked = assignment_blockers(db, selected_people)
 		assigned = []
-		selected_groups: dict[int, tuple[str, str, str | None]] = {}
+		selected_groups: dict[int, FormationGroup] = {}
 		before: dict[int, int] = {}
 		added: dict[int, int] = {}
 		for person_id, squad_id in selection_list:
@@ -483,13 +495,13 @@ def confirm_assignment_selections(
 			person_group = formation_group(person)
 			known_group = selected_groups.get(squad_id)
 			if known_group is not None and known_group != person_group:
-				raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
+				raise ValueError("A squad cannot mix incompatible branches, personnel categories, 직책 or year bands")
 			existing_groups = {
 				formation_group(member)
 				for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()
 			}
 			if existing_groups and existing_groups != {person_group}:
-				raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
+				raise ValueError("A squad cannot mix incompatible branches, personnel categories, 직책 or year bands")
 			if squad_id not in before:
 				# 이 승인에서 넣기 전의 인원을 한 번만 센다(이후 추가분은 added로 센다).
 				before[squad_id] = db.scalar(select(func.count()).select_from(Person).where(Person.squad_id == squad_id)) or 0
@@ -576,7 +588,7 @@ def auto_assign_people(
 			raise ValueError("No squads are available")
 
 		people = eligible_assignment_people(db, people)
-		groups: dict[tuple[str, str, str | None], list[Person]] = {}
+		groups: dict[FormationGroup, list[Person]] = {}
 		for person in people:
 			groups.setdefault(formation_group(person), []).append(person)
 
@@ -599,7 +611,7 @@ def auto_assign_people(
 		initial_squads = list(squads)
 		ordered_groups = sorted(groups.items(), key=lambda item: (
 			item[0][0], item[0][1],
-			position_order.get(item[0][2] or "", len(position_order)), item[0][2] or "",
+			position_order.get(item[0][2] or "", len(position_order)), item[0][2] or "", item[0][3] or "",
 		))
 		for group_index, (group, group_people) in enumerate(ordered_groups):
 			group_squads = [initial_squads[group_index]] if group_index < len(initial_squads) else [create_squad()]
@@ -758,7 +770,7 @@ def reassign_person(
 		members = [member for member in db.scalars(select(Person).where(Person.squad_id == squad_id)).all()]
 		groups = {formation_group(member) for member in members}
 		if groups and groups != {formation_group(person)}:
-			raise ValueError("A squad cannot mix incompatible branches, personnel categories or 직책")
+			raise ValueError("A squad cannot mix incompatible branches, personnel categories, 직책 or year bands")
 		if len(members) >= squad_capacity(db, squad_id):
 			raise ValueError("옮길 분대에 빈자리가 없습니다.")
 		previous = person.squad_id

@@ -1356,6 +1356,10 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 }
 .rm-org-roster tbody tr:nth-child(even) { background:#fbfcfe; }
 .rm-org-roster tbody tr:hover { background:#eff5ff; }
+.rm-org-roster tbody tr { cursor:pointer; }
+.rm-org-roster tbody tr:focus-visible { outline:2px solid #2670ed; outline-offset:-2px; }
+.rm-org-rollover-dialog { width:min(760px, 95vw); max-height:85vh; overflow:auto; }
+.rm-org-rollover-dialog ul { max-height:24vh; overflow:auto; padding-left:22px; }
 .rm-org-roster .rm-org-check-column { width:36px; text-align:center; }
 .rm-org-check-column input { width:16px; height:16px; margin:0; accent-color:var(--org-blue); vertical-align:middle; }
 .rm-sort-button { width:100%; display:flex; align-items:center; justify-content:space-between; gap:var(--org-space-1); padding:0; border:0; background:transparent; color:inherit; text-align:left; font-size:13px; font-weight:700; }

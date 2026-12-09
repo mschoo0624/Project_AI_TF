@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -109,6 +109,7 @@ def designate_for_assignment(
 def restore_on_release(
     db: Session, person: Person, squad_id: int,
     actor_user_id: int | None = None, actor_label: str = "system",
+    *, today: date | None = None,
 ) -> None:
     """Restore only fields that still hold the value written by assignment."""
     from user.app.services.training_recalculation import (
@@ -122,11 +123,12 @@ def restore_on_release(
         not snapshot.previous_annual_exists
         or snapshot.previous_annual_status != DESIGNATED
     )
-    year, _ = _current_service_year(person, _today_korea())
+    today = today or _today_korea()
+    year, _ = _current_service_year(person, today)
     annual = db.get(AnnualStatus, (person.military_number, year))
     restore_person = snapshot.changed and person.mobilization_status == DESIGNATED
     restore_annual = (
-        annual_changed and annual is not None
+        annual_changed and year == snapshot.service_year and annual is not None
         and annual.mobilization_status == DESIGNATED
     )
     if not restore_person and not restore_annual:
@@ -159,4 +161,4 @@ def restore_on_release(
     _audit(db, person, squad_id, "assignment.designation_restore", before, after,
            actor_user_id, actor_label)
     recalculate_person(db, person.military_number, max(1, year), "formation_release",
-                       actor_label, actor_user_id=actor_user_id, preserve_history=True)
+                       actor_label, today, actor_user_id=actor_user_id, preserve_history=True)

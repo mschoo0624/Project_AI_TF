@@ -9,6 +9,7 @@ from sqlalchemy import select
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
 from user.app.schemas.person import OperationalStatus
+from user.app.services.formation_year import formation_year_band
 from user.app.services.training import (
     DESIGNATED, NON_DESIGNATED, PARTIAL_HOLD, STUDENT, TrainingInputs,
     UNEXCUSED_ABSENCE, all_training_progress, load_training_inputs,
@@ -98,6 +99,8 @@ def resolve_person_status(person: Person, source: TrainingInputs, today: date) -
         labels.append("0년차")
     elif person.service_year < 0:
         labels.append("연차 확인 필요")
+    elif formation_year_band(person.service_year, person.rank) is None:
+        labels.append("7년차 이상")
     if not person.position or not person.position.strip():
         labels.append("직책 미등록")
     if _mobilization_classifications(person, source) & STUDENT:
@@ -126,7 +129,7 @@ def assignment_exclusion_reason(blocker: str | None) -> str | None:
     if blocker is None:
         return None
     labels = set(blocker.split(" · "))
-    for reason in ("보류", "연기", "비활성", "0년차", "학생예비군", "동원 상태 확인 필요"):
+    for reason in ("7년차 이상", "보류", "연기", "비활성", "0년차", "학생예비군", "동원 상태 확인 필요"):
         if reason in labels:
             return reason
     return "편성 확인 필요"
@@ -179,9 +182,9 @@ def operational_statuses(
     today = today or _today_korea()
     inputs = inputs if inputs is not None else load_training_inputs(db, people)
     review_people = prosecution_review_people(db, people, inputs=inputs)
-    from user.app.services.assignment import formation_group
+    from user.app.services.assignment import FormationGroup, formation_group
     squad_ids = {person.squad_id for person in people if person.squad_id is not None}
-    groups: dict[int, set[tuple[str, str, str | None]]] = {}
+    groups: dict[int, set[FormationGroup]] = {}
     if squad_ids:
         for member in db.scalars(select(Person).where(Person.squad_id.in_(squad_ids))):
             groups.setdefault(member.squad_id, set()).add(formation_group(member))

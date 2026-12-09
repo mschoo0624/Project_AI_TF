@@ -223,12 +223,14 @@ async function responseError(response: Response, fallback: string) {
   }
 }
 
-export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent }: {
+export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent, detailPersonId, onCloseDetail }: {
   revision: number
   onDataChanged: () => void
   copilotFilter?: { label: string; ids: string[] } | null
   onClearCopilotFilter?: () => void
   onOpenTrainingEvent?: (scheduleId: number) => void
+  detailPersonId?: string
+  onCloseDetail?: () => void
 }) {
   const [squads, setSquads] = useState<Squad[]>([])
   const [people, setPeople] = useState<ResourcePerson[]>([])
@@ -251,7 +253,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [groupValue, setGroupValue] = useState<string | null>(null)
   const [rankYearOptionsVisible, setRankYearOptionsVisible] = useState(true)
   const [checked, setChecked] = useState<Set<string>>(() => new Set())
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(detailPersonId ?? null)
   const [records, setRecords] = useState<TrainingRecord[]>([])
   const [trainingProgress, setTrainingProgress] = useState<TrainingProgress[]>([])
   const [recalculationAudit, setRecalculationAudit] = useState<RecalculationAudit[]>([])
@@ -449,6 +451,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   }
   const closePerson = () => {
     setSelectedId(null); setRecords([]); setDetailError(''); setActionError(''); setRecordForm(null); setEditingRecord(null)
+    onCloseDetail?.()
   }
   const autoAssignPerson = async () => {
     if (!selected || selected.squad_id !== null || assignmentLoading) return
@@ -610,8 +613,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     { label: '편성 대상', number: people.filter(person => person.operational_statuses.includes('편성 가능')).length, description: '개인 자격 충족 미편성 인원', color: 'green' },
   ]
 
-  return <div className="rm-roster-layout">
-    <div className="rm-roster-main">
+  return <div className={detailPersonId ? undefined : 'rm-roster-layout'}>
+    {!detailPersonId && <div className="rm-roster-main">
       <RosterHeading>예비군 대상자 관리</RosterHeading>
       <RosterSummary metrics={metrics.map(metric => ({ ...metric, value: loading ? '—' : `${metric.number.toLocaleString('ko-KR')}명` }))} />
       <form className="rm-search-controls" onSubmit={event => { event.preventDefault(); submitSearch() }}>
@@ -711,7 +714,17 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           </table>{filtered.length === 0 && <p className="rm-list-message">검색 결과가 없습니다.</p>}</div>}
         <RosterPagination total={filtered.length} page={actualPage} pageSize={pageSize} onPageChange={setPage} label="인원 목록 페이지" />
       </section>
-    </div>
+    </div>}
+    {detailPersonId && !selected && <div className="rm-person-detail-backdrop">
+      <section className="rm-person-detail" role="dialog" aria-modal="true" aria-label="대상자 상세 정보">
+        <header className="rm-detail-heading"><h2>대상자 상세 정보</h2><div className="rm-detail-heading-actions">
+          <button type="button" onClick={closePerson}>닫기</button>
+        </div></header>
+        <div className="rm-detail-body"><p className="rm-detail-note" role={error || !loading ? 'alert' : 'status'}>
+          {loading ? '인원 정보를 불러오는 중입니다.' : error || '해당 인원을 찾을 수 없습니다.'}
+        </p></div>
+      </section>
+    </div>}
     {selected && <div className="rm-person-detail-backdrop" onMouseDown={event => {
       if (event.target === event.currentTarget) closePerson()
     }}>

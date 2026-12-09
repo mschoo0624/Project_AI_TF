@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -43,6 +44,8 @@ from user.app.services.training import (
     training_plan,
     training_record_required_hours,
 )
+
+logger = logging.getLogger(__name__)
 
 YEAR_END_MONTH = int(os.getenv("TRAINING_OBLIGATION_YEAR_END_MONTH", "12"))
 YEAR_END_DAY = int(os.getenv("TRAINING_OBLIGATION_YEAR_END_DAY", "31"))
@@ -376,6 +379,7 @@ def recalculate_person(
     actor_user_id: int | None = None,
     *,
     preserve_history: bool = False,
+    reconcile_assignments: bool = True,
 ) -> dict[str, object]:
     """Rebuild one person's derived training state; caller commits the transaction.
 
@@ -391,7 +395,7 @@ def recalculate_person(
     current_year = max(0, current_year)
     base_date = _base_date(person)
     if base_date is not None and person.service_year != current_year:
-        person.service_year = current_year
+        raise ValueError("연차가 변경되었습니다. 전투편성 연차 변경 검토 후 재계산하세요.")
     policies = _status_policy_map(db)
     records = list(db.scalars(
         select(Education).where(Education.person_id == person_id)
@@ -780,9 +784,10 @@ def recalculate_person(
         after_data=json.dumps(after, ensure_ascii=False, sort_keys=True),
         created_at=now,
     ))
-    from user.app.services.assignment import reconcile_assignment_eligibility
-    reconcile_assignment_eligibility(db, [person], actor_user_id=actor_user_id,
-                                    actor_label=actor_label, today=today)
+    if reconcile_assignments:
+        from user.app.services.assignment import reconcile_assignment_eligibility
+        reconcile_assignment_eligibility(db, [person], actor_user_id=actor_user_id,
+                                        actor_label=actor_label, today=today, defer_year_changes=True)
     return {
         "person_id": person_id,
         "from_year": max(1, from_year),
@@ -1040,12 +1045,19 @@ def recalculate_ended_holds(db: Session, today: date | None = None) -> int:
     by_person: dict[str, list[Postponement]] = {}
     for row in rows:
         by_person.setdefault(row.person_id, []).append(row)
+    processed = 0
     for person_id, person_rows in by_person.items():
+        person = db.get(Person, person_id)
+        base_date = _base_date(person) if person is not None else None
+        if person is not None and base_date is not None and person.service_year != service_year_for_date(base_date, today):
+            logger.warning("Hold expiration recalculation awaits year review for %s", person_id)
+            continue
         recalculate_person(db, person_id, 1, "hold_ended", "system: hold expiration", today)
         for row in person_rows:
             row.hold_ended_recalculated_at = now
+            processed += 1
     db.flush()
-    return len(rows)
+    return processed
 
 
 def reconcile_scheduled_training(db: Session, today: date | None = None) -> None:
@@ -1054,12 +1066,6 @@ def reconcile_scheduled_training(db: Session, today: date | None = None) -> None
     from user.app.services.training import reconcile_all_due_training_absences
 
     today = today or _today_korea()
-    run_jan1_rollover(db, today)
-    for person in db.scalars(select(Person)):
-        base_date = _base_date(person)
-        if base_date is not None and person.service_year != service_year_for_date(base_date, today):
-            recalculate_person(db, person.military_number, max(1, person.service_year or 0),
-                               "rollover", "system: dated service year reconciliation", today)
     reconcile_all_due_training_absences(db, today)
     recalculate_ended_holds(db, today)
-    reconcile_assignment_eligibility(db, today=today)
+    reconcile_assignment_eligibility(db, today=today, defer_year_changes=True)

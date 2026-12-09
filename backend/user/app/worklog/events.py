@@ -59,6 +59,7 @@ _ROUTES = [
     ('POST', r'/squads/assignments/reset', 'assignment', 'reset', '전체 편성 해제'),
     ('POST', r'/squads/assignments/auto', 'assignment', 'auto', '전체 자동 편성'),
     ('POST', r'/organization/(?P<id>\d+)/release-members', 'assignment', 'release', '편성 해제'),
+    ('POST', r'/organization/year-rollover/confirm', 'assignment', 'year_rollover', '연차 변경 승인'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill', 'assignment', 'auto_fill', '빈자리 자동 편성'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill/confirm', 'assignment', 'auto_fill_confirm', '빈자리 자동 편성 확정'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill/undo', 'assignment', 'auto_fill_undo', '자동 편성 되돌리기'),

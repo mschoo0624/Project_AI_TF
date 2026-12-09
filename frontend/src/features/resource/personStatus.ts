@@ -12,7 +12,7 @@ export const operationalStatusLabel = (status: string) => OPERATIONAL_STATUS_LAB
 
 export const operationalStatusOptions = [
   '편성 가능', '편성 완료', '보류', '연기', '고발대상자', '학생예비군', '동원미지정',
-  '0년차', '비활성', '휴가 중', '국외 체류', '연차 미등록', '연차 확인 필요',
+  '0년차', '7년차 이상', '비활성', '휴가 중', '국외 체류', '연차 미등록', '연차 확인 필요',
   '직책 미등록', '동원 상태 확인 필요', '등록 상태 확인 필요', '편성 확인 필요',
   '상태 확인 필요',
 ]

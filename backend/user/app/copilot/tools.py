@@ -32,7 +32,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
 from user.app.services.assignment import (
-	personnel_category, recommend_squads_for,
+	formation_group, personnel_category, recommend_squads_for,
 )
 from user.app.services.person_status import assignment_blockers
 from user.app.services.organization import plan_vacancies, root_node_id
@@ -186,7 +186,7 @@ def _propose_for_person(db: Session, person: Person) -> ToolResult:
 	options = _options(db, recommend_squads_for(db, person))
 	if not options:
 		return ToolResult(f"{_who(person)} 편성할 수 있는 {person.branch} {personnel_category(person.rank)} 분대가 없어요 "
-			"(같은 군별·구분·직책이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
+			"(같은 군별·구분·직책·연차 구간이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
 	return ToolResult(
 		f"{_who(person, ('의', '의'))} 추천 분대 {len(options)}곳이에요. 카드에서 분대를 고르고 [승인]을 누르면 편성됩니다.",
 		proposal=Proposal(
@@ -318,7 +318,7 @@ def propose_move(db: Session, args: MoveArgs) -> ToolResult:
 	where = f"{', '.join(sorted(avoid))}를 뺀 " if avoid else ""
 	if not options:
 		return ToolResult(f"{who} {where}옮길 수 있는 {person.branch} {personnel_category(person.rank)} 분대가 없어요 "
-			"(같은 군별·구분·직책이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
+			"(같은 군별·구분·직책·연차 구간이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
 	return ToolResult(
 		f"{who} {where}옮길 수 있는 분대 {len(options)}곳이에요. 카드에서 분대를 고르고 [승인]하면 옮겨집니다.",
 		[UiAction(type="navigate", tab="roster", subtab="people"),
@@ -366,7 +366,8 @@ def _plan_bulk(db: Session, people: list[Person]) -> tuple[list[dict[str, object
 		if person.military_number in blocked:
 			reason = f"편성 대상 아님 ({blocked[person.military_number]})"
 		else:
-			group = f"{person.branch} {personnel_category(person.rank)} {person.position}"
+			branch, category, position, band = formation_group(person)
+			group = f"{branch} {category} {position} {band}"
 			no_room[group] = no_room.get(group, 0) + 1
 			reason = f"{group} 분대에 빈자리 없음"
 		reasons[reason] = reasons.get(reason, 0) + 1

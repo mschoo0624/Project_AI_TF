@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from user.app.database import get_db
 from user.app.models.user import User
 from user.app.services.auth import require_authenticated_scheduler, require_scheduler, require_viewer
+from user.app.services.formation_rollover import confirm_rollover, preview_rollover
 from user.app.services.organization import (
     FormationPreviewChanged, assign_vacancies, confirm_formation_preview, create_unit, delete_unit,
     expand_formation, formation_overview, hierarchy, move_unit, release_members, rename_unit,
@@ -36,6 +37,24 @@ class FormationPreviewConfirmation(BaseModel):
 
 class FormationUndoRequest(BaseModel):
     trace_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+@router.get("/year-rollover/preview", dependencies=[Depends(require_viewer)])
+def preview_year_rollover(db: Session = Depends(get_db)) -> dict[str, object]:
+    return preview_rollover(db)
+
+
+@router.post("/year-rollover/confirm", dependencies=[Depends(require_authenticated_scheduler)])
+def confirm_year_rollover(
+    payload: FormationPreviewConfirmation, db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        return confirm_rollover(db, payload.preview_id, actor.id, actor.username)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail="다른 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
 @router.patch("/{node_id}/name", dependencies=[Depends(require_scheduler)])

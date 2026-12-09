@@ -536,9 +536,10 @@ def test_jan_first_rollover_is_once_only_and_updates_cached_year(db: Session) ->
 
 
 @pytest.mark.parametrize("dated", [False, True])
-def test_periodic_rollover_catches_missed_jan1_and_releases_new_student(db: Session, dated):
+def test_reviewed_rollover_catches_missed_jan1_and_releases_new_student(db: Session, dated):
     from user.app.models.assignment import Assignment
     from user.app.models.squad import Squad
+    from user.app.services.formation_rollover import confirm_rollover, preview_rollover
 
     person = make_person(db, 1, "동원지정", "missed-rollover")
     if dated:
@@ -552,6 +553,11 @@ def test_periodic_rollover_catches_missed_jan1_and_releases_new_student(db: Sess
     db.commit()
     reconcile_scheduled_training(db, date(2027, 1, 2))
     db.commit()
+    assert person.service_year == 1
+    assert person.squad_id == 1
+    preview = preview_rollover(db, date(2027, 1, 2))
+    assert [item["military_number"] for item in preview["releases"]] == [person.military_number]
+    confirm_rollover(db, preview["preview_id"], None, "tester", date(2027, 1, 2))
     assert person.service_year == 2
     assert person.squad_id is None
     assert person.mobilization_status == "동원지정"
