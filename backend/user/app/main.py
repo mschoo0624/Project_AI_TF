@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -84,7 +85,10 @@ async def _training_reconciliation_loop() -> None:
 @app.on_event("startup")
 async def startup() -> None:
     global _training_reconciliation_task
-    init_db()
+    repair_legacy_data = os.getenv("DB_REPAIR_LEGACY_DATA", "1")
+    if repair_legacy_data not in {"0", "1"}:
+        raise RuntimeError("DB_REPAIR_LEGACY_DATA must be 0 or 1")
+    init_db(repair_legacy_data=repair_legacy_data == "1")
     await asyncio.to_thread(ensure_today)
     start_analysis_service()
     initialize_prediction_cache()

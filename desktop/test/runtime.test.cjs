@@ -6,9 +6,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 
-test('smoke startup isolates all stores and only stops its own servers', async () => {
+function runtimeHarness({ databaseProfile, smoke = true } = {}) {
   const appData = path.join(os.tmpdir(), 'existing-demo-user');
-  const isolated = path.join(os.tmpdir(), 'OnbitnuriDemo-smoke-test');
+  const isolated = smoke ? path.join(os.tmpdir(), 'OnbitnuriDemo-smoke-test')
+    : path.join(appData, 'OnbitnuriDemo', databaseProfile ?? 'debug');
   const writes = [], children = [], killed = [], output = [];
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
@@ -41,10 +42,14 @@ test('smoke startup isolates all stores and only stops its own servers', async (
     setBounds() {}
     getNormalBounds() { return {}; }
     destroy() { this.emit('closed'); }
+    isMaximized() { return false; }
+    isMinimized() { return false; }
+    show() {}
   }
   const mockedFs = {
     readFileSync: filename => filename.endsWith('runtime.json') ? JSON.stringify({
       python: 'python.exe', ollama: 'ollama.exe', classifierModel: 'classifier', chatModel: 'chat',
+      databaseProfile,
     }) : Buffer.from('seed'),
     mkdtempSync: prefix => { assert.equal(prefix, path.join(os.tmpdir(), 'OnbitnuriDemo-smoke-')); return isolated; },
     existsSync: () => true,
@@ -76,29 +81,65 @@ test('smoke startup isolates all stores and only stops its own servers', async (
     }) },
   };
   const childProcess = Object.assign(new EventEmitter(), {
-    argv: ['Onbitnuri.exe', '--smoke-test'], resourcesPath: path.join(os.tmpdir(), 'bundle'),
+    argv: ['Onbitnuri.exe', ...(smoke ? ['--smoke-test'] : [])], resourcesPath: path.join(os.tmpdir(), 'bundle'),
     env: { CLASSIFIER_DB_PATH: 'original-business.db', TRAVEL_FILES_DIR: 'original-travel-files',
-      WORKLOG_DB_PATH: 'original-worklogs.db' },
+      WORKLOG_DB_PATH: 'original-worklogs.db',
+      DB_REPAIR_LEGACY_DATA: databaseProfile === 'demo' ? '1' : '0' },
   });
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8'), {
-    require: name => mocks[name] || require(name), process: childProcess, __dirname,
-    console: { log: value => output.push(value) },
-    setTimeout: callback => { callback(); return 0; }, AbortSignal,
-    fetch: async url => ({ ok: true, async json() {
-      return url.endsWith('/api/tags') ? { models: [{ name: 'classifier' }, { name: 'chat' }] } : { ready: true };
-    } }),
-  });
-  await startup;
-  assert.deepEqual(output, [`SMOKE_RUNTIME ${isolated}`]);
+  function start() {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'main.cjs'), 'utf8'), {
+      require: name => mocks[name] || require(name), process: childProcess, __dirname,
+      console: { log: value => output.push(value) },
+      setTimeout: callback => { callback(); return 0; }, AbortSignal,
+      fetch: async url => ({ ok: true, async json() {
+        return url.endsWith('/api/tags') ? { models: [{ name: 'classifier' }, { name: 'chat' }] } : { ready: true };
+      } }),
+    });
+    return startup;
+  }
+  return { start, app, isolated, writes, children, killed, output, databaseProfile };
+}
+
+function assertIsolatedStores({ isolated, writes, children, databaseProfile }) {
   assert.ok(writes.length > 0);
   assert.ok(writes.every(filename => filename.startsWith(isolated + path.sep) || filename === isolated));
   assert.equal(children.length, 2);
   for (const { options } of children) {
     assert.equal(options.env.DB_PATH, path.join(isolated, 'data', 'business.sqlite3'));
+    assert.equal(options.env.DB_REPAIR_LEGACY_DATA, databaseProfile === 'demo' ? '0' : '1');
     assert.equal(options.env.CLASSIFIER_DB_PATH, options.env.DB_PATH);
     assert.equal(options.env.TRAVEL_FILES_DIR, path.join(isolated, 'data', 'travel_files'));
     assert.equal(options.env.WORKLOG_DB_PATH, path.join(isolated, 'archives', 'worklogs.sqlite3'));
     assert.equal(options.windowsHide, true);
   }
-  assert.deepEqual(killed.sort(), children.map(child => child.pid).sort());
-});
+}
+
+for (const databaseProfile of ['debug', 'demo', undefined]) {
+  const label = databaseProfile ?? 'default debug';
+  test(`${label} smoke startup isolates all stores and only stops its own servers`, async () => {
+    const runtime = runtimeHarness({ databaseProfile });
+    await runtime.start();
+    assert.deepEqual(runtime.output, [`SMOKE_RUNTIME ${runtime.isolated}`]);
+    assertIsolatedStores(runtime);
+    assert.deepEqual(runtime.killed.sort(), runtime.children.map(child => child.pid).sort());
+  });
+
+  test(`${label} normal startup separates data, browser and archives by profile`, async () => {
+    const runtime = runtimeHarness({ databaseProfile, smoke: false });
+    await runtime.start();
+    assertIsolatedStores(runtime);
+    assert.deepEqual(runtime.output, []);
+    assert.deepEqual(runtime.killed, []);
+    runtime.app.quit();
+    assert.deepEqual(runtime.killed.sort(), runtime.children.map(child => child.pid).sort());
+  });
+}
+
+for (const databaseProfile of ['../debug', '', 'production', ['debug', 'demo']]) {
+  test(`invalid database profile ${JSON.stringify(databaseProfile)} fails before filesystem changes or servers`, () => {
+    const runtime = runtimeHarness({ databaseProfile });
+    assert.throws(runtime.start, /databaseProfile/);
+    assert.deepEqual(runtime.writes, []);
+    assert.deepEqual(runtime.children, []);
+  });
+}

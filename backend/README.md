@@ -4,7 +4,31 @@
 
 일부 일반 업무 API의 `require_roles`는 개발용 권한 우회 상태이며, 토큰 없는 요청을 임시 approver로 처리합니다. 반면 전투편성 변경, 부대 일정, 고발장 작성·저장, 업무일지 작성·결재 등은 실제 로그인 계정 또는 부대코드를 별도로 확인합니다. 로그인 화면이 있다는 이유로 모든 API가 보호된 것으로 보면 안 됩니다. 신뢰할 수 없는 네트워크에 노출하지 마세요.
 
-서버 시작 시 `init_db()`가 누락된 테이블·열을 추가합니다. 다른 DB는 `DB_PATH` 또는 `DATABASE_URL`로 지정합니다. 아래 테스트 초기화는 별도 명령으로 실행할 때만 데이터를 삭제합니다.
+서버 시작 시 `init_db()`가 누락된 테이블·열과 필수 훈련 상태 정책을 추가합니다. `DB_REPAIR_LEGACY_DATA=0`이면 고발인 기본정보 삽입, 빈 연차·직책과 감사일시 보완, 구형 편제 재구성을 생략합니다. 기본값 `1`은 기존 보정까지 수행하며, 다른 값은 시작 오류로 처리합니다. 다른 DB는 `DB_PATH` 또는 `DATABASE_URL`로 지정합니다. 아래 테스트 초기화는 별도 명령으로 실행할 때만 데이터를 삭제합니다.
+
+## 디버그·데모 DB
+
+두 파일은 업무 데이터 전체를 각각 담은 독립된 DB입니다. 서로 병합하거나 동기화하지 않습니다.
+
+| 용도 | 파일 | 사용 방식 |
+| --- | --- | --- |
+| 디버그 | `project_ai_tf.db` | 기존 커밋의 DB 원본을 복구한 파일. 개발 서버와 데스크톱 빌드의 기본값 |
+| 데모 | `project_ai_tf_demo.db` | 훈련 일정·장소를 정리한 예시 데이터. 빌드 시 `--db-profile demo`로 선택 |
+
+데모 DB로 개발 서버를 실행하려면 `backend`에서 다음 명령을 사용합니다. 기존 `DATABASE_URL` 설정이 `DB_PATH`보다 우선하므로 먼저 해제합니다.
+
+```powershell
+Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+$env:DB_PATH = (Resolve-Path .\project_ai_tf_demo.db).Path
+$env:DB_REPAIR_LEGACY_DATA = "0"
+.\.venv\Scripts\python.exe -m uvicorn user.app.main:app --host 127.0.0.1 --port 8002
+```
+
+위 개발 서버 명령은 데모 DB 파일에 직접 연결합니다. 구조 보완과 이후 업무 처리가 해당 파일에 저장되므로 원본을 보존하려면 별도 작업 사본을 지정하세요. 데모 EXE는 실행용 사본을 사용하고 원본을 변경하지 않습니다.
+
+디버그 DB로 돌아갈 때는 서버 종료 후 `Remove-Item Env:DB_PATH, Env:DATABASE_URL, Env:DB_REPAIR_LEGACY_DATA -ErrorAction SilentlyContinue`를 실행합니다. 두 DB 원본은 소스 저장소에서 관리하고, 실행 중 생기는 WAL·SHM과 백업·배포 결과물은 제외합니다. 데스크톱 빌드의 선택 옵션과 포함 범위는 [빌드 안내](../desktop/README.md#오프라인-빌드)를 참고하세요.
+
+데모에서도 `init_db()`는 호출합니다. 누락된 열과 필수 정책, 처음 추가하는 `is_test_data` 열의 기존 `TEST-` 인원 표시는 호환성 유지에 필요합니다. 기존 인원·편성·훈련·부대 설정을 재작성하는 구형 자료 보정은 생략합니다. 오늘 업무일지 준비와 날짜에 따른 훈련·보류 상태 갱신은 별도 업무 기능으로 계속 실행됩니다. 예시 인원을 생성하거나 날짜·장소를 재배치하는 도구는 시작 시 호출하지 않습니다.
 
 ## 코드 구조
 
@@ -28,12 +52,12 @@
 백엔드를 먼저 종료하고 `backend` 폴더에서 실행하세요. 확인 옵션 없이는 삭제하지 않습니다.
 
 ```powershell
-.\.venv\Scripts\python.exe .\reset_test_data.py --confirm-reset
+.\.venv\Scripts\python.exe .\reset_test_data.py --db .\project_ai_tf_demo.db --confirm-reset
 # 다른 초기화된 DB를 대상으로 시험:
 .\.venv\Scripts\python.exe .\reset_test_data.py --db C:\temp\demo.db --confirm-reset
 ```
 
-대상은 기본적으로 공통 DB 설정(`DATABASE_URL`/`DB_PATH`)을 따릅니다. 실행 전 SQLite 온라인 백업을 `DB 옆\db_backups\<시간>-pre-test-reset\`에 저장하고 무결성을 확인합니다. 삭제·생성·검증은 배타적 트랜잭션 하나로 수행하며 실패하면 롤백합니다. 알 수 없는 테이블이 있거나 분대가 5개 미만이면 중단합니다. **재실행도 현재 데이터를 삭제**합니다. 테스트 날짜는 실행 당일(한국 시간)이며 시간이 지나 만료된 시나리오는 재생성하세요.
+대상은 `--db`로 지정하며, 생략하면 공통 DB 설정(`DATABASE_URL`/`DB_PATH`, 기본값은 디버그 DB)을 따릅니다. 실행 전 SQLite 온라인 백업을 `DB 옆\db_backups\<시간>-pre-test-reset\`에 저장하고 무결성을 확인합니다. 삭제·생성·검증은 배타적 트랜잭션 하나로 수행하며 실패하면 롤백합니다. 알 수 없는 테이블이 있거나 분대가 5개 미만이면 중단합니다. **재실행도 현재 데이터를 삭제**합니다. 테스트 날짜는 실행 당일(한국 시간)이며 시간이 지나 만료된 시나리오는 재생성하세요.
 
 ### 로그인
 
@@ -81,7 +105,27 @@
 | 0111–0115 | 올해 이수 완료 + 과거 이월 잔여 |
 | 0116–0120 | 7년차 올해 의무 없음 + 과거 이월 잔여 |
 
-추가로 전입 대기 2건, 반려 1건, 확정 1건과 훈련 일정 10개, 동대별 업무 일정 2개를 생성합니다. 초기 인원은 모두 미편성입니다. 편성 시험에는 명부의 `편성 대상` 필터로 활성·1년차 이상·직책 등록·현재 제외 사유 없는 인원을 선택하며, 동원지정/미지정 분류를 바꿀 필요가 없습니다.
+추가로 전입 대기 2건, 반려 1건, 확정 1건과 동대별 업무 일정 2개를 생성합니다. 훈련 이력에는 일별 일정을 연결하고 같은 연차·종류·차수·기간·시간·장소의 일정은 공유합니다. 초기 인원은 모두 미편성이며 편성 시험에는 명부의 `편성 대상` 필터를 사용합니다.
+
+예시 훈련장과 날짜는 `demo_training_dates.py` 한 곳에서 정합니다.
+
+| 장소 | 배정하는 예시 훈련 | 날짜 배치 |
+| --- | --- | --- |
+| 홍길동 예비군훈련장 | 동원훈련Ⅰ형 28시간 숙영 | 월~수 |
+| 도깨비 예비군훈련장 | 동원훈련Ⅱ형 28시간 숙영(간부·공군 병 등) | 월~수 |
+| 가나다 예비군훈련장 | 동원훈련Ⅱ형 32시간 출퇴근 / 기본·학생훈련 8시간 | 각각 월~목 / 금요일 |
+| 소속 동대 및 관할 작계지역 | 작계훈련 | 전·후반기 각 6시간 |
+
+같은 종류의 훈련은 같은 날·같은 장소에 배정할 수 있으며, 학생예비군의 기본훈련은 기본훈련과 같은 종류로 취급합니다. 개인별 일정은 겹치지 않게 합니다. 완료된 연간 작계 이력은 기존 교육행·총 12시간을 유지하고 3월·9월 둘째 월요일에 6시간씩 두 세션으로 표시합니다. 미처리 작계 이력은 전·후반기 미처리분의 보충 일정으로 6시간씩 두 날짜를 둡니다. 미래 훈련을 완료한 것으로 생성하지 않습니다.
+
+근거는 [예비군 교육훈련 훈령](https://www.law.go.kr/LSW/flDownload.do?flSeq=170378759)의 제2조·제13조·제14조와 [병무청 훈련 안내](https://www.mma.go.kr/contents.do?mc=mma0003404)입니다. Ⅱ형은 전부 출퇴근이 아니라 숙영 대상도 있으며, 작계는 동대 건물 안에서만 진행하는 훈련이 아니라 관할 작계지역 훈련입니다. 위 세 장소의 전용화와 요일 배치는 이 프로젝트의 **예시 운영 설정**으로, 실제 훈련의 장소·요일을 일괄 제한하는 법규나 일반 등록 API의 제한으로 적용하지 않습니다.
+
+기존 예시 DB의 일정·장소만 정리하려면 다음 명령을 사용합니다. 첫 명령은 메모리 사본에서 변경 건수를 확인하며, `--apply`는 SQLite 백업 후 한 트랜잭션으로 저장합니다. 테스트 표시 인원 또는 기존 `TEST-0001` 형식·가상 성명·테스트 메모가 함께 있는 훈련 이력만 대상으로 합니다. 일별 일정·장소·개인 훈련일·결과 확정일, 값이 있는 통지서 발행/전달일과 `policy.test` 보류·연기 기간을 연결해 조정합니다. 누락된 통지 정보는 생성하지 않으며 인적사항·편성·이수시간·불참 차수·저장된 문서와 업무 처리 기록은 유지합니다. 다른 종류의 장소·날짜 충돌 또는 개인별 일정 중복이 남으면 롤백합니다. 백엔드를 종료한 뒤 실행하세요.
+
+```powershell
+.\.venv\Scripts\python.exe .\align_demo_training_dates.py --db .\project_ai_tf_demo.db
+.\.venv\Scripts\python.exe .\align_demo_training_dates.py --db .\project_ai_tf_demo.db --apply
+```
 
 ### 직책·주특기 참고 자료
 
@@ -188,6 +232,8 @@ npm --prefix desktop run prepare-offline
 
 # EXE와 ZIP 생성 (이후에는 인터넷 없이 실행 가능)
 npm --prefix desktop run build
+# 데모 DB를 사용하는 EXE와 ZIP 생성
+npm --prefix desktop run build -- --db-profile demo
 ```
 
 빌드 시작 시 Node 의존성을 검사합니다. `@electron/packager`를 찾지 못한다면 위의 **desktop 설치 명령**을 실행하세요. 프론트엔드 의존성 설치만으로는 EXE 패키징 도구가 설치되지 않습니다.
@@ -196,7 +242,9 @@ npm --prefix desktop run build
 
 결과는 `dist-desktop/<빌드시간>/Onbitnuri-win32-x64/Onbitnuri.exe`와 같은 위치의 `Onbitnuri-demo.zip`입니다. 폴더 전체가 실행 단위이며, ZIP은 별도 보관·공유용입니다. Python은 `backend/.venv/Scripts/python.exe`, Ollama는 설치 경로를 빌드 시 기록합니다. 다른 PC에서 빌드하려면 그 PC에도 의존성 설치가 필요합니다. 완성된 빌드 폴더를 다른 PC로 옮기는 경우 `resources/runtime.json`에서 설치 경로를 맞추세요.
 
-빌드 전에 `backend/project_ai_tf.db`와 `backend/classifier_agent/data/`의 제출 원본 PDF를 준비하세요. 출입국 첨부가 등록되어 있다면 `backend/travel_files/`에도 해당 원본이 필요합니다(`TRAVEL_FILES_DIR` 설정 시 해당 경로 사용). Git에서 제외된 데이터는 다른 작업자에게 별도로 전달해야 합니다. 빌드 당시 현재 기록 전체가 읽기 전용 SQLite 백업으로 복사되며, 원본은 수정하지 않습니다. 제출 PDF와 출입국 첨부는 DB에서 참조하는 파일만 포함하고, 누락 시 빌드를 중단합니다. 실행할 때마다 `%APPDATA%/OnbitnuriDemo/data`를 이 복사본으로 초기화합니다. 시연에서 변경한 기록은 다음 실행 시 사라집니다. 브라우저 저장소도 실행마다 새로 시작합니다.
+빌드에는 선택한 DB 하나만 `resources/seed/business.sqlite3`로 포함합니다. 기본값 `debug`는 `backend/project_ai_tf.db`, `--db-profile demo`는 `backend/project_ai_tf_demo.db`를 사용하며, 선택한 파일이 없으면 빌드를 중단합니다. 선택하지 않은 DB와 백업 파일은 포함하지 않습니다. 선택 결과는 `resources/build-manifest.json`의 `databaseProfile`, `databaseSource`에서 확인할 수 있습니다.
+
+해당 DB가 참조하는 제출 원본 PDF는 `backend/classifier_agent/data/`, 출입국 첨부는 `backend/travel_files/`에 준비하세요(`TRAVEL_FILES_DIR` 설정 시 해당 경로 사용). Git에서 제외된 첨부는 다른 작업자에게 별도로 전달해야 합니다. 빌드 당시 기록 전체가 읽기 전용 SQLite 백업으로 복사되며 원본은 수정하지 않습니다. 제출 PDF와 출입국 첨부는 선택한 DB에서 참조하는 파일만 포함하고, 누락 시 빌드를 중단합니다. 실행할 때마다 `%APPDATA%/OnbitnuriDemo/<debug 또는 demo>/data`를 이 복사본으로 초기화합니다. 시연에서 변경한 기록은 다음 실행 시 사라집니다. 브라우저 저장소도 실행마다 새로 시작합니다. 두 프로필의 실행 데이터·로그·업무일지 보관 경로는 분리되며, 이전 `%APPDATA%/OnbitnuriDemo/archives` 기록은 삭제하거나 자동 이동하지 않습니다.
 
 `npm run build`는 먼저 법령 원본을 전처리하고 준비된 로컬 임베딩 모델로 검색 인덱스를 생성해 아래 위치에 자동 포함합니다. 모델 다운로드는 `prepare-offline` 단계에서만 수행합니다. 조문 내용·모델이 같고 기존 인덱스가 정상이면 벡터를 재사용합니다. 생성 실패 시 배포 빌드를 중단합니다. 빌드 후 세 파일을 수동으로 교체하는 방식도 계속 지원하며, 앱을 재실행하면 반영됩니다.
 
@@ -218,7 +266,7 @@ resources/backend/RAG/data/index/index_info.json
 
 이미지는 Vite가 실제 번들에서 참조하는 자산을 포함합니다. `public/`은 통째로 복사하지 않고 빌드된 HTML·JS·CSS 등에 경로가 있는 파일만 복사합니다. 동적으로 조합하는 경로는 `desktop/public-assets.json`의 `include`에 상대 경로를 명시하세요. 포함·제외 목록과 누락된 법령 자료는 `resources/build-manifest.json`에 기록됩니다. 제출 기록에 연결된 PDF와 분류 규칙에서 참조하는 법규 PDF는 별도로 포함합니다.
 
-개발 PC별 경로·모델 설정을 유지하려면 Git에서 제외되는 `desktop/runtime.local.json`에 `python`, `ollama`, `classifierModel`, `chatModel`을 지정할 수 있습니다. 오류 로그는 `%APPDATA%/OnbitnuriDemo/desktop.log`에 남습니다.
+개발 PC별 경로·모델 설정을 유지하려면 Git에서 제외되는 `desktop/runtime.local.json`에 `python`, `ollama`, `classifierModel`, `chatModel`을 지정할 수 있습니다. DB 프로필은 이 파일로 덮어쓰지 못하며 빌드 옵션을 따릅니다. 오류 로그는 `%APPDATA%/OnbitnuriDemo/<debug 또는 demo>/desktop.log`에 남습니다.
 
 ## Model packages
 
@@ -319,7 +367,7 @@ sqlite3 project_ai_tf.db < sql/sample_transfer_60.sql
 
 ## 단일 업무 DB
 
-- 업무 데이터는 모두 `backend/project_ai_tf.db` 한 파일에 있습니다: 인원·편성·훈련·보류/연기·전입·고발장, 업무일지(`worklog_*`), AI 서류 제출(`submissions`), 출국자/귀국자(`travel_record`), 부대 일정(`unit_schedule`). 새 기능도 별도 SQLite 파일을 만들지 말고 `user.app.database.Base`/`get_db`를 사용합니다. 서류 원본 PDF만 `classifier_agent/data/`에 파일로 둡니다.
+- 업무 데이터는 선택한 업무 DB 한 파일에 있습니다(기본 디버그 `backend/project_ai_tf.db`, 데모 `backend/project_ai_tf_demo.db`): 인원·편성·훈련·보류/연기·전입·고발장, 업무일지(`worklog_*`), AI 서류 제출(`submissions`), 출국자/귀국자(`travel_record`), 부대 일정(`unit_schedule`). 두 파일은 환경별 데이터 사본이며 기능별로 나눈 DB가 아닙니다. 새 기능도 별도 SQLite 파일을 만들지 말고 `user.app.database.Base`/`get_db`를 사용합니다. 서류 원본 PDF만 `classifier_agent/data/`에 파일로 둡니다. 데스크톱 앱의 업무일지는 재실행 후에도 보존하도록 해당 프로필의 `archives/worklogs.sqlite3`를 별도로 사용합니다.
 - 예전 `worklogs.sqlite3`·`classifier_agent/data/submissions.sqlite3`·`unit_schedules.db`가 있으면 서버를 끈 상태에서 `backend`에서 `.\.venv\Scripts\python.exe merge_databases.py`를 한 번 실행합니다. 모든 파일을 `db_backups/<시각>/`에 백업한 뒤 행을 복사하고 검증하며, 다시 실행해도 안전합니다. 확인 후 예전 파일은 지워도 됩니다.
 - 출국자/귀국자 상태는 인원 상태와 연결됩니다: 국외 체류 중이면 `overseas`(국외 체류), 보류를 확정하면 `보류`, 귀국·해소하면 출국 전 상태로 복원합니다(그 사이 다른 사유로 바뀐 상태는 유지). 상태는 직접 고르지 않고 입력한 날짜와 확정한 처리로 정해집니다. 변경마다 권한 확인·인원 상태 변경·훈련 재계산·감사 기록을 한 트랜잭션으로 처리하고, 성공하면 업무일지에도 기록합니다.
 - 연기·보류는 `/travel-records/overview`의 '처리할 일'을 승인권자가 확정할 때만 반영합니다(14일 합산·365일, 외항선원 90일, 국제선 조종사·승무원). 규칙은 `user/app/services/travel_rules.py`에 있고, 합산 시 국내 체류일 포함 여부 등은 담당 부서 확인이 필요합니다. 증빙 첨부파일은 Git에서 제외되는 `travel_files/`(`TRAVEL_FILES_DIR`)에 저장합니다.

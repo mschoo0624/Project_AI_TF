@@ -13,6 +13,9 @@ from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
+from demo_training_dates import (
+    DEMO_TRAINING_LOCATIONS, demo_training_location, demo_training_sessions,
+)
 from user.app import models  # noqa: F401
 from user.app.database import Base, main_db_path
 from user.app.models.annual_status import AnnualStatus
@@ -57,15 +60,34 @@ EXTRA_TABLES = ("worklog_revision", "worklog_event", "worklog_day", "submissions
 
 def _record(db: Session, person: Person, year: int, kind: str, hours: int,
             day: date, status: str = "이수", round_number: int = 1,
-            confirmed: bool = True) -> Education:
+            confirmed: bool = True, *, required_hours: int, actor: User,
+            schedules: dict[tuple, TrainingSchedule],
+            not_before: date | None = None, as_of: date | None = None) -> Education:
+    sessions = demo_training_sessions(day, kind, required_hours, not_before=not_before,
+                                      completed=status == "이수")
+    day, last_day = sessions[0][0], sessions[-1][0]
+    if status == "이수" and as_of is not None and last_day > as_of:
+        status, hours, confirmed = "훈련 예정", 0, False
     row = Education(
         person_id=person.military_number, education_year=year,
         training_year=day.year, scheduled_date=day, training_type=kind,
         training_round=round_number, attendance_status=status, training_hours=hours,
         confirmed_by="demo-chief" if confirmed else None,
-        confirmed_at=datetime.combine(day, datetime.min.time()) if confirmed else None,
+        confirmed_at=datetime.combine(last_day, datetime.min.time()) if confirmed else None,
         notes="가상 테스트 자료",
     )
+    location = demo_training_location(kind, required_hours, person.unit)
+    key = (kind, year, round_number, sessions, location)
+    if key not in schedules:
+        schedules[key] = TrainingSchedule(
+            title=f"가상 {year}년차 {kind} {round_number}차",
+            location=location,
+            training_type=kind, training_round=round_number, service_year=year,
+            created_by_user_id=actor.id,
+            sessions=[TrainingSession(day_number=index, session_date=day, credited_hours=credit)
+                      for index, (day, credit) in enumerate(sessions, start=1)],
+        )
+    row.schedule = schedules[key]
     db.add(row)
     db.flush()
     return row
@@ -83,7 +105,7 @@ def _test_rank(number: int, rank: str) -> str:
 
 
 def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
-                 actor: User, today: date) -> Person:
+                 actor: User, today: date, schedules: dict[tuple, TrainingSchedule]) -> Person:
     number = scenario * 5 + variant + 1
     year = (1, 2, 4, 5, 6)[variant]
     if scenario == 0:
@@ -132,7 +154,8 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 if (scenario == 22 and training_year == 4) or (scenario == 23 and training_year == 6):
                     continue
                 _record(db, person, training_year, str(component["name"]), int(component["hours"]),
-                        date(today.year - year + training_year, 6, 1))
+                        date(today.year - year + training_year, 6, 1),
+                        required_hours=int(component["hours"]), actor=actor, schedules=schedules, as_of=today)
     components = _plan(person, year)
     current: list[Education] = []
     if scenario not in {0, 1, 18, 23}:
@@ -159,8 +182,10 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
             if scenario == 7:
                 for prior_round in (1, 2):
                     _record(db, person, year, kind, 0, day - timedelta(days=(3 - prior_round) * 14),
-                            "무단불참", prior_round)
-            current.append(_record(db, person, year, kind, hours, day, status, round_number, confirmed))
+                            "무단불참", prior_round, required_hours=required, actor=actor, schedules=schedules, as_of=today)
+            current.append(_record(db, person, year, kind, hours, day, status, round_number, confirmed,
+                                   required_hours=required, actor=actor, schedules=schedules,
+                                   not_before=today + timedelta(days=1) if day > today else None, as_of=today))
     if scenario in {8, 9, 10, 11, 12, 13, 14, 15}:
         state = "pending" if scenario in {9, 14} else "rejected" if scenario in {10, 15} else "approved"
         start, end = today - timedelta(days=7), today + timedelta(days=14)
@@ -173,28 +198,12 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 person_id=person.military_number, type="delay" if scenario >= 13 else "hold",
                 reason="가상 개인사유 테스트", category="policy.test", status=state,
                 training_year=record.training_year, education_record_id=record.id,
-                start_date=start, end_date=end,
+                start_date=min(start, record.scheduled_date) if scenario == 12 else start, end_date=end,
                 decided_by=actor.username if state != "pending" else None,
                 approved_at=datetime.now() if state == "approved" else None,
             ))
     if scenario in {2, 16} and current:
         record = current[0]
-        schedule = TrainingSchedule(
-            title=f"가상 {SCENARIOS[scenario]} {variant + 1}", training_type=record.training_type,
-            training_round=1, service_year=year, created_by_user_id=actor.id,
-        )
-        db.add(schedule)
-        db.flush()
-        remaining = int(components[0]["hours"])
-        day_number = 1
-        while remaining:
-            hours = min(8, remaining)
-            db.add(TrainingSession(schedule_id=schedule.id, day_number=day_number,
-                                   session_date=record.scheduled_date + timedelta(days=day_number - 1),
-                                   credited_hours=hours))
-            remaining -= hours
-            day_number += 1
-        record.schedule_id = schedule.id
         db.add(TrainingNotification(education_id=record.id,
                                    status=("pending", "sent", "failed", "pending", "sent")[variant]))
     db.flush()
@@ -237,9 +246,10 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
         db.add(user)
         users.append(user)
     db.flush()
+    schedules: dict[tuple, TrainingSchedule] = {}
     for scenario in range(len(SCENARIOS)):
         for variant in range(5):
-            _seed_person(db, scenario, variant, squads, users[0], today)
+            _seed_person(db, scenario, variant, squads, users[0], today, schedules)
     for index, state in enumerate(("pending", "pending", "rejected", "confirmed")):
         number = "TEST-0006" if state == "confirmed" else f"INTAKE-{index + 1:04d}"
         person_data = PersonRead.model_validate(db.get(Person, "TEST-0006")).model_dump(mode="json")

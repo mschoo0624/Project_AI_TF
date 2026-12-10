@@ -28,8 +28,19 @@ desktop/.offline/
 ## 오프라인 빌드
 
 ```powershell
+# 디버그 DB (기본값)
 npm --prefix desktop run build
+# 디버그 DB를 명시해도 동일
+npm --prefix desktop run build -- --db-profile debug
+# 데모 DB
+npm --prefix desktop run build -- --db-profile demo
 ```
+
+`debug`는 `backend/project_ai_tf.db`, `demo`는 `backend/project_ai_tf_demo.db`를 선택합니다. 두 옵션을 함께 지정할 수 없으며, 선택한 DB가 없으면 빌드를 중단합니다. 빌드 결과에는 **선택한 DB 하나만** `resources/seed/business.sqlite3`로 포함합니다. 선택하지 않은 DB·백업은 제외하고, 제출 PDF·출입국 첨부도 선택한 DB에서 참조하는 것만 복사합니다. `DB_PATH`, `DATABASE_URL`, `runtime.local.json`은 이 빌드 선택을 바꾸지 않습니다.
+
+선택한 프로필·원본 경로는 `resources/build-manifest.json`의 `databaseProfile`·`databaseSource`에 남습니다. 실행 시 데이터·브라우저 저장소·로그·업무일지 보관 파일은 `%APPDATA%/OnbitnuriDemo/debug`와 `%APPDATA%/OnbitnuriDemo/demo`로 분리합니다. 이전 빌드의 공통 경로에 있던 기록은 삭제하거나 자동 이동하지 않습니다.
+
+시작 시 `init_db()`는 두 프로필 모두 실행용 DB 사본에 적용합니다. 데모는 `DB_REPAIR_LEGACY_DATA=0`으로 필요한 테이블·열·훈련 상태 정책만 보완하고, 고발인 기본정보 삽입·빈 연차/직책 강제 입력·구형 편제 재구성 등의 자료 보정은 생략합니다. `is_test_data` 열이 처음 추가되면 기존 `TEST-` 인원 표시도 이전합니다. 디버그는 `1`로 기존 동작을 유지합니다. 실행기가 이 값을 명시하므로 부모 환경 설정에 따라 뒤바뀌지 않습니다. 예시 데이터 재생성은 실행하지 않으며, 오늘 업무일지 준비와 날짜 기반 훈련·보류 상태 갱신은 기존대로 동작합니다.
 
 빌드에서는 Electron ZIP을 로컬 경로로 직접 지정하고, Hugging Face 및 npm의 온라인 조회를 비활성화합니다. 누락·손상·버전 불일치 시 다운로드를 시도하지 않고 준비 명령과 오류를 표시합니다. 법령 내용이 바뀌면 준비한 모델로 인덱스를 다시 계산하고, 같으면 기존 인덱스를 재사용합니다. 오래된 인덱스를 대신 포함하거나 법령 검색 기능을 생략하지 않습니다.
 

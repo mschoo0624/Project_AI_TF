@@ -1,6 +1,7 @@
 """Build a Windows demo folder. Source databases are opened read-only and backed up."""
 from pathlib import Path
 from datetime import datetime
+import argparse
 import json
 import os
 import shutil
@@ -12,7 +13,8 @@ from offline_assets import check_assets, offline_environment
 
 from build_environment import ROOT, DESKTOP, check_npm_dependencies
 from build_resources import (copy_backend_files, copy_pdf_templates, copy_rule_pdfs,
-                             copy_seed_attachments, referenced_public_files, snapshot)
+                             copy_seed_attachments, referenced_public_files, snapshot,
+                             DATABASE_PROFILES, selected_database)
 
 
 def run(args, cwd):
@@ -22,13 +24,26 @@ def run(args, cwd):
                         'VITE_RAG_API_BASE_URL': '/rag-api'})
 
 
-def main():
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--db-profile', choices=DATABASE_PROFILES, action='append',
+                        help='Initial database to package (default: debug). Select exactly one.')
+    args = parser.parse_args(argv)
+    if args.db_profile and len(args.db_profile) != 1:
+        parser.error('--db-profile may be supplied only once')
+    args.db_profile = args.db_profile[0] if args.db_profile else 'debug'
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     if sys.platform != 'win32':
         raise SystemExit('This build targets the existing Windows development PC.')
+    backend = ROOT / 'backend'
+    source_db = selected_database(backend, args.db_profile)
     check_npm_dependencies(ROOT)
     # Never download during a build, including when the legal index needs regeneration.
     os.environ['RAG_EMBEDDING_MODEL'] = check_assets()
-    backend = ROOT / 'backend'
     # Fail before packaging if legal data cannot be generated. Unchanged vectors are reused.
     run([sys.executable, '-m', 'scripts.preprocess'], backend / 'RAG')
     run([sys.executable, '-m', 'scripts.build_index', '--if-needed'], backend / 'RAG')
@@ -59,13 +74,14 @@ def main():
     copy_backend_files(backend, target)
     copy_rule_pdfs(backend, target)
     seed = resources / 'seed'
-    snapshot(backend / 'project_ai_tf.db', seed / 'business.sqlite3')
+    snapshot(source_db, seed / 'business.sqlite3')
     copy_seed_attachments(backend, seed)
     config = {'python': str(backend / '.venv/Scripts/python.exe'), 'ollama': shutil.which('ollama'),
               'classifierModel': 'qwen3:4b-instruct', 'chatModel': 'qwen2.5:7b'}
     local = DESKTOP / 'runtime.local.json'
     if local.exists():
         config.update(json.loads(local.read_text(encoding='utf-8')))
+    config['databaseProfile'] = args.db_profile
     config['embeddingModel'] = json.loads((backend / 'RAG/data/index/index_info.json').read_text(encoding='utf-8'))['embedding_model']
     if not config['ollama'] or not Path(config['python']).is_file():
         raise RuntimeError('Python/Ollama not installed; set desktop/runtime.local.json')
@@ -77,6 +93,7 @@ def main():
         if not (target / 'RAG/data' / name).exists():
             raise RuntimeError(f'RAG data missing: resources/backend/RAG/data/{name}')
     manifest = {'builtAt': stamp, 'offlineBuild': True,
+                'databaseProfile': args.db_profile, 'databaseSource': source_db.relative_to(ROOT).as_posix(),
                 'initialState': 'snapshot of the business database (includes classifier submissions)',
                 'includedPublicFiles': included, 'excludedPublicFiles': excluded, 'warnings': warnings}
     (resources / 'build-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')

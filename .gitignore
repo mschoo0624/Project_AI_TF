@@ -6,6 +6,8 @@
 /desktop/__pycache__/
 .pytest_cache/
 *.db
+# Keep the curated demo dataset alongside the already tracked debug database.
+!/backend/project_ai_tf_demo.db
 *.db-wal
 *.db-shm
 # Preserve retired classifier uploads locally without tracking them after code removal.

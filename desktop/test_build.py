@@ -1,7 +1,10 @@
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+import io
+import json
+import shutil
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,18 +18,124 @@ class BuildTests(unittest.TestCase):
                 patch.object(build, 'check_assets', side_effect=RuntimeError('offline assets missing')), \
                 patch.object(build, 'run') as run:
             with self.assertRaisesRegex(RuntimeError, 'offline assets missing'):
-                build.main()
+                build.main([])
             run.assert_not_called()
 
     def test_missing_npm_dependencies_fail_before_preparing_rag(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build.sys, 'platform', 'win32'), \
                 patch.object(build, 'ROOT', Path(folder)), \
                 patch.object(build, 'run') as run:
+            database = Path(folder) / 'backend/project_ai_tf.db'
+            database.parent.mkdir()
+            database.touch()
             with self.assertRaises(RuntimeError) as raised:
-                build.main()
+                build.main([])
             self.assertIn('npm --prefix desktop ci --include=dev', str(raised.exception))
             self.assertIn('npm --prefix frontend ci --include=dev', str(raised.exception))
             run.assert_not_called()
+
+    def test_database_profile_defaults_and_explicit_selection(self):
+        self.assertEqual(build.parse_args([]).db_profile, 'debug')
+        for profile in ('debug', 'demo'):
+            self.assertEqual(build.parse_args(['--db-profile', profile]).db_profile, profile)
+
+    def test_unknown_or_multiple_database_profiles_are_rejected(self):
+        for args in (['--db-profile', 'other'], ['--db-profile'],
+                     ['--db-profile', 'debug', '--db-profile', 'demo'],
+                     ['--db-profile', 'demo', '--db-profile', 'demo']):
+            with self.subTest(args=args), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as raised:
+                    build.parse_args(args)
+                self.assertEqual(raised.exception.code, 2)
+
+    def test_missing_selected_database_fails_before_dependencies_without_fallback(self):
+        for profile in ('debug', 'demo'):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                backend = root / 'backend'
+                backend.mkdir()
+                other = 'demo' if profile == 'debug' else 'debug'
+                (backend / build.DATABASE_PROFILES[other]).touch()
+                with patch.object(build.sys, 'platform', 'win32'), patch.object(build, 'ROOT', root), \
+                        patch.object(build, 'check_npm_dependencies') as dependencies, \
+                        patch.object(build, 'check_assets') as assets, patch.object(build, 'run') as run:
+                    with self.assertRaisesRegex(RuntimeError, f'{profile} database missing'):
+                        build.main(['--db-profile', profile])
+                    dependencies.assert_not_called()
+                    assets.assert_not_called()
+                    run.assert_not_called()
+
+    def test_build_packages_only_selected_database_and_its_attachments(self):
+        for args, profile in (([], 'debug'), (['--db-profile', 'demo'], 'demo')):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                backend, desktop = root / 'backend', root / 'desktop'
+                backend.mkdir()
+                desktop.mkdir()
+                classifier = backend / 'classifier_agent/data'
+                classifier.mkdir(parents=True)
+                source_bytes = {}
+                for name, filename in build.DATABASE_PROFILES.items():
+                    source = backend / filename
+                    with closing(sqlite3.connect(source)) as db:
+                        db.execute('CREATE TABLE submissions (id TEXT)')
+                        db.execute('INSERT INTO submissions VALUES (?)', (name,))
+                        db.commit()
+                    source_bytes[filename] = source.read_bytes()
+                    (classifier / f'{name}.pdf').write_bytes(name.encode())
+                python = backend / '.venv/Scripts/python.exe'
+                python.parent.mkdir(parents=True)
+                python.touch()
+                for relative, content in {
+                    'RAG/data/processed/laws.jsonl': '{}',
+                    'RAG/data/index/index_info.json': '{"embedding_model":"local-model"}',
+                    'RAG/data/index/embeddings.npy': 'index',
+                }.items():
+                    file = backend / relative
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text(content, encoding='utf-8')
+                for name in ('loading.html', 'main.cjs', 'gateway.cjs', 'RUN.txt'):
+                    (desktop / name).write_text(name, encoding='utf-8')
+                (desktop / 'runtime.local.json').write_text(
+                    json.dumps({'databaseProfile': 'demo' if profile == 'debug' else 'debug'}), encoding='utf-8')
+                asset_folder = root / 'frontend/src/assets'
+                asset_folder.mkdir(parents=True)
+                (asset_folder / 'background.png').write_bytes(b'background')
+                with build.Image.new('RGBA', (256, 256)) as icon:
+                    icon.save(asset_folder / 'appicon.png')
+
+                def run(command, cwd):
+                    if command[0] == 'npm.cmd':
+                        Path(command[-1]).mkdir()
+                    elif command[0] == 'node':
+                        resources, output = Path(command[3]), Path(command[4])
+                        shutil.copytree(resources, output / 'Onbitnuri-win32-x64/resources')
+
+                with patch.object(build.sys, 'platform', 'win32'), patch.object(build, 'ROOT', root), \
+                        patch.object(build, 'DESKTOP', desktop), patch.dict(build.os.environ, {}), \
+                        patch.object(build, 'check_npm_dependencies'), \
+                        patch.object(build, 'check_assets', return_value='local-model'), \
+                        patch.object(build, 'run', side_effect=run), \
+                        patch.object(build, 'copy_pdf_templates'), patch.object(build, 'copy_rule_pdfs'), \
+                        patch.object(build, 'referenced_public_files', return_value=[]), \
+                        patch.object(build.shutil, 'which', return_value='ollama.exe'), \
+                        redirect_stdout(io.StringIO()):
+                    build.main(args)
+
+                resources = next((root / 'dist-desktop').glob('*/Onbitnuri-win32-x64/resources'))
+                manifest = json.loads((resources / 'build-manifest.json').read_text(encoding='utf-8'))
+                self.assertEqual(manifest['databaseProfile'], profile)
+                self.assertEqual(manifest['databaseSource'], 'backend/' + build.DATABASE_PROFILES[profile])
+                runtime = json.loads((resources / 'runtime.json').read_text(encoding='utf-8'))
+                self.assertEqual(runtime['databaseProfile'], profile)
+                db_files = [p.relative_to(resources).as_posix() for p in resources.rglob('*')
+                            if p.is_file() and p.suffix in {'.db', '.sqlite', '.sqlite3'}]
+                self.assertEqual(db_files, ['seed/business.sqlite3'])
+                with closing(sqlite3.connect(resources / 'seed/business.sqlite3')) as db:
+                    self.assertEqual(db.execute('SELECT id FROM submissions').fetchall(), [(profile,)])
+                self.assertEqual([p.name for p in (resources / 'seed/classifier').iterdir()], [f'{profile}.pdf'])
+                for filename, original in source_bytes.items():
+                    self.assertEqual((backend / filename).read_bytes(), original)
 
     def test_copilot_report_template_is_packaged_for_backend(self):
         with tempfile.TemporaryDirectory() as folder:

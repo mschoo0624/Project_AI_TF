@@ -120,8 +120,12 @@ def ensure_prosecution_document_schema(bind: Engine) -> None:
             connection.commit()
 
 
-def init_db() -> None:
-    """Import models and create any missing SQLite tables."""
+def init_db(*, repair_legacy_data: bool = True) -> None:
+    """Migrate the schema and policies, optionally repairing legacy business data.
+
+    Prepared databases can disable repairs to preserve personnel, assignments,
+    unit settings and hierarchy. New-column compatibility conversions still run.
+    """
     from user.app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
@@ -150,8 +154,9 @@ def init_db() -> None:
     with engine.begin() as connection:
         ensure_person_detail_columns(connection)
         ensure_training_complaint_columns(connection)
-        from user.app.services.prosecution_defaults import seed_unit_settings
-        seed_unit_settings(connection)
+        if repair_legacy_data:
+            from user.app.services.prosecution_defaults import seed_unit_settings
+            seed_unit_settings(connection)
         if "departure_date" in travel_columns:
             for column, ddl in (
                 ("kind", "VARCHAR(10) NOT NULL DEFAULT 'stay'"),
@@ -248,75 +253,8 @@ def init_db() -> None:
                 """
             )
         )
-        mixed_squad_count = connection.execute(
-            text(
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT squad_id
-                    FROM person
-                    WHERE squad_id IS NOT NULL
-                    GROUP BY squad_id
-                    HAVING COUNT(DISTINCT branch || ':' || CASE
-                        WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
-                        WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
-                        WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
-                        ELSE '기타'
-                    END) > 1
-                )
-                """
-            )
-        ).scalar_one()
-        # The original regrouping was a one-time legacy normalization. Running
-        # it again after an editable hierarchy exists can assign people to
-        # obsolete numeric squad IDs, so never run it against the new tree.
-        if mixed_squad_count and connection.execute(
-            text("SELECT COUNT(*) FROM organization_node")
-        ).scalar_one() == 0:
-            connection.execute(
-                text(
-                    """
-                    WITH categorized AS (
-                        SELECT military_number, branch,
-                            CASE
-                                WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
-                                WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
-                                WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
-                                ELSE '기타'
-                            END AS category
-                        FROM person
-                        WHERE squad_id IS NOT NULL
-                    ), group_squads AS (
-                        SELECT branch, category,
-                            DENSE_RANK() OVER (ORDER BY branch, category) AS squad_id
-                        FROM categorized
-                        GROUP BY branch, category
-                    )
-                    UPDATE person
-                    SET squad_id = (
-                        SELECT group_squads.squad_id
-                        FROM categorized
-                        JOIN group_squads
-                          ON group_squads.branch = categorized.branch
-                         AND group_squads.category = categorized.category
-                        WHERE categorized.military_number = person.military_number
-                    )
-                    WHERE squad_id IS NOT NULL
-                    """
-                )
-            )
-            connection.execute(
-                text(
-                    """
-                    UPDATE assignment
-                    SET squad_id = (
-                        SELECT person.squad_id
-                        FROM person
-                        WHERE person.military_number = assignment.person_id
-                    )
-                    WHERE person_id IN (SELECT military_number FROM person WHERE squad_id IS NOT NULL)
-                    """
-                )
-            )
+        if repair_legacy_data:
+            _repair_legacy_assignments(connection)
         if "branch" not in person_columns:
             connection.execute(
                 text("ALTER TABLE person ADD COLUMN branch VARCHAR(50) NOT NULL DEFAULT '육군'")
@@ -386,7 +324,8 @@ def init_db() -> None:
             connection.execute(text("ALTER TABLE audit_log ADD COLUMN after_data TEXT"))
         if "created_at" not in audit_log_columns:
             connection.execute(text("ALTER TABLE audit_log ADD COLUMN created_at DATETIME"))
-        connection.execute(text("UPDATE audit_log SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL"))
+        if repair_legacy_data:
+            connection.execute(text("UPDATE audit_log SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL"))
         if "training_type" not in education_columns:
             connection.execute(
                 text(
@@ -440,19 +379,83 @@ def init_db() -> None:
         }
         if "imported_hours" not in carryover_columns:
             connection.execute(text("ALTER TABLE training_carryover ADD COLUMN imported_hours INTEGER NOT NULL DEFAULT 0"))
+        if repair_legacy_data:
+            connection.execute(text("UPDATE person SET service_year = 1 WHERE service_year IS NULL"))
+            connection.execute(text("UPDATE person SET position = '보충' WHERE position IS NULL"))
+            _ensure_squad_based_hierarchy(connection)
+
+
+def _repair_legacy_assignments(connection: Connection) -> None:
+    """Normalize mixed starter squads only before an editable hierarchy exists."""
+    mixed_squad_count = connection.execute(
+        text(
+            """
+            SELECT COUNT(*) FROM (
+                SELECT squad_id
+                FROM person
+                WHERE squad_id IS NOT NULL
+                GROUP BY squad_id
+                HAVING COUNT(DISTINCT branch || ':' || CASE
+                    WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
+                    WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
+                    WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
+                    ELSE '기타'
+                END) > 1
+            )
+            """
+        )
+    ).scalar_one()
+    # The original regrouping was a one-time legacy normalization. Running
+    # it again after an editable hierarchy exists can assign people to
+    # obsolete numeric squad IDs, so never run it against the new tree.
+    if mixed_squad_count and connection.execute(
+        text("SELECT COUNT(*) FROM organization_node")
+    ).scalar_one() == 0:
         connection.execute(
             text(
-                "UPDATE person SET service_year = 1 WHERE service_year IS NULL"
+                """
+                WITH categorized AS (
+                    SELECT military_number, branch,
+                        CASE
+                            WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
+                            WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
+                            WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
+                            ELSE '기타'
+                        END AS category
+                    FROM person
+                    WHERE squad_id IS NOT NULL
+                ), group_squads AS (
+                    SELECT branch, category,
+                        DENSE_RANK() OVER (ORDER BY branch, category) AS squad_id
+                    FROM categorized
+                    GROUP BY branch, category
+                )
+                UPDATE person
+                SET squad_id = (
+                    SELECT group_squads.squad_id
+                    FROM categorized
+                    JOIN group_squads
+                      ON group_squads.branch = categorized.branch
+                     AND group_squads.category = categorized.category
+                    WHERE categorized.military_number = person.military_number
+                )
+                WHERE squad_id IS NOT NULL
+                """
             )
         )
         connection.execute(
             text(
-                "UPDATE person SET position = '보충' WHERE position IS NULL"
+                """
+                UPDATE assignment
+                SET squad_id = (
+                    SELECT person.squad_id
+                    FROM person
+                    WHERE person.military_number = assignment.person_id
+                )
+                WHERE person_id IN (SELECT military_number FROM person WHERE squad_id IS NOT NULL)
+                """
             )
         )
-        # Repair only the known example/legacy hierarchy. Existing user-created
-        # units elsewhere in the tree must not be silently deleted or moved.
-        _ensure_squad_based_hierarchy(connection)
 
 
 def _ensure_squad_based_hierarchy(connection) -> None:

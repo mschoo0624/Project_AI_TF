@@ -9,6 +9,8 @@ import sqlite3
 
 from build_environment import ROOT, DESKTOP
 
+DATABASE_PROFILES = {'debug': 'project_ai_tf.db', 'demo': 'project_ai_tf_demo.db'}
+
 PDF_TEMPLATES = {
     'frontend/public/pdfs/양식/일일 업무일지 양식.pdf': 'user/app/worklog/templates/daily.pdf',
     'frontend/src/assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf':
@@ -23,6 +25,13 @@ def copy_pdf_templates(target):
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / source, destination)
+
+
+def selected_database(backend, profile):
+    source = backend / DATABASE_PROFILES[profile]
+    if not source.is_file():
+        raise RuntimeError(f'{profile} database missing: {source}. No other database will be substituted.')
+    return source
 
 
 def rule_pdf_paths(value):

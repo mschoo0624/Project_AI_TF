@@ -1,7 +1,7 @@
 """Reset safety and real page linkage using only isolated, fictional data."""
 
 from collections import Counter
-from datetime import timedelta
+from datetime import date, timedelta
 import sqlite3
 
 from fastapi import FastAPI
@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import Session
 
+from demo_training_dates import demo_operation_dates, demo_training_location, demo_training_sessions
 import reset_test_data as seed
 from user.app.api import auth, dashboard, postponements, reservists, squads, training, training_results, transfers, travel, unit_schedules
 from user.app.database import Base, get_db
@@ -68,6 +69,108 @@ def perform_reset(engine):
     with Session(engine) as db:
         with db.begin():
             return seed.reset_test_data(db, _today_korea())
+
+
+@pytest.mark.parametrize("hours,expected_hours", [(28, (8, 12, 8)), (32, (8, 8, 8, 8))])
+@pytest.mark.parametrize("kind", ["동원훈련Ⅰ형", "동원훈련Ⅱ형"])
+@pytest.mark.parametrize("offset", range(7))
+def test_demo_training_week_is_monday_based(kind, hours, expected_hours, offset):
+    sessions = demo_training_sessions(date(2026, 12, 7) + timedelta(days=offset), kind, hours)
+    assert tuple(day.weekday() for day, _ in sessions) == tuple(range(len(expected_hours)))
+    assert tuple(credit for _, credit in sessions) == expected_hours
+    assert sessions[0][0] == date(2026, 12, 7)
+
+
+def test_demo_training_dates_keep_year_and_future_boundaries():
+    assert demo_training_sessions(date(2026, 1, 1), "동원훈련Ⅰ형", 28)[0][0] == date(2026, 1, 5)
+    assert demo_training_sessions(date(2025, 12, 31), "동원훈련Ⅱ형", 32)[-1][0] == date(2025, 12, 25)
+    assert demo_training_sessions(date(2026, 12, 12), "동원훈련Ⅱ형", 32,
+                                  not_before=date(2026, 12, 11))[0][0] == date(2026, 12, 14)
+    assert demo_training_sessions(date(2026, 12, 10), "기본훈련", 8) == ((date(2026, 12, 11), 8),)
+    assert demo_training_sessions(date(2027, 1, 1), "학생예비군", 8) == ((date(2027, 1, 1), 8),)
+    assert demo_training_sessions(date(2026, 12, 28), "기본훈련", 8)[0][0] == date(2026, 12, 25)
+    with pytest.raises(ValueError):
+        demo_training_sessions(date(2026, 12, 28), "기본훈련", 8, not_before=date(2026, 12, 28))
+    assert demo_training_sessions(date(2026, 11, 18), "작계훈련(전·후반기)", 12, completed=True) == (
+        (date(2026, 3, 9), 6), (date(2026, 9, 14), 6),
+    )
+    assert demo_training_sessions(date(2026, 11, 18), "작계훈련(전·후반기)", 12) == (
+        (date(2026, 11, 16), 6), (date(2026, 11, 23), 6),
+    )
+
+
+def test_seeded_mobilization_periods_match_records_and_required_hours(database):
+    engine, _, _ = database
+    today = date(2026, 12, 10)
+    with Session(engine) as db:
+        with db.begin():
+            seed.reset_test_data(db, today)
+        records = list(db.scalars(select(Education)))
+        assert all(row.schedule is not None for row in records)
+        occupied = {}
+        person_days = set()
+        for row in records:
+            sessions = row.schedule.sessions
+            required = sum(session.credited_hours for session in sessions)
+            assert row.schedule.location == demo_training_location(row.training_type, required, row.person.unit)
+            group = "기본훈련" if row.training_type == "학생예비군" else row.training_type
+            for session in sessions:
+                key = (session.session_date, row.schedule.location)
+                assert occupied.setdefault(key, group) == group
+                person_day = (row.person_id, session.session_date)
+                assert person_day not in person_days
+                person_days.add(person_day)
+            if row.training_type in {"기본훈련", "학생예비군"}:
+                assert sessions[0].session_date.weekday() == 4
+            elif row.training_type.startswith("작계훈련"):
+                assert len(sessions) == 2
+                assert [session.credited_hours for session in sessions] == [6, 6]
+                if row.attendance_status == "이수":
+                    assert tuple(session.session_date for session in sessions) == demo_operation_dates(row.training_year)
+        multi_day = [row for row in records if row.training_type in {"동원훈련Ⅰ형", "동원훈련Ⅱ형"}]
+        assert multi_day
+        schedules_by_event = {}
+        for row in multi_day:
+            assert row.schedule is not None
+            sessions = row.schedule.sessions
+            expected_hours = next(int(item["hours"]) for item in seed._plan(row.person, row.education_year)
+                                  if item["name"] == row.training_type)
+            assert sum(session.credited_hours for session in sessions) == expected_hours
+            assert len(sessions) == (3 if expected_hours == 28 else 4)
+            assert [session.session_date.weekday() for session in sessions] == list(range(len(sessions)))
+            assert row.scheduled_date == sessions[0].session_date
+            assert all(session.session_date.year == row.training_year for session in sessions)
+            key = (row.training_type, row.education_year, row.training_round,
+                   tuple((session.session_date, session.credited_hours) for session in sessions))
+            assert schedules_by_event.setdefault(key, row.schedule_id) == row.schedule_id
+            if row.confirmed_at is not None:
+                assert row.confirmed_at.date() == sessions[-1].session_date
+            if row.person_id in {f"TEST-{i:04d}" for i in range(11, 16)}:
+                assert row.scheduled_date > today or row.education_year < row.person.service_year
+        for row in db.scalars(select(Postponement).where(Postponement.status == "approved")):
+            if row.person_id in {f"TEST-{i:04d}" for i in range(61, 66)}:
+                record = db.get(Education, row.education_record_id)
+                assert row.start_date <= record.scheduled_date <= row.end_date
+                assert row.start_date > today
+        assert len(schedules_by_event) < len(multi_day)
+
+
+def test_spring_seed_does_not_confirm_autumn_operation_training(database):
+    engine, _, _ = database
+    today = date(2026, 4, 10)
+    with Session(engine) as db:
+        with db.begin():
+            person = Person(military_number="SPRING", name="가상 봄 훈련", unit="가상동대A")
+            db.add(person)
+            actor = db.scalar(select(User))
+            operation = seed._record(
+                db, person, 6, "작계훈련(전·후반기)", 12, date(2026, 3, 27),
+                required_hours=12, actor=actor, schedules={}, as_of=today,
+            )
+        assert operation.schedule.sessions[-1].session_date > today
+        assert operation.attendance_status == "훈련 예정"
+        assert operation.training_hours == 0
+        assert operation.confirmed_at is None
 
 
 def test_reset_is_repeatable_preserves_structure_and_removes_old_history(database):
@@ -320,7 +423,7 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
     assert get_json(client, "/travel-records/overview")
     assert len(get_json(client, "/travel-records/roster")) == 5
     schedules = get_json(client, "/reservists/training-schedules")
-    assert len(schedules) == 10
+    assert len(schedules) > 10
     for schedule in schedules:
         assert all(session["credited_hours"] <= 24 for session in schedule["sessions"])
         assert get_json(client, f"/reservists/training-schedules/{schedule['id']}/roster")

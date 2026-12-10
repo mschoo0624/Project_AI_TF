@@ -81,7 +81,8 @@ def test_internal_client_targets_integrated_routes_and_rejects_legacy(monkeypatc
     assert error.value.status_code == 422 and len(calls) == 2
 
 
-def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatch):
+@pytest.mark.parametrize('repair_mode, expected_repair', [(None, True), ('0', False), ('1', True), ('invalid', None)])
+def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatch, repair_mode, expected_repair):
     import sys
     import importlib
     from types import ModuleType
@@ -107,8 +108,20 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
     assert main.start_analysis_service is api.start_analysis_service
     monkeypatch.setattr(main.copilot_llm, 'warm_up', lambda: None)
     monkeypatch.setattr('user.app.worklog.middleware.capture_state', lambda *args: None)
-    for name in ('init_db', 'initialize_prediction_cache', 'initialize_attendance_cache', '_reconcile_due_training_records'):
+    if repair_mode is None:
+        monkeypatch.delenv('DB_REPAIR_LEGACY_DATA', raising=False)
+    else:
+        monkeypatch.setenv('DB_REPAIR_LEGACY_DATA', repair_mode)
+    initialization_calls = []
+    monkeypatch.setattr(main, 'init_db', lambda **kwargs: initialization_calls.append(kwargs))
+    for name in ('initialize_prediction_cache', 'initialize_attendance_cache', '_reconcile_due_training_records'):
         monkeypatch.setattr(main, name, lambda: None)
+    if expected_repair is None:
+        with pytest.raises(RuntimeError, match='DB_REPAIR_LEGACY_DATA must be 0 or 1'):
+            with TestClient(main.app):
+                pytest.fail('Invalid initialization mode must reject startup')
+        assert initialization_calls == []
+        return
     pending = enqueue(client)
     with TestClient(main.app) as integrated:
         assert integrated.get('/classifier-api/application-types').status_code == 200
@@ -118,6 +131,7 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
         id = response.json()['id']
     assert api.submissions.get(id)['analysis_state'] == 'failed'
     assert api.jobs_closed
+    assert initialization_calls == [{'repair_legacy_data': expected_repair}]
     assert sys.modules.get('user.app.main') is cached_main
 
 
