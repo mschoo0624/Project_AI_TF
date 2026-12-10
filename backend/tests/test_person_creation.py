@@ -2,10 +2,13 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+import pytest
+from pydantic import ValidationError
+
 from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.squad import Squad
-from user.app.schemas.person import PersonCreate
+from user.app.schemas.person import PersonCreate, PersonRead, PersonRosterRead
 from user.app.services.person import create_person
 from user.app.services.training import completed_training_hours
 from tests.formation_helpers import attach_squads
@@ -21,6 +24,19 @@ def make_session() -> Session:
 
     models.Person.metadata.create_all(engine)
     return Session(engine)
+
+
+def test_read_schemas_accept_unregistered_mobilization_but_create_still_rejects_it() -> None:
+    """Stored people without a designation stay visible (동원 구분 미등록 blocker), not a 500."""
+    stored = dict(
+        military_number="22-40000001", name="김미등", branch="육군", rank="병장",
+        unit="삼각동대", position="소총수", service_year=2, mobilization_status="",
+    )
+
+    assert PersonRead.model_validate(stored).mobilization_status == ""
+    assert PersonRosterRead.model_validate(stored).mobilization_status == ""
+    with pytest.raises(ValidationError, match="mobilization status"):
+        PersonCreate(**stored)
 
 
 def test_add_new_person_null_previous_hours() -> None:

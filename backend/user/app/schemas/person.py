@@ -1,7 +1,7 @@
 """Person request and response schemas."""
 
 from datetime import date
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -43,9 +43,15 @@ class PersonBase(PersonMobilizationFields):
 	status: str = "active"
 	squad_id: int | None = None
 
+	# Inputs must declare a designation for 동원 연차; read schemas render stored data
+	# as-is so people with 동원 구분 미등록 appear in lists with that blocker instead
+	# of breaking the response.
+	_require_mobilization: ClassVar[bool] = True
+
 	@model_validator(mode="after")
 	def validate_training_category(self) -> "PersonBase":
-		if 1 <= self.service_year <= 4 and self.mobilization_status not in {
+		if type(self)._require_mobilization and 1 <= self.service_year <= 4 \
+				and self.mobilization_status not in {
 			"지정",
 			"동원지정",
 			"미지정",
@@ -100,6 +106,8 @@ class PersonProfileUpdate(PersonMobilizationFields):
 
 class PersonRead(PersonBase):
 	model_config = ConfigDict(from_attributes=True)
+
+	_require_mobilization: ClassVar[bool] = False
 
 	military_number: str
 	operational_statuses: list[OperationalStatus] = Field(default_factory=list)
