@@ -1526,7 +1526,7 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 
 /* 전투편성 자동편성 미리보기 패널 */
 .rm-org-plan { display:grid; gap:12px; margin:4px 0 10px; padding:14px 16px; border:1px solid var(--org-line); border-left:3px solid var(--org-blue); border-radius:10px; background:#fff; font-size:13px; }
-.rm-org-plan-header { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px 16px; }
+.rm-org-plan-header { position:sticky; top:0; z-index:6; display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px 16px; margin:0 -4px; padding:4px 4px 8px; border-bottom:1px solid #edf1f7; background:#fff; }
 .rm-org-plan-header h2 { margin:0; color:#1d2f4b; font-size:16px; }
 .rm-org-plan-header p { margin:4px 0 0; color:#69788f; font-size:12px; }
 .rm-org-plan-actions { display:flex; flex-wrap:wrap; align-items:flex-start; gap:7px; }
@@ -1548,7 +1548,6 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-org-cadre-actions span[role="status"] { color:#1d7a50; }
 .rm-org-cadre-error { color:#a52c2c; }
 .rm-org-cadre-note { margin:8px 0 0; color:#8a6d1d; font-size:12px; }
-.rm-org-plan-squads { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:10px; }
 .rm-org-plan-squad { display:grid; gap:8px; align-content:start; padding:10px 12px; border:1px solid #dfe6f0; border-radius:8px; background:#fbfcfe; transition:border-color .12s,box-shadow .12s,opacity .12s; }
 .rm-org-plan-squad.is-valid-target { border-color:#2f9e62; box-shadow:0 0 0 2px #2f9e6233; background:#f3fbf6; }
 .rm-org-plan-squad.is-dimmed { opacity:.55; }
@@ -1576,6 +1575,35 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-org-plan-pool-group h4 { margin:0 0 6px; color:#39506e; font-size:12px; }
 .rm-org-plan-pool-group ul { grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); }
 .rm-org-plan-pool-empty { margin:0 0 6px; color:#8b98ab; font-size:12px; }
+/* 분대별 단계(스테퍼) 레이아웃 */
+.rm-org-plan-progress { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 10px; border:1px solid #dfe6f0; border-radius:8px; background:#fbfcfe; }
+.rm-org-plan-progress-nav { min-height:34px; padding:0 14px; border:1px solid #d5dfed; border-radius:6px; background:#fff; color:#2a4d86; font-size:13px; }
+.rm-org-plan-progress-nav:disabled { color:#9aa8bc; }
+.rm-org-plan-progress-title { display:grid; gap:2px; justify-items:center; text-align:center; }
+.rm-org-plan-progress-title strong { color:#1d2f4b; font-size:14px; }
+.rm-org-plan-progress-title span { color:#5c6c85; font-size:12px; }
+.rm-org-plan-dots { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin:0; padding:0; list-style:none; }
+.rm-org-plan-dot { min-width:30px; height:30px; padding:0 6px; border:1px solid #d5dfed; border-radius:999px; background:#fff; color:#5c6c85; font-size:12px; }
+.rm-org-plan-dot.has-people { border-color:#9fc3f0; background:var(--org-blue-soft); color:#1d4fa8; font-weight:650; }
+.rm-org-plan-dot.is-current { border-color:#2463e3; background:#2463e3; color:#fff; font-weight:700; }
+.rm-org-plan-step { display:grid; grid-template-columns:minmax(270px,340px) 1fr; gap:12px; align-items:start; }
+.rm-org-plan-step.is-summary { grid-template-columns:1fr; }
+@media (max-width:860px) { .rm-org-plan-step { grid-template-columns:1fr; } }
+.rm-org-plan-squad.is-focused { max-height:62vh; overflow:auto; }
+.rm-org-plan-pool { max-height:62vh; overflow:auto; }
+.rm-org-plan-pool-full { margin:0 0 8px; padding:8px 10px; border:1px solid #efd9a5; border-radius:7px; background:var(--org-amber-soft); color:#694b0a; font-size:12px; }
+.rm-org-plan-blocked { margin:6px 0 0; color:#8b98ab; font-size:12px; }
+.rm-org-plan-seat-btn { margin-left:auto; min-height:28px; padding:0 12px; border:1px solid #2463e3; border-radius:5px; background:#2463e3; color:#fff; font-size:12px; }
+.rm-org-plan-person-main button.rm-org-plan-seat-btn { width:auto; height:auto; min-height:28px; border-color:#2463e3; background:#2463e3; color:#fff; }
+.rm-org-plan-person-main button.rm-org-plan-seat-btn:disabled { border-color:#c6d2e4; background:#eef2f8; color:#93a2b8; }
+.rm-org-plan-pool .rm-org-error button { margin-left:8px; min-height:28px; padding:0 10px; border:1px solid #d5dfed; border-radius:5px; background:#fff; color:#2a4d86; font-size:12px; }
+.rm-org-plan-summary-table { width:100%; border-collapse:collapse; font-size:13px; }
+.rm-org-plan-summary-table th,.rm-org-plan-summary-table td { padding:7px 10px; border-bottom:1px solid #e6ecf4; color:#32435c; text-align:left; }
+.rm-org-plan-summary-table th { color:#69788f; font-size:12px; font-weight:650; background:#f8fafd; }
+.rm-org-plan-summary-table td small { margin-left:4px; color:#1d4fa8; font-size:11px; }
+.rm-org-plan-summary-link { padding:0; border:0; background:none; color:#2a4d86; font-size:13px; text-decoration:underline; cursor:pointer; }
+.rm-org-plan-summary-confirm { display:flex; justify-content:flex-end; }
+.rm-org-plan-summary-confirm button.rm-org-primary-action { min-height:38px; padding:0 18px; border:1px solid #2463e3; border-radius:6px; background:#2463e3; color:#fff; font-size:13px; font-weight:650; }
 .rm-org-candidate-note { margin:12px 14px 0; padding:9px 11px; border:1px solid #efd9a5; border-radius:7px; background:var(--org-amber-soft); color:#694b0a; font-size:12px; }
 .rm-org-candidate-groups .rm-org-candidate-note { margin:0 0 10px; }
 .rm-org-candidate-groups li .rm-org-candidate-assign { margin-left:auto; flex:none; min-height:30px; padding:0 12px; border:1px solid #2463e3; border-radius:5px; background:#2463e3; color:#fff; font-size:12px; }

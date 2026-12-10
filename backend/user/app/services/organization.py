@@ -605,14 +605,17 @@ def _validate_plan(
 
 def validate_formation_plan(
     db: Session, selected_id: int, placements: list[tuple[str, int]],
-    focus_person: str | None = None,
+    focus_person: str | None = None, focus_squad: int | None = None,
 ) -> dict[str, object]:
     """Validate an edited (drag-swapped) plan and, for focus_person, list valid targets.
 
     The UI never decides eligibility: highlighted targets, the top-3 recommendations and
     every per-squad rejection reason come from the shared placement rules here.
+    With focus_squad, also list the unplaced people who may join that squad under the
+    edited plan (ranked with the shared 1/2/3순위 rule), so the preview can show one
+    squad at a time with only its assignable people.
     """
-    _, _, scope_ids, _ = _scope(db, selected_id)
+    _, root, scope_ids, _ = _scope(db, selected_id)
     people = {person.military_number: person for person in db.scalars(select(Person))}
     context = PlacementContext.load(db, [person for person in people.values() if person.squad_id is None])
     errors, members = _validate_plan(context, placements, scope_ids, people)
@@ -636,6 +639,38 @@ def validate_formation_plan(
                 and squad_id in context.squads
             },
             "failure": None if targets else context.target_failure(person, others, within=scope_ids),
+        }
+    if focus_squad is not None:
+        if focus_squad not in scope_ids or focus_squad not in context.squads:
+            raise ValueError("선택한 편제 범위에 없는 분대입니다.")
+        placed = {person_id for person_id, _ in placements}
+        candidates = [
+            person for person in people.values()
+            if person.squad_id is None and person.military_number not in placed
+            and context.exclusion(person) is None
+        ]
+        blocked: Counter[str] = Counter()
+        assignable: list[Person] = []
+        for person in candidates:
+            reason = context.placement_error(person, focus_squad, members)
+            if reason is None:
+                assignable.append(person)
+            else:
+                blocked[reason.split(" (")[0]] += 1
+        order, _ = cadre_priority_for_root(db, root.name, None)
+        ranked = sorted(rank_people(assignable, order), key=lambda item: item.key)
+        training = training_info(db, [item.person for item in ranked])
+        info = context.squads[focus_squad]
+        seated = len(members.get(focus_squad, []))
+        result["squad_pool"] = {
+            "squad_id": focus_squad,
+            "category": info.category,
+            "category_label": CATEGORY_LABELS.get(info.category or ""),
+            "capacity": info.capacity,
+            "seated": seated,
+            "remaining_seats": max(0, info.capacity - seated),
+            "assignable": [_person_row(item.person, context, training, item) for item in ranked],
+            "blocked_by_reason": dict(blocked),
         }
     return result
 

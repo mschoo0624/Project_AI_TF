@@ -54,3 +54,13 @@ test('summary text, exclusion chips and criteria reordering', () => {
   assert.deepEqual(plan.moveCriterion(plan.PRIORITY_CRITERIA, 2, -1), ['보병', '기타', '운전병'])
   assert.deepEqual(plan.moveCriterion(plan.PRIORITY_CRITERIA, 0, -1), ['보병', '운전병', '기타'])
 })
+
+test('blocked-reason line and seated squad ids for the stepper', () => {
+  assert.equal(plan.blockedSummary({ '분대 구분 불일치': 3, '군별 불일치': 2, '정원 초과': 0 }),
+    '배치 불가: 분대 구분 불일치 3 · 군별 불일치 2')
+  assert.equal(plan.blockedSummary({}), '')
+  assert.equal(plan.blockedSummary(null), '')
+  const placements = plan.initialPlacements(preview.squads, preview.available)
+  assert.deepEqual([...plan.seatedSquadIds(placements)].sort(), [1, 2])
+  assert.deepEqual([...plan.seatedSquadIds(plan.movePerson(placements, 'C', null))], [1])
+})

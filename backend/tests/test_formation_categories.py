@@ -243,6 +243,34 @@ def test_drag_swap_is_validated_and_edited_plan_is_applied(db):
     assert (db.get(Person, "d1").squad_id, db.get(Person, "d2").squad_id) == (second, first)
 
 
+def test_focus_squad_lists_only_people_assignable_under_the_edited_plan(db):
+    squads = add_squads(db, {"지정": "동원지정", "미지정": "동원미지정"}, capacity=2)
+    designated, undesignated = squads["지정"].id, squads["미지정"].id
+    _person(db, "seated", position="보병", year=4)
+    _person(db, "fits", position="소총수", year=3)
+    _person(db, "navy", branch="해군", position="소총수", year=2)
+    _person(db, "wrong-category", designation="동원미지정")
+    _person(db, "blocked", status="inactive")
+    db.commit()
+    root = _root(db).id
+
+    result = validate_formation_plan(db, root, [("seated", designated)], focus_squad=designated)
+    pool = result["squad_pool"]
+    assert pool["squad_id"] == designated and pool["remaining_seats"] == 1
+    # seated is already placed, 해군 clashes with the 육군 plan member, 미지정/비활성 never qualify.
+    assert [row["military_number"] for row in pool["assignable"]] == ["fits"]
+    assert pool["blocked_by_reason"] == {"군별 불일치": 1, "분대 구분 불일치": 1}
+
+    empty = validate_formation_plan(db, root, [], focus_squad=designated)["squad_pool"]
+    assert {row["military_number"] for row in empty["assignable"]} == {"seated", "fits", "navy"}
+
+    other = validate_formation_plan(db, root, [("seated", designated)], focus_squad=undesignated)
+    assert [row["military_number"] for row in other["squad_pool"]["assignable"]] == ["wrong-category"]
+
+    with pytest.raises(ValueError, match="분대"):
+        validate_formation_plan(db, root, [], focus_squad=999)
+
+
 def test_target_order_is_shared_and_numeric_not_by_id(db):
     # Created in reverse so node and squad IDs disagree with the numeric order.
     squads = add_squads(db, {"10분대": "동원지정", "2분대": "동원지정", "1분대": "동원지정"}, capacity=3)

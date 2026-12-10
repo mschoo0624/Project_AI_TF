@@ -99,6 +99,18 @@ export type TargetRecommendation = {
   priority_label: string
 }
 
+/** Per-squad pool returned for `focus_squad`: only the unplaced people who may join it. */
+export type SquadPool = {
+  squad_id: number
+  category: string | null
+  category_label: string | null
+  capacity: number
+  seated: number
+  remaining_seats: number
+  assignable: PlanPerson[]
+  blocked_by_reason: Record<string, number>
+}
+
 export type PlanValidation = {
   valid: boolean
   errors: { military_number: string; name?: string; squad_id: number; reason: string }[]
@@ -109,6 +121,7 @@ export type PlanValidation = {
     invalid: Record<string, string | null>
     failure: { rule: string; detail: string } | null
   }
+  squad_pool?: SquadPool
 }
 
 export type ConfirmResult = {
@@ -190,10 +203,15 @@ export const previewFormation = (nodeId: number, cadrePriority: readonly string[
     json('POST', cadrePriority ? { cadre_priority: cadrePriority } : {}, signal), '자동편성 미리보기를 불러오지 못했습니다.')
 
 export const validateFormation = (
-  nodeId: number, placements: RequestPlacement[], focusPerson: string | null, signal?: AbortSignal,
-) => request<PlanValidation>(`/organization/${nodeId}/auto-fill/validate`,
-  json('POST', focusPerson ? { placements, focus_person: focusPerson } : { placements }, signal),
-  '편성안을 검증하지 못했습니다.')
+  nodeId: number, placements: RequestPlacement[], focusPerson: string | null,
+  focusSquad?: number | null, signal?: AbortSignal,
+) => {
+  const body: Record<string, unknown> = { placements }
+  if (focusPerson) body.focus_person = focusPerson
+  if (focusSquad != null) body.focus_squad = focusSquad
+  return request<PlanValidation>(`/organization/${nodeId}/auto-fill/validate`,
+    json('POST', body, signal), '편성안을 검증하지 못했습니다.')
+}
 
 export const confirmFormation = (
   nodeId: number, snapshotId: string, placements: RequestPlacement[], cadrePriority: readonly string[],

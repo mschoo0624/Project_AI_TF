@@ -48,6 +48,8 @@ class FormationPreviewRequest(BaseModel):
 class FormationPlanValidation(BaseModel):
     placements: list[Placement] = Field(default_factory=list, max_length=5000)
     focus_person: str | None = Field(default=None, min_length=1, max_length=50)
+    # 이 분대에 배치 가능한 남은 인원 목록을 함께 반환 (한 분대씩 보는 미리보기용).
+    focus_squad: int | None = Field(default=None, ge=1)
 
 
 class FormationPlanConfirmation(BaseModel):
@@ -146,7 +148,7 @@ def validate_auto_fill(
     try:
         return validate_formation_plan(
             db, node_id, [(item.military_number, item.squad_id) for item in payload.placements],
-            payload.focus_person,
+            payload.focus_person, payload.focus_squad,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error

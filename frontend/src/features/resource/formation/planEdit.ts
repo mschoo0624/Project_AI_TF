@@ -90,6 +90,19 @@ export function exclusionChips(reasons: Record<string, number> | null | undefine
     .map(([reason, count]) => ({ reason, count }))
 }
 
+/** One muted line summarizing why the other unplaced people can't join the focused squad. */
+export function blockedSummary(reasons: Record<string, number> | null | undefined): string {
+  const chips = exclusionChips(reasons)
+  return chips.length === 0 ? '' : `배치 불가: ${chips.map(chip => `${chip.reason} ${chip.count}`).join(' · ')}`
+}
+
+/** Squad ids that have at least one seated (proposed) person, for the step indicator. */
+export function seatedSquadIds(placements: readonly Placement[]): Set<number> {
+  const result = new Set<number>()
+  for (const item of placements) if (item.squad_id !== null) result.add(item.squad_id)
+  return result
+}
+
 /** Reorder the 부사관·장교 1/2/3순위 criteria; out-of-range moves return the same order. */
 export function moveCriterion(order: readonly string[], index: number, delta: -1 | 1): string[] {
   const target = index + delta
