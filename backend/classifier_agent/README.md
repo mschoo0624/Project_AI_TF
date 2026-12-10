@@ -129,7 +129,7 @@ JSON 스키마로 출력을 제한하고, 형식·근거 검증이 실패한 항
 ## 검증
 
 ```powershell
-backend/.venv/Scripts/python.exe -m pytest backend/tests/test_layout_extraction.py backend/tests/test_qwen_extraction.py backend/tests/test_pdf_extract.py backend/tests/test_verification.py backend/tests/test_medical_verification.py backend/tests/test_qwen_submissions.py backend/tests/test_classifier_storage.py backend/classifier_agent/evaluation/test_scoring.py -q
+backend/.venv/Scripts/python.exe -m pytest backend/tests/classifier -q
 ```
 
 [Qwen 평가 실행기](evaluation/README.md)는 운영 구현과 분리된 고정 입력 평가용이다.

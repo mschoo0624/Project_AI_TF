@@ -10,9 +10,9 @@
 
 관련 코드는 [훈련 계산](training.py), [대시보드 집계](dashboard.py), [편제 집계](organization.py), [인원·검토 목록 API](../api/reservists.py)에 있습니다.
 
-업무 챗봇의 현황·보고서·인원 요약도 같은 요청에서 읽은 `TrainingInputs`를 훈련시간, 편성 자격, 고발 판정, 데이터 점검에 전달합니다. 고발 사유는 [훈련 요약](training_summary.py)의 공통 무단불참 판정을 사용하며, 현재 연차가 낮거나 현재 훈련이 끝났다는 이유로 기존 사건을 제외하지 않습니다. 분대 표시 이름과 전체 편제 경로는 [편제 이름 조회](organization_labels.py)에서 일괄 계산해 챗봇 목록·내보내기·고발장·편성카드가 공유합니다. 검사는 `tests/test_copilot_query_reuse.py`에 있습니다.
+업무 챗봇의 현황·보고서·인원 요약도 같은 요청에서 읽은 `TrainingInputs`를 훈련시간, 편성 자격, 고발 판정, 데이터 점검에 전달합니다. 고발 사유는 [훈련 요약](training_summary.py)의 공통 무단불참 판정을 사용하며, 현재 연차가 낮거나 현재 훈련이 끝났다는 이유로 기존 사건을 제외하지 않습니다. 분대 표시 이름과 전체 편제 경로는 [편제 이름 조회](organization_labels.py)에서 일괄 계산해 챗봇 목록·내보내기·고발장·편성카드가 공유합니다. 검사는 `tests/copilot/test_query_reuse.py`에 있습니다.
 
-보류·연기 승인은 적용 시작일·종료일을 요구합니다. 훈련을 지정하면 해당 기록에만 적용하고, 지정하지 않으면 기간 내 훈련일에 적용합니다. 문서 체크리스트의 최신 검토 버전을 확인한 뒤 신청 상태·문서 상태·훈련 재계산을 같은 SQLite 트랜잭션으로 저장합니다. 실패하면 전체를 취소하며, 승인 취소도 두 기록에 함께 반영합니다. 과거 승인 기록의 누락된 기간은 추정하여 보충하지 않습니다. 구현은 [승인 처리](postponement_decisions.py), 회귀 검사는 `tests/test_postponement_decisions.py`에 있습니다.
+보류·연기 승인은 적용 시작일·종료일을 요구합니다. 훈련을 지정하면 해당 기록에만 적용하고, 지정하지 않으면 기간 내 훈련일에 적용합니다. 문서 체크리스트의 최신 검토 버전을 확인한 뒤 신청 상태·문서 상태·훈련 재계산을 같은 SQLite 트랜잭션으로 저장합니다. 실패하면 전체를 취소하며, 승인 취소도 두 기록에 함께 반영합니다. 과거 승인 기록의 누락된 기간은 추정하여 보충하지 않습니다. 구현은 [승인 처리](postponement_decisions.py), 회귀 검사는 `tests/postponements/test_postponement_decisions.py`에 있습니다.
 
 고발 사유는 확정된 무단불참 기록별로 판정합니다. [예비군 교육훈련 훈령 제18조](https://www.law.go.kr/admRulLsInfoP.do?admRulSeq=2100000286712)의 기준에 따라 Ⅰ형은 1회, Ⅱ형·기본·작계훈련은 부과된 **3차 훈련** 무단불참을 대상으로 합니다. 서로 다른 연차·훈련의 불참 3건을 합쳐 3차로 간주하지 않습니다. 이미 성립한 고발 근거는 이후 이수해도 남고, 재부과된 3차 무단불참은 별도 사건으로 판정합니다. 승인된 보류·연기, 미확정·예정·추정 기록은 제외합니다. 목록·상세·고발장은 `training_absence_assessment`의 동일한 판정과 근거 ID를 사용합니다.
 
@@ -20,11 +20,11 @@
 
 선행 불참 근거는 원 의무의 연차와 훈련 종류로 묶습니다. 현재 독립적인 훈련 과제 ID는 없으므로 같은 연차·같은 종류로 저장한 별도 과제(예: 전·후반기를 모두 `작계훈련`으로 저장)의 선행 이력을 엄밀하게 분리하지 못합니다. 개별 3차 무단불참 판정과 별개로, 고발장 작성 시 선행 근거가 같은 훈련 의무인지 확인해야 합니다.
 
-이수시간은 당해 의무에 먼저 충당하고 남은 시간만 같은 종류의 전년도 이월분에서 차감합니다. 하나의 이수시간을 두 의무에서 중복 차감하거나, 초과 이수시간으로 다음 연도 의무를 미리 충당하지 않습니다. `estimated` 기록은 실제 이수와 이월 차감에 사용하지 않습니다. 예정 훈련은 잔여시간이 있어도 예정 상태를 유지하며, 미이수시간 자체는 무단불참이나 고발 사유가 아닙니다. 상세 조회도 DB를 변경하지 않습니다. 검사는 `tests/test_absence_assessment.py`, `tests/test_training_carryover_accounting.py`에 있습니다.
+이수시간은 당해 의무에 먼저 충당하고 남은 시간만 같은 종류의 전년도 이월분에서 차감합니다. 하나의 이수시간을 두 의무에서 중복 차감하거나, 초과 이수시간으로 다음 연도 의무를 미리 충당하지 않습니다. `estimated` 기록은 실제 이수와 이월 차감에 사용하지 않습니다. 예정 훈련은 잔여시간이 있어도 예정 상태를 유지하며, 미이수시간 자체는 무단불참이나 고발 사유가 아닙니다. 상세 조회도 DB를 변경하지 않습니다. 검사는 `tests/training/test_absence_assessment.py`, `tests/training/test_training_carryover_accounting.py`에 있습니다.
 
 조회 동등성·수정 후 갱신·조회 횟수 검사는 프로젝트의 `backend` 폴더에서 실행합니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests/test_training_query_reuse.py tests/test_training_list_queries.py tests/test_page_query_reuse.py -q
-.\.venv\Scripts\python.exe -m pytest tests/test_person_additional_fields.py -q
+.\.venv\Scripts\python.exe -m pytest tests/training/test_training_query_reuse.py tests/training/test_training_list_queries.py tests/training/test_review_queries.py -q
+.\.venv\Scripts\python.exe -m pytest tests/personnel/test_person_additional_fields.py -q
 ```

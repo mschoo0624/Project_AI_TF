@@ -205,12 +205,12 @@ make dev
 | 직책 없음 또는 공백 | 직책 미등록 |
 | 인적사항 또는 현재 연차가 학생 | 학생예비군 |
 
-동원미지정 정보 태그와 동원 상태 충돌 경고는 위 제외 사유에 포함되지 않습니다.
+동원미지정 정보 태그 자체는 편성을 제한하지 않습니다. 인원 정보와 연차별 동원 상태가 충돌하면 확인 전까지 편성에서 제외합니다.
 
 자동 검증은 임시 DB에서 백업 복원 가능성, 재실행/실패 롤백, FK 무결성, 메인·명부·고발 집계 일치, 실제 로그인/동대 접근, 보류 승인·훈련 결과 확정·귀국·전입 확정의 페이지 반영을 확인합니다. 외부 Ollama/RAG 응답 품질, 실제 문서 진위, 모든 화면 조작을 인증하는 자료는 아닙니다.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest tests\test_demo_reset.py tests\test_dashboard.py tests\test_page_query_reuse.py tests\test_prosecution_target_queries.py tests\test_travel_records.py tests\test_unit_schedules.py -q -p no:cacheprovider
+.\.venv\Scripts\python.exe -m pytest tests/data tests/dashboard tests/training/test_review_queries.py tests/prosecution/test_prosecution_target_queries.py tests/travel tests/unit -q -p no:cacheprovider
 # frontend 폴더:
 npm test
 npm run build

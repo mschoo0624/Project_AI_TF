@@ -34,9 +34,9 @@
 
 편성카드 생성은 `GET /reservists/{군번}/formation-card.pdf`입니다. ‘모두 다운로드’는 `POST /prosecution-documents/download-bundle`에 `complaint` PDF와 반복 `attachments` 파일을 보냅니다. 이전 `formation_card` PDF 필드도 선택 사항으로 지원합니다. 고발장 PDF는 별도 10 MiB 제한·PDF 유효성 검사를 적용하며, 첨부는 위와 같은 개수·크기 제한을 적용합니다. ZIP에는 `고발장.pdf`와 첨부 원본 바이트를 담고 경로 제거 후 겹치는 이름에는 순번을 붙입니다. ZIP 생성 API는 업무 데이터 조회·DB 저장·PDF 재생성을 수행하지 않으며 응답은 `application/zip`, `Cache-Control: no-store`입니다.
 
-백엔드 검증: `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/test_prosecution_documents.py tests/test_prosecution_manual.py tests/test_prosecution_attachments.py tests/test_prosecution_draft.py tests/test_prosecution_pdf.py tests/test_prosecution_pdf_api.py tests/test_prosecution_bundle.py tests/test_prosecution_unit_settings.py -q`.
-프론트엔드 직접·자동 작성과 첨부자료 검증: `frontend`에서 `node --test src/features/prosecution/draft.test.mjs src/features/prosecution/useProsecutionDraft.test.mjs src/features/prosecution/api.test.mjs src/features/prosecution/attachments.test.mjs`.
+백엔드 검증: `backend`에서 `.\.venv\Scripts\python.exe -m pytest tests/prosecution -q`.
+프론트엔드 직접·자동 작성과 첨부자료 검증: `frontend`에서 `node --test "src/features/prosecution/*.test.mjs"`.
 
 관련 코드는 [화면 진입점](ProsecutionPage.tsx), [PDF 미리보기·첨부자료 다운로드](ProsecutionPreview.tsx), [고발장 자동 작성](../../../../backend/user/app/services/prosecution_draft.py), [저장·조회·ZIP API](../../../../backend/user/app/api/prosecution_documents.py)에 있습니다.
 
-챗봇의 고발장 근거·저장 목록·CSV·초안 저장도 로그인 계정의 부대코드를 전달하며, 화면과 같은 문서 조회 범위를 사용합니다. 부대코드를 입력값이나 임의 기본값으로 대신하지 않으며 로그인 계정 또는 부대코드가 없으면 요청을 거절합니다. 관련 검사는 `backend/tests/test_copilot_prosecution_fields.py`, `backend/tests/test_copilot_prosecution_scope.py`에 있습니다.
+챗봇의 고발장 근거·저장 목록·CSV·초안 저장도 로그인 계정의 부대코드를 전달하며, 화면과 같은 문서 조회 범위를 사용합니다. 부대코드를 입력값이나 임의 기본값으로 대신하지 않으며 로그인 계정 또는 부대코드가 없으면 요청을 거절합니다. 관련 검사는 `backend/tests/copilot/test_prosecution_fields.py`, `backend/tests/copilot/test_prosecution_scope.py`에 있습니다.

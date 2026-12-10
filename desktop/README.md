@@ -50,9 +50,11 @@ npm --prefix desktop run build -- --db-profile demo
 
 ## 빌드 도구 테스트
 
+`tests/`에서 패키징·오프라인 자산·실행기·HTTP 게이트웨이를 검증합니다. 프로젝트 루트에서 실행합니다.
+
 ```powershell
 npm --prefix desktop test
-.\backend\.venv\Scripts\python.exe -m unittest discover -s desktop -p "test_*.py"
+.\backend\.venv\Scripts\python.exe -m pytest desktop/tests -q
 ```
 
 ## 코드 구성

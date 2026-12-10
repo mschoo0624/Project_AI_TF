@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import test from 'node:test'
 import ts from 'typescript'
 
-const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('./rosterColumns.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS },
@@ -44,4 +42,6 @@ test('invalid saved values fall back to defaults and ignore unknown columns', ()
   assert.deepEqual(readRosterColumns('alpha', storage), [...DEFAULT_ROSTER_COLUMNS])
   assert.deepEqual(normalizeRosterColumns(['branch', 'unknown', 4]),
     [...DEFAULT_ROSTER_COLUMNS])
+  assert.deepEqual(normalizeRosterColumns(['branch', 'unknown']),
+    [...DEFAULT_ROSTER_COLUMNS, 'branch'])
 })

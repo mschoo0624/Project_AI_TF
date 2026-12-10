@@ -54,7 +54,7 @@ PyMuPDF는 기존 [backend/requirements.txt](../../../../backend/requirements.tx
 
 ```powershell
 # 프로젝트 루트
-.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_worklog.py backend/tests/test_worklog_events.py backend/tests/test_worklog_integration.py backend/tests/test_worklog_digital_sources.py backend/tests/test_worklog_digital_storage.py -q
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests/worklog -q
 npm --prefix frontend test
 npm --prefix frontend run lint
 npm --prefix frontend run build
