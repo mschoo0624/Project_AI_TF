@@ -6,7 +6,7 @@ import ts from 'typescript'
 const code = ts.transpileModule(readFileSync(new URL('./organizationTree.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const { indexOrganization } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
+const { indexOrganization, fillStateDisplay, FILL_LEGEND } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`)
 const node = (id, parent_id, kind = 'squad') => ({ id, parent_id, kind, name: `부대${id}`, squad_id: kind === 'squad' ? id : null })
 
 test('indexed tree orders sibling squads by number, not node ID, and keeps the exact selected subtree', () => {
@@ -30,4 +30,23 @@ test('deep hierarchies use indexed iteration and malformed cycles terminate', ()
   const malformed = indexOrganization([node(1, 2), node(2, 1), node(3, 1)])
   assert.deepEqual(malformed.descendantsOf(1).map(item => item.id), [2, 3])
   assert.deepEqual(malformed.pathTo(1).map(item => item.id), [2, 1])
+})
+
+test('fill state display follows the backend fill_state and never relies on color alone', () => {
+  const squad = (fill_state, person_count, planned_strength = 11, review_count = 0) =>
+    fillStateDisplay({ fill_state, person_count, planned_strength, review_count })
+  assert.deepEqual(squad('empty', 0), { tone: 'empty', icon: '○', label: '공석', count: '0/11' })
+  assert.deepEqual(squad('partial', 7), { tone: 'partial', icon: '◐', label: '일부 편성', count: '7/11' })
+  assert.deepEqual(squad('full', 11), { tone: 'full', icon: '●', label: '만원', count: '11/11' })
+  assert.equal(squad('attention', 12).label, '과원')
+  assert.equal(squad('attention', 5, 11, 2).label, '확인 필요')
+  assert.equal(squad('attention', 12, 11, 1).label, '과원 · 확인 필요')
+  assert.equal(squad('attention', 5, 11, 2).tone, 'alert')
+  // The server decides the state; a full-looking count with a partial state stays amber.
+  assert.equal(squad('partial', 11).tone, 'partial')
+  assert.deepEqual(fillStateDisplay({ fill_state: 'empty', person_count: 0, planned_strength: null }),
+    { tone: 'empty', icon: '○', label: '정원 미설정', count: '0/—' })
+  assert.equal(fillStateDisplay({ person_count: 3, planned_strength: 11 }).label, '상태 미확인')
+  assert.deepEqual(FILL_LEGEND.map(item => item.tone), ['empty', 'partial', 'full', 'alert'])
+  assert.ok(FILL_LEGEND.every(item => item.icon && item.label))
 })

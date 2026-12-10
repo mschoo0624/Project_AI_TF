@@ -98,12 +98,22 @@
 make dev
 ```
 
-### 전투편성 테스트 인원 재생성 (격리 사본 전용)
+### 전투편성 테스트 인원 재생성
 
-테스트 인원은 군번 형식이 아니라 `person.is_test_data` 플래그로 구분합니다(기존 `TEST-0001`~`TEST-0120`은 마이그레이션 시 자동 표시). `seed_formation_test_data.py`는 플래그가 있는 인원과 이를 참조하는 모든 행(훈련·보류·편성 이력 등)을 지우고, 실명형 3음절 성명과 군번(병사 `xx-xxxxxxxx`, 부사관·장교 `xx-xxxxxx`)으로 128명을 다시 만듭니다. `삼각동대` 소속 편성 그룹(11명 이상 만원 그룹·일부 그룹·해군/해병대 공유), 제외 사례(보류·연기·비활성·0년차·학생예비군·7년차 이상·동원 상태 충돌), 다른 소속의 대조군을 포함하며, 생성 후 공용 편성 자격 판정이 설계와 다르면 롤백합니다. 계정·부대 구조·비테스트 인원은 유지합니다. 운영 DB 경로는 거부하므로 반드시 사본을 지정하세요.
+테스트 인원은 `person.is_test_data` 플래그와 `TEST-`/`가상` 표식으로 구분합니다. `seed_formation_test_data.py`는 이 인원과 이를 참조하는 모든 행(훈련·보류·편성 이력 등)을 지우고, `삼각동대` 편제를 `1중대`(직속 1~3분대) + `1~3소대`(각 1~3분대) = 분대 12개 × 11석으로 재구성한 뒤(분대 구분: `5~6년차` 1개, `7~8년차` 1개, 나머지 10개는 시드 42로 `동원지정`/`동원미지정` 5:5), 실명형 3음절 성명과 군번(병사 `xx-xxxxxxxx`, 부사관·장교 `xx-xxxxxx`)으로 288명을 다시 만듭니다. 구분별 자격 인원은 좌석 수+25명(지정 80·미지정 80·5~6년차 36·7~8년차 36)이며 연차 1~4 보병 병장, 대형/중형/소형 운전병(`driver_license_class`), 소총수, 기타 직책, 부사관·장교, 해군/해병대·공군을 포함합니다. 의도적 제외 20명(보류·연기·비활성·0년차·학생예비군·9년차 이상·동원 상태 충돌·동원 구분 미등록), 고발 검토 대상 8명(확정 무단불참: Ⅰ형 4·Ⅱ형 3회차 4, 경고만 표시되고 편성은 가능), 다른 소속 대조군 8명은 최소 인원에 포함되지 않습니다. 생성 후 공용 편성 자격 판정이 설계와 다르면 롤백하고, 분대에 비테스트 인원이 있으면 재구성을 거부합니다. 계정·비테스트 인원은 유지합니다. 운영 DB는 `--allow-live`로 저장소 밖에 보관된 검증된 백업을 지정해야만 허용됩니다(백엔드 중지 후).
 
 ```powershell
 .\.venv\Scripts\python.exe .\seed_formation_test_data.py --db C:\temp\isolated.db --auto-fill
+.\.venv\Scripts\python.exe .\seed_formation_test_data.py --db .\project_ai_tf.db --allow-live C:\backups\....db
+```
+
+### 과거 편성 지정 되돌리기 (일회성 마이그레이션)
+
+예전 "편성 시 동원지정 설정" 로직이 바꾼 값은 `revert_formation_designations.py`로 되돌립니다. `formation_designation` 스냅샷이 남아 있고 그 값이 여전히 편성이 기록한 `동원지정`이며 이후 수동 변경 기록이 없을 때만 복원하고, 나머지는 건너뛰고 검토 목록으로 출력합니다(이후 수동 변경·스냅샷 없는 인원·편성이 만든 연차 행에 다른 데이터가 있는 경우 등). 기본은 드라이런이고 `--apply`를 줘야 한 트랜잭션으로 기록합니다. 운영 DB는 seed와 같은 `--allow-live BACKUP` 절차를 요구합니다.
+
+```powershell
+.\.venv\Scripts\python.exe .\revert_formation_designations.py --db C:\temp\isolated.db           # 드라이런
+.\.venv\Scripts\python.exe .\revert_formation_designations.py --db C:\temp\isolated.db --apply
 ```
 
 ### 전투편성 자격 및 기존 편성 정리

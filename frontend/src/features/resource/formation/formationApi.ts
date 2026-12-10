@@ -1,0 +1,232 @@
+import { authenticatedFetch } from '../../auth/auth'
+import type { RequestPlacement } from './planEdit'
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
+
+/** Display-only options for the squad category select; the backend validates the value. */
+export const SQUAD_CATEGORY_OPTIONS: { value: string; label: string }[] = [
+  { value: '5~6년차', label: '5~6년차 (기본·작계훈련)' },
+  { value: '7~8년차', label: '7~8년차' },
+  { value: '동원지정', label: '동원지정 (동원훈련Ⅰ형 · 동원)' },
+  { value: '동원미지정', label: '동원미지정 (동원훈련Ⅱ형 · 동미참)' },
+]
+
+export type PlanPerson = {
+  military_number: string
+  name: string
+  rank: string | null
+  branch: string
+  personnel_category?: string | null
+  service_year: number | null
+  position: string | null
+  specialty: string | null
+  driver_license_class?: string | null
+  category: string | null
+  category_label: string | null
+  squad_id: number | null
+  training_type?: string | null
+  required_hours?: number | null
+  completed_hours?: number | null
+  remaining_hours?: number | null
+  priority?: number
+  priority_label?: string
+  criterion?: string
+  tier?: string
+  reason?: string
+  review_warning?: string | null
+  unplaced_reason?: string | null
+}
+
+export type PlanSquad = {
+  squad_id: number
+  node_id: number
+  name: string
+  path: string
+  category: string | null
+  category_label: string | null
+  capacity: number
+  current_count: number
+  proposed_count: number
+  remaining_seats: number
+  members: PlanPerson[]
+  proposed: PlanPerson[]
+}
+
+export type OverviewPerson = PlanPerson & {
+  squad_name: string | null
+  operational_statuses: string[]
+  assignment_state: 'assigned' | 'eligible' | 'excluded'
+  exclusion_reason: string | null
+}
+
+/** Shared shape of `formation-overview` and `auto-fill/preview` (both are the same dry run). */
+export type FormationPlan = {
+  scope_id: number
+  root_name: string
+  snapshot_id: string
+  cadre_priority: string[]
+  cadre_priority_source: 'request' | 'saved' | 'default'
+  counts: {
+    total_people: number
+    assigned: number
+    eligible_candidates: number
+    excluded_candidates: number
+    expected_assignments: number
+    vacancies_before: number
+    vacancies: number
+    remaining_eligible: number
+  }
+  excluded_by_reason: Record<string, number>
+  unplaced_by_reason: Record<string, number>
+  squads: PlanSquad[]
+  available: { priority: number; label: string; people: PlanPerson[] }[]
+  assignments: { military_number: string; name: string; squad_id: number; squad_name: string }[]
+  people: OverviewPerson[]
+  total_shortfall: number
+}
+
+export type TargetRecommendation = {
+  squad_id: number
+  node_id: number
+  squad_name: string
+  path: string
+  category: string | null
+  current_count: number
+  capacity: number
+  remaining_seats: number
+  reason: string
+  priority: number
+  priority_label: string
+}
+
+export type PlanValidation = {
+  valid: boolean
+  errors: { military_number: string; name?: string; squad_id: number; reason: string }[]
+  targets?: {
+    military_number: string
+    valid_squad_ids: number[]
+    recommendations: TargetRecommendation[]
+    invalid: Record<string, string | null>
+    failure: { rule: string; detail: string } | null
+  }
+}
+
+export type ConfirmResult = {
+  trace_id: string
+  scope_id: number
+  total_assigned: number
+  new_assignments: number
+  vacancies: number
+  total_shortfall: number
+  assigned: { military_number: string; name: string; squad_id: number; squad_name: string }[]
+  review_warnings: string[]
+  remaining_eligible: number
+  excluded_candidates: number
+  excluded_by_reason: Record<string, number>
+  cadre_priority: string[]
+}
+
+export type SquadCandidate = PlanPerson & { priority: number; priority_label: string; reason: string }
+export type SquadCandidates = {
+  squad_id: number
+  squad_name: string
+  path: string
+  category: string | null
+  current_count: number
+  capacity: number
+  remaining_seats: number
+  cadre_priority: string[]
+  cadre_priority_source: string
+  groups: {
+    category: string | null
+    category_label: string | null
+    branch_group: string
+    personnel_category: string
+    priorities: { priority: number; label: string; candidates: SquadCandidate[] }[]
+  }[]
+  reason: string | null
+}
+
+export class ApiError extends Error {
+  status: number
+  detail: unknown
+  constructor(message: string, status: number, detail: unknown) {
+    super(message)
+    this.status = status
+    this.detail = detail
+  }
+}
+
+function detailMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail)) {
+    const messages = detail.map(item => item && typeof item === 'object' && 'msg' in item ? String(item.msg) : '')
+      .filter(Boolean)
+    if (messages.length) return messages.join(' · ')
+  }
+  if (detail && typeof detail === 'object' && 'message' in detail && typeof detail.message === 'string') return detail.message
+  return fallback
+}
+
+async function request<T>(path: string, init: RequestInit, fallback: string): Promise<T> {
+  const response = await authenticatedFetch(`${API_BASE}${path}`, init)
+  if (!response.ok) {
+    let detail: unknown = null
+    try { detail = ((await response.json()) as { detail?: unknown }).detail ?? null } catch { /* non-JSON error body */ }
+    throw new ApiError(detailMessage(detail, `${fallback} (HTTP ${response.status})`), response.status, detail)
+  }
+  return response.json() as Promise<T>
+}
+
+const json = (method: string, body: unknown, signal?: AbortSignal): RequestInit => ({
+  method, signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
+export const fetchFormationOverview = (nodeId: number, signal?: AbortSignal) =>
+  request<FormationPlan>(`/organization/${nodeId}/formation-overview`, { signal }, '편성 현황을 불러오지 못했습니다.')
+
+export const previewFormation = (nodeId: number, cadrePriority: readonly string[] | null, signal?: AbortSignal) =>
+  request<FormationPlan>(`/organization/${nodeId}/auto-fill/preview`,
+    json('POST', cadrePriority ? { cadre_priority: cadrePriority } : {}, signal), '자동편성 미리보기를 불러오지 못했습니다.')
+
+export const validateFormation = (
+  nodeId: number, placements: RequestPlacement[], focusPerson: string | null, signal?: AbortSignal,
+) => request<PlanValidation>(`/organization/${nodeId}/auto-fill/validate`,
+  json('POST', focusPerson ? { placements, focus_person: focusPerson } : { placements }, signal),
+  '편성안을 검증하지 못했습니다.')
+
+export const confirmFormation = (
+  nodeId: number, snapshotId: string, placements: RequestPlacement[], cadrePriority: readonly string[],
+) => request<ConfirmResult>(`/organization/${nodeId}/auto-fill/confirm`,
+  json('POST', { snapshot_id: snapshotId, placements, cadre_priority: cadrePriority }), '자동편성을 확정하지 못했습니다.')
+
+export const saveCadrePriority = (nodeId: number, order: readonly string[]) =>
+  request<{ root_id: number; cadre_priority: string[]; source: string }>(`/organization/${nodeId}/cadre-priority`,
+    json('PUT', { cadre_priority: order }), '부사관·장교 순위 기준을 저장하지 못했습니다.')
+
+export const updateSquadCategory = (nodeId: number, category: string | null) =>
+  request<{ node_id: number; squad_id: number; category: string | null; mismatched_count: number; mismatched: string[] }>(
+    `/organization/${nodeId}/category`, json('PATCH', { category }), '분대 구분을 저장하지 못했습니다.')
+
+export const fetchSquadCandidates = (squadId: number, cadrePriority: readonly string[] | null, signal?: AbortSignal) => {
+  const query = cadrePriority ? `?${cadrePriority.map(item => `cadre_priority=${encodeURIComponent(item)}`).join('&')}` : ''
+  return request<SquadCandidates>(`/squads/${squadId}/candidates${query}`, { signal }, '추천 후보를 불러오지 못했습니다.')
+}
+
+/** Manual assignment; a 409 `review_warning_unacknowledged` names the 고발 검토 대상 people. */
+export const confirmManualAssignments = (
+  assignments: { person_id: string; squad_id: number }[], reviewAcknowledged: boolean,
+) => request<unknown>('/squads/assignments/confirm',
+  json('POST', { assignments, review_acknowledged: reviewAcknowledged }), '편성하지 못했습니다.')
+
+export function reviewWarningPeople(error: unknown): string[] | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null
+  const detail = error.detail
+  if (!detail || typeof detail !== 'object' || !('code' in detail) || detail.code !== 'review_warning_unacknowledged') return null
+  return 'people' in detail && Array.isArray(detail.people) ? detail.people.map(String) : []
+}
+
+export const errorText = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback
+
+export const isAbort = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'

@@ -611,6 +611,7 @@ def update_annual_status(
 		user_id=actor.id if isinstance(actor, User) else None,
 		action="annual_status.update",
 		table_name="annual_status",
+		entity_key=military_number,
 		actor_label=actor.username if isinstance(actor, User) else "direct-call",
 		before_data=json.dumps(before, ensure_ascii=False, sort_keys=True),
 		after_data=json.dumps(after, ensure_ascii=False, sort_keys=True),

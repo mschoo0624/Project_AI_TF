@@ -1,0 +1,43 @@
+/* Stage 5 formation UI: review confirmation, roster column picker, transfer squad choices. Minimum font size 13px. */
+
+.fr-review-backdrop { position:fixed; z-index:1100; inset:0; display:grid; place-items:center; padding:16px; background:rgba(18,27,42,.5); }
+.fr-review-dialog { width:min(460px,100%); border:1px solid #efcf83; border-radius:8px; background:#fff; box-shadow:0 20px 60px rgba(15,29,52,.24); padding:20px; }
+.fr-review-dialog h2 { margin:0 0 12px; color:#81550a; font-size:16px; }
+.fr-review-dialog p { margin:0 0 10px; color:#344153; font-size:13px; line-height:1.55; }
+.fr-review-dialog .fr-review-note { color:#718096; }
+.fr-review-names { margin:0 0 12px; padding:10px 12px 10px 28px; border-radius:6px; background:#fff9e9; color:#5b3d08; font-size:14px; font-weight:650; }
+.fr-review-dialog footer { display:flex; justify-content:flex-end; gap:8px; }
+.fr-review-dialog footer button { min-height:36px; padding:0 14px; border:1px solid #d7dfeb; border-radius:5px; background:#fff; color:#536175; font-size:13px; cursor:pointer; }
+.fr-review-dialog footer .fr-review-confirm { border-color:#c27a0e; background:#c27a0e; color:#fff; }
+.fr-review-dialog footer button:disabled { cursor:not-allowed; opacity:.65; }
+
+.fr-column-panel { position:absolute; z-index:30; top:calc(100% + 6px); right:0; width:280px; max-height:420px; overflow:auto; padding:12px; border:1px solid #d5dce7; border-radius:8px; background:#fff; box-shadow:0 12px 32px rgba(15,29,52,.16); font-size:13px; }
+.fr-column-panel h3 { margin:0 0 8px; color:#263248; font-size:13px; }
+.fr-column-panel ol, .fr-column-panel ul { display:grid; gap:4px; margin:0 0 10px; padding:0; list-style:none; }
+.fr-column-panel li { display:flex; align-items:center; gap:6px; min-height:28px; color:#354255; font-size:13px; }
+.fr-column-panel li label { display:flex; flex:1; align-items:center; gap:6px; font-size:13px; cursor:pointer; }
+.fr-column-panel li .fr-column-required { flex:1; }
+.fr-column-panel li small { color:#8a96a8; font-size:13px; }
+.fr-column-panel li button { width:26px; height:26px; padding:0; border:1px solid #d7dfeb; border-radius:4px; background:#fff; color:#536175; font-size:13px; cursor:pointer; }
+.fr-column-panel li button:disabled { cursor:default; opacity:.4; }
+.fr-column-panel .fr-column-reset { width:100%; min-height:32px; border:1px solid #d7dfeb; border-radius:5px; background:#f6f8fb; color:#354255; font-size:13px; cursor:pointer; }
+
+.fr-mismatch-icon { display:inline-grid; place-items:center; width:20px; height:20px; margin-left:4px; border-radius:50%; background:#fff1d6; color:#a05a00; font-size:13px; font-weight:800; vertical-align:middle; }
+.fr-cell-text { font-size:13px; }
+.fr-cell-muted { color:#8a96a8; font-size:13px; }
+
+.fr-transfer-options { display:grid; gap:8px; margin:0; padding:0; border:0; }
+.fr-transfer-options legend { margin-bottom:8px; color:#344153; font-size:14px; font-weight:700; }
+.fr-transfer-option { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1px solid #e1e7ef; border-radius:6px; background:#fbfcfe; cursor:pointer; font-size:13px; }
+.fr-transfer-option:has(input:checked) { border-color:#2260df; background:#eef4ff; }
+.fr-transfer-option input { margin-top:3px; }
+.fr-transfer-option-body { display:grid; flex:1; gap:4px; }
+.fr-transfer-option-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; }
+.fr-transfer-option-rank { color:#1764d2; font-size:13px; font-weight:700; }
+.fr-transfer-option-head strong { color:#263248; font-size:14px; }
+.fr-transfer-option-fill { margin-left:auto; color:#344153; font-size:13px; font-weight:700; }
+.fr-transfer-option small { color:#5f6d82; font-size:13px; }
+.fr-transfer-failure { margin:0 0 8px; padding:12px; border:1px solid #ead8af; border-radius:6px; background:#fffaf0; color:#72531b; font-size:13px; line-height:1.55; }
+.fr-transfer-failure strong { display:block; margin-bottom:4px; font-size:14px; }
+.fr-transfer-message { margin:8px 0 0; font-size:13px; }
+.fr-transfer-message.is-error { color:#b42318; }
