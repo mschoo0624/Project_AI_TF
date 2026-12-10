@@ -12,10 +12,11 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.squad import Squad
+from user.app.services.formation_rules import formation_group
 from user.app.services.organization import (
-    assign_vacancies, create_unit, delete_unit, expand_formation, hierarchy, move_unit, release_members, rename_unit,
+    confirm_formation_preview, create_unit, delete_unit, expand_formation, formation_overview,
+    hierarchy, move_unit, release_members, rename_unit,
 )
-from user.app.services.assignment import formation_group
 
 
 def make_session() -> Session:
@@ -25,19 +26,44 @@ def make_session() -> Session:
     return Session(engine)
 
 
+def make_squad(db: Session, parent_id: int, name: str, category: str | None = "동원지정") -> OrganizationNode:
+    node = create_unit(db, parent_id, "squad", name)
+    db.get(Squad, node.squad_id).category = category
+    db.flush()
+    return node
+
+
+def fill(db: Session, node_id: int) -> dict[str, object]:
+    """Preview then confirm the scoped auto-fill exactly as proposed."""
+    preview = formation_overview(db, node_id)
+    counts = preview["counts"]
+    result = {
+        "total_assigned": 0, "total_shortfall": preview["total_shortfall"],
+        "eligible_candidates": counts["eligible_candidates"],
+        "excluded_candidates": counts["excluded_candidates"],
+        "remaining_eligible": counts["remaining_eligible"],
+        "excluded_by_reason": preview["excluded_by_reason"],
+        "unplaced_by_reason": preview["unplaced_by_reason"],
+    }
+    if preview["assignments"]:
+        confirmed = confirm_formation_preview(db, node_id, preview["snapshot_id"], None, "test")
+        result.update(total_assigned=confirmed["total_assigned"], total_shortfall=confirmed["vacancies"])
+    return result
+
+
 def test_scoped_formation_prefers_matching_supplied_army_specialty():
     with make_session() as db:
         root = OrganizationNode(kind="root", name="test")
         db.add(root)
         db.commit()
-        squad = create_unit(db, root.id, "squad", "test squad")
+        squad = make_squad(db, root.id, "test squad")
         squad.planned_strength = 1
         for number, code in (("a-other", "1112"), ("z-exact", "1111")):
             db.add(Person(military_number=number, name=number, branch="육군", rank="병장",
                           specialty=code, position="소총수", service_year=1,
                           status="active", mobilization_status="동원지정", unit="test"))
         db.commit()
-        result = assign_vacancies(db, squad.id)
+        result = fill(db, squad.id)
         assert result["total_assigned"] == 1
         assert db.get(Person, "z-exact").squad_id == squad.squad_id
         assert db.get(Person, "a-other").squad_id is None
@@ -58,25 +84,26 @@ def test_isolated_formation_pool_respects_capacity_and_all_group_dimensions(capa
         root = OrganizationNode(kind="root", name="capacity test")
         db.add(root)
         db.commit()
-        node = create_unit(db, root.id, "squad", "capacity test squad")
+        node = make_squad(db, root.id, "capacity test squad")
         node.planned_strength = capacity
         add_person(db, "existing", node.squad_id)
         for index in range(capacity + 3):
             add_person(db, f"eligible-{index:02d}")
-        for number in ("wrong-branch", "wrong-category", "wrong-position"):
+        for number in ("wrong-branch", "wrong-personnel", "wrong-category"):
             add_person(db, number)
         db.flush()
         db.get(Person, "wrong-branch").branch = "공군"
-        db.get(Person, "wrong-category").rank = "하사"
-        db.get(Person, "wrong-position").position = "통신병"
+        db.get(Person, "wrong-personnel").rank = "하사"
+        db.get(Person, "wrong-category").mobilization_status = "동원미지정"
         db.commit()
-        result = assign_vacancies(db, node.id)
+        result = fill(db, node.id)
         assert result["total_assigned"] == capacity - 1
         assert result["total_shortfall"] == 0
         members = list(db.scalars(select(Person).where(Person.squad_id == node.squad_id)))
         assert len(members) == capacity
-        assert {(person.branch, person.rank, person.position) for person in members} == {("육군", "병장", "행정병")}
-        for number in ("wrong-branch", "wrong-category", "wrong-position"):
+        assert {(person.branch, person.rank, person.mobilization_status) for person in members} == {
+            ("육군", "병장", "동원지정")}
+        for number in ("wrong-branch", "wrong-personnel", "wrong-category"):
             assert db.get(Person, number).squad_id is None
         overflow = db.scalar(select(Person).where(Person.military_number.like("eligible-%"), Person.squad_id.is_(None)))
         with pytest.raises(ValueError, match="정원"):
@@ -89,7 +116,7 @@ def test_scoped_fill_allows_navy_and_marine_but_not_different_personnel_category
         root = OrganizationNode(kind="root", name="navy and marine")
         db.add(root)
         db.commit()
-        node = create_unit(db, root.id, "squad", "shared naval squad")
+        node = make_squad(db, root.id, "shared naval squad")
         node.planned_strength = 3
         add_person(db, "navy-member", node.squad_id, "해군")
         add_person(db, "marine-candidate", branch="해병대")
@@ -97,13 +124,13 @@ def test_scoped_fill_allows_navy_and_marine_but_not_different_personnel_category
         db.get(Person, "nco-candidate").rank = "하사"
         db.commit()
 
-        result = assign_vacancies(db, node.id)
+        result = fill(db, node.id)
 
         assert result["total_assigned"] == 1
         assert db.get(Person, "marine-candidate").squad_id == node.squad_id
         assert db.get(Person, "nco-candidate").squad_id is None
         members = list(db.scalars(select(Person).where(Person.squad_id == node.squad_id)))
-        assert {formation_group(person) for person in members} == {("해군·해병대", "병사", "행정병", "1~4년차")}
+        assert {formation_group(person, "동원지정") for person in members} == {("해군·해병대", "병사", "동원지정")}
 
 
 def test_restart_preserves_configured_squad_capacity():
@@ -119,12 +146,12 @@ def test_restart_preserves_configured_squad_capacity():
         assert db.get(OrganizationNode, node.id).planned_strength == 14
 
 
-def test_scoped_fill_uses_same_position_and_excludes_current_blockers():
+def test_scoped_fill_mixes_positions_but_not_categories_and_excludes_current_blockers():
     with make_session() as db:
         root = OrganizationNode(kind="root", name="test")
         db.add(root)
         db.commit()
-        node = create_unit(db, root.id, "squad", "test")
+        node = make_squad(db, root.id, "test")
         node.planned_strength = 3
         add_person(db, "existing", node.squad_id)
         for number in ("a-held", "b-undesignated", "c-signal", "z-admin"):
@@ -134,15 +161,16 @@ def test_scoped_fill_uses_same_position_and_excludes_current_blockers():
         db.get(Person, "c-signal").position = "통신병"
         db.add(Postponement(person_id="a-held", type="hold", status="approved", reason="test"))
         db.commit()
-        result = assign_vacancies(db, node.id)
+        result = fill(db, node.id)
         assert result["total_assigned"] == 2
         assert result["total_shortfall"] == 0
         assert result["eligible_candidates"] == 3
         assert result["remaining_eligible"] == 1
         assert result["excluded_candidates"] == 1
+        assert result["unplaced_by_reason"] == {"분대 구분 불일치": 1}
         assert db.get(Person, "z-admin").squad_id == node.squad_id
-        assert db.get(Person, "b-undesignated").squad_id == node.squad_id
-        for number in ("a-held", "c-signal"):
+        assert db.get(Person, "c-signal").squad_id == node.squad_id
+        for number in ("a-held", "b-undesignated"):
             assert db.get(Person, number).squad_id is None
 
 
@@ -272,8 +300,8 @@ def test_scoped_auto_fills_only_shortfall_and_keeps_other_assignments() -> None:
     db.flush()
     platoon_a = create_unit(db, root.id, "platoon", "1소대")
     platoon_b = create_unit(db, root.id, "platoon", "2소대")
-    squad_a = create_unit(db, platoon_a.id, "squad", "1분대")
-    squad_b = create_unit(db, platoon_b.id, "squad", "2분대")
+    squad_a = make_squad(db, platoon_a.id, "1분대")
+    squad_b = make_squad(db, platoon_b.id, "2분대")
     assert squad_a.squad_id and squad_b.squad_id
     for n in range(9):
         add_person(db, f"a{n:02d}", squad_a.squad_id)
@@ -282,13 +310,13 @@ def test_scoped_auto_fills_only_shortfall_and_keeps_other_assignments() -> None:
         add_person(db, f"available{n:02d}")
     db.commit()
 
-    result = assign_vacancies(db, platoon_a.id)
+    result = fill(db, platoon_a.id)
     assert result["total_assigned"] == 2
     assert result["total_shortfall"] == 0
     assert db.get(Person, "preserved").squad_id == squad_b.squad_id
     assert db.scalar(select(Person).where(Person.squad_id == squad_a.squad_id).with_only_columns(func.count())) == 11
     assert db.scalar(select(Person).where(Person.squad_id == squad_b.squad_id).with_only_columns(func.count())) == 1
-    assert assign_vacancies(db, platoon_a.id)["total_assigned"] == 0
+    assert fill(db, platoon_a.id)["total_assigned"] == 0
     assert len(db.scalars(select(Assignment)).all()) == 2
     tree = hierarchy(db)
     assert next(node for node in tree if node["id"] == platoon_a.id)["person_count"] == 11
@@ -299,7 +327,7 @@ def test_scoped_auto_fills_only_shortfall_and_keeps_other_assignments() -> None:
 def test_unplanned_squad_uses_squad_quota_and_preserves_assignments() -> None:
     db = make_session()
     root = OrganizationNode(kind="root", name="편제")
-    squad = Squad(name="기존 분대")
+    squad = Squad(name="기존 분대", category="동원지정")
     db.add_all([root, squad])
     db.flush()
     node = OrganizationNode(kind="squad", name="기존 분대", parent_id=root.id, squad_id=squad.id)
@@ -307,7 +335,7 @@ def test_unplanned_squad_uses_squad_quota_and_preserves_assignments() -> None:
     add_person(db, "assigned", squad.id)
     add_person(db, "available")
     db.commit()
-    result = assign_vacancies(db, node.id)
+    result = fill(db, node.id)
     assert result["total_assigned"] == 1
     assert result["total_shortfall"] == 9
     assert db.get(Person, "assigned").squad_id == squad.id
@@ -321,14 +349,14 @@ def test_shared_platoon_cap_for_two_squads_and_group_integrity() -> None:
     db.add(root)
     db.commit()
     platoon = create_unit(db, root.id, "platoon", "1소대")
-    squad_a = create_unit(db, platoon.id, "squad", "1분대")
-    squad_b = create_unit(db, platoon.id, "squad", "2분대")
+    squad_a = make_squad(db, platoon.id, "1분대")
+    squad_b = make_squad(db, platoon.id, "2분대")
     for n in range(10):
         add_person(db, f"existing{n:02d}", squad_b.squad_id)
     add_person(db, "eligible", branch="육군")
     add_person(db, "other_branch", branch="해군")
     db.commit()
-    result = assign_vacancies(db, squad_a.id)
+    result = fill(db, squad_a.id)
     assert result["total_assigned"] == 1
     assert db.get(Person, "eligible").squad_id == squad_a.squad_id
     assert db.get(Person, "other_branch").squad_id is None
@@ -397,20 +425,22 @@ def test_scoped_auto_fill_four_squads_with_eleven_each() -> None:
     db.add(root)
     db.flush()
     platoon = create_unit(db, root.id, "platoon", "1소대")
-    squads = [create_unit(db, platoon.id, "squad", f"{i}분대") for i in range(1, 5)]
+    squads = [make_squad(db, platoon.id, f"{i}분대") for i in range(1, 5)]
     add_person(db, "preserved", squads[0].squad_id)
     for i in range(50):
         add_person(db, f"available-{i:03}")
     db.commit()
-    first = assign_vacancies(db, squads[0].id)
+    first = fill(db, squads[0].id)
     assert first["total_assigned"] == 10
     assert first["total_shortfall"] == 0
-    all_result = assign_vacancies(db, platoon.id)
+    all_result = fill(db, platoon.id)
     assert all_result["total_assigned"] == 33
     assert all_result["total_shortfall"] == 0
-    assert [n["person_count"] for n in hierarchy(db) if n["kind"] == "squad"] == [11] * 4
+    squad_nodes = [n for n in hierarchy(db) if n["kind"] == "squad"]
+    assert [n["person_count"] for n in squad_nodes] == [11] * 4
+    assert {(n["category"], n["fill_state"]) for n in squad_nodes} == {("동원지정", "full")}
     assert next(n for n in hierarchy(db) if n["kind"] == "platoon")["planned_strength"] == 44
-    assert assign_vacancies(db, root.id)["total_assigned"] == 0
+    assert fill(db, root.id)["total_assigned"] == 0
     db.close()
 
 

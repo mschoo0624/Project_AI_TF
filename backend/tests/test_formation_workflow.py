@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from user.app.api import organization as organization_api
 from user.app.api import squads as squads_api
 from user.app.database import Base, get_db
+from user.app.models.annual_status import AnnualStatus
 from user.app.models.assignment import Assignment
 from user.app.models.audit_log import AuditLog
 from user.app.models.organization import OrganizationNode
@@ -18,7 +19,7 @@ from user.app.models.squad import Squad
 from user.app.models.user import User
 from user.app.services.auth import issue_session
 from user.app.services.organization import (
-    confirm_formation_preview, formation_overview, undo_formation_auto_fill,
+    FormationPreviewChanged, confirm_formation_preview, formation_overview, undo_formation_auto_fill,
 )
 
 
@@ -49,7 +50,7 @@ def _person(db, number, *, branch="해군", rank="병장", position="행정병",
 
 def _formation(db, capacity=5):
     root = OrganizationNode(kind="root", name="root")
-    squad = Squad(name="1분대")
+    squad = Squad(name="1분대", category="동원지정")
     db.add_all([root, squad])
     db.flush()
     node = OrganizationNode(
@@ -81,11 +82,14 @@ def test_formation_overview_uses_shared_blockers_and_prioritizes_each_exclusion(
             "assigned": 1,
             "eligible_candidates": 1,
             "excluded_candidates": 6,
+            "expected_assignments": 1,
+            "vacancies_before": 1,
+            "vacancies": 0,
             "remaining_eligible": 0,
         }
         assert overview["excluded_by_reason"] == {
             "보류": 1, "연기": 1, "비활성": 1, "0년차": 1,
-            "학생예비군": 1, "편성 확인 필요": 1,
+            "학생예비군": 1, "직책 미등록": 1,
         }
         rows = {row["military_number"]: row for row in overview["people"]}
         assert rows["existing"]["service_year"] == 1
@@ -93,20 +97,13 @@ def test_formation_overview_uses_shared_blockers_and_prioritizes_each_exclusion(
         assert rows["zero-year"]["service_year"] == 0
         assert rows["hold"]["service_year"] is None
         assert rows["marine"]["assignment_state"] == "eligible"
+        assert rows["marine"]["category"] == "동원지정"
         assert "편성 가능" in rows["marine"]["operational_statuses"]
         assert rows["hold"]["exclusion_reason"] == "보류"
-        assert overview["gap_analysis"] == [{
-            "branch": "해군·해병대",
-            "category": "병사",
-            "position": "행정병",
-            "year_band": "1~4년차",
-            "vacancies": 1,
-            "compatible_candidates": 1,
-            "gap": 0,
-            "shortage": 0,
-            "surplus": 0,
-            "planned_assignments": 1,
-        }]
+        [squad] = overview["squads"]
+        assert [member["military_number"] for member in squad["members"]] == ["existing"]
+        assert [member["military_number"] for member in squad["proposed"]] == ["marine"]
+        assert all(not group["people"] for group in overview["available"])
         assert overview["assignments"][0]["military_number"] == "marine"
 
     engine.dispose()
@@ -116,8 +113,8 @@ def test_formation_groups_different_nco_and_officer_ranks_by_category():
     engine = _engine(":memory:")
     with Session(engine) as db:
         root = OrganizationNode(kind="root", name="root")
-        nco_squad = Squad(name="부사관 분대")
-        officer_squad = Squad(name="장교 분대")
+        nco_squad = Squad(name="부사관 분대", category="동원지정")
+        officer_squad = Squad(name="장교 분대", category="동원지정")
         db.add_all([root, nco_squad, officer_squad])
         db.flush()
         nco_node = OrganizationNode(
@@ -143,10 +140,7 @@ def test_formation_groups_different_nco_and_officer_ranks_by_category():
             "nco-candidate": nco_squad.id,
             "officer-candidate": officer_squad.id,
         }
-        assert {
-            gap["category"]: (gap["compatible_candidates"], gap["vacancies"])
-            for gap in overview["gap_analysis"]
-        } == {"부사관": (1, 1), "장교": (1, 1)}
+        assert overview["counts"]["vacancies"] == 0
 
     engine.dispose()
 
@@ -155,7 +149,7 @@ def test_preview_is_read_only_confirm_revalidates_exact_plan_and_undo_logs(tmp_p
     engine = _engine(tmp_path / "workflow.db")
     with Session(engine) as db:
         node = _formation(db, capacity=2)
-        _person(db, "candidate", branch="해병대", mobilization_status="동원미지정")
+        _person(db, "candidate", branch="해병대")
         db.commit()
         node_id = node.id
         before = {
@@ -173,28 +167,35 @@ def test_preview_is_read_only_confirm_revalidates_exact_plan_and_undo_logs(tmp_p
             changed.get(Person, "candidate").name = "changed after preview"
             changed.commit()
         try:
-            confirm_formation_preview(db, node_id, preview["preview_id"], None, "scheduler")
+            confirm_formation_preview(db, node_id, preview["snapshot_id"], None, "scheduler")
             raise AssertionError("a stale preview must not be applied")
-        except ValueError as error:
+        except FormationPreviewChanged as error:
             assert "다시 미리보기" in str(error)
         assert db.get(Person, "candidate").squad_id is None
         assert not list(db.scalars(select(Assignment)))
 
         current = formation_overview(db, node_id)
-        result = confirm_formation_preview(db, node_id, current["preview_id"], None, "scheduler")
+        result = confirm_formation_preview(db, node_id, current["snapshot_id"], None, "scheduler")
         assert result["assigned"] == current["assignments"]
+        assert result["new_assignments"] == 1
+        assert result["vacancies"] == 0
         assert db.get(Person, "candidate").squad_id == node.squad_id
         assert db.get(Person, "candidate").mobilization_status == "동원지정"
+        assert not list(db.scalars(select(AnnualStatus)))
         logs = list(db.scalars(select(AuditLog).where(
             AuditLog.trace_id == result["trace_id"], AuditLog.action == "assign",
         )))
         assert len(logs) == result["total_assigned"] == 1
         assert logs[0].actor_label == "scheduler"
+        assert db.scalar(select(AuditLog.id).where(
+            AuditLog.action == "organization.formation_confirm",
+            AuditLog.trace_id == result["trace_id"],
+        )) is not None
 
         undone = undo_formation_auto_fill(db, node_id, result["trace_id"], None, "scheduler")
         assert undone["undone_count"] == 1
         assert db.get(Person, "candidate").squad_id is None
-        assert db.get(Person, "candidate").mobilization_status == "동원미지정"
+        assert db.get(Person, "candidate").mobilization_status == "동원지정"
         assert db.scalar(select(AuditLog.id).where(
             AuditLog.action == "organization.auto_fill_undo",
             AuditLog.trace_id == result["trace_id"],
@@ -215,7 +216,7 @@ def test_undo_skips_released_reassigned_and_ineligible_people(tmp_path):
         node_id = node.id
 
         preview = formation_overview(db, node_id)
-        result = confirm_formation_preview(db, node_id, preview["preview_id"], None, "scheduler")
+        result = confirm_formation_preview(db, node_id, preview["snapshot_id"], None, "scheduler")
         trace_id = result["trace_id"]
         with Session(engine) as changed:
             released = changed.get(Person, "released")
@@ -251,7 +252,7 @@ def test_simultaneous_preview_confirms_serialize_and_only_one_applies(tmp_path):
         _person(db, "candidate")
         db.commit()
         node_id = node.id
-        preview_id = formation_overview(db, node_id)["preview_id"]
+        snapshot_id = formation_overview(db, node_id)["snapshot_id"]
 
     sessions = sessionmaker(bind=engine)
     barrier = threading.Barrier(2)
@@ -260,9 +261,9 @@ def test_simultaneous_preview_confirms_serialize_and_only_one_applies(tmp_path):
         with sessions() as db:
             barrier.wait()
             try:
-                confirm_formation_preview(db, node_id, preview_id, None, "scheduler")
+                confirm_formation_preview(db, node_id, snapshot_id, None, "scheduler")
                 return "committed"
-            except ValueError:
+            except FormationPreviewChanged:
                 return "stale"
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -302,7 +303,7 @@ def test_scheduler_permissions_cover_preview_confirm_manual_and_undo(tmp_path):
     app.dependency_overrides[get_db] = override_db
     client = TestClient(app)
     preview = client.post(f"/organization/{node_id}/auto-fill/preview").json()
-    payload = {"preview_id": preview["preview_id"]}
+    payload = {"snapshot_id": preview["snapshot_id"]}
     assert client.post(f"/organization/{node_id}/auto-fill/confirm", json=payload).status_code == 401
     viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
     scheduler_headers = {"Authorization": f"Bearer {scheduler_token}"}
@@ -323,6 +324,9 @@ def test_scheduler_permissions_cover_preview_confirm_manual_and_undo(tmp_path):
     )
     assert committed.status_code == 200, committed.text
     assert client.post(
+        f"/organization/{node_id}/auto-fill/confirm", json=payload, headers=scheduler_headers,
+    ).status_code == 409
+    assert client.post(
         f"/organization/{node_id}/auto-fill/undo",
         json={"trace_id": committed.json()["trace_id"]}, headers=scheduler_headers,
     ).status_code == 200
@@ -339,7 +343,7 @@ def test_scheduler_can_fill_and_release_from_organization_ui(tmp_path):
     engine = _engine(tmp_path / "organization-ui.db")
     with Session(engine) as db:
         node = _formation(db, capacity=2)
-        _person(db, "candidate", mobilization_status="동원미지정")
+        _person(db, "candidate")
         scheduler = User(username="scheduler-ui", password_hash="test", role="scheduler")
         db.add(scheduler)
         db.flush()
@@ -356,10 +360,14 @@ def test_scheduler_can_fill_and_release_from_organization_ui(tmp_path):
 
     app.dependency_overrides[get_db] = override_db
     with TestClient(app) as client:
-        fill_url = f"/organization/{node_id}/auto-fill"
-        assert client.post(fill_url).status_code == 401
+        assert client.post(f"/organization/{node_id}/auto-fill").status_code == 410
         headers = {"Authorization": f"Bearer {token}"}
-        filled = client.post(fill_url, headers=headers)
+        preview = client.post(f"/organization/{node_id}/auto-fill/preview", headers=headers)
+        assert preview.status_code == 200, preview.text
+        confirm_url = f"/organization/{node_id}/auto-fill/confirm"
+        payload = {"snapshot_id": preview.json()["snapshot_id"]}
+        assert client.post(confirm_url, json=payload).status_code == 401
+        filled = client.post(confirm_url, json=payload, headers=headers)
         assert filled.status_code == 200, filled.text
         assert filled.json()["total_assigned"] == 1
         released = client.post(
@@ -370,5 +378,5 @@ def test_scheduler_can_fill_and_release_from_organization_ui(tmp_path):
         assert released.json()["released_count"] == 1
     with Session(engine) as db:
         assert db.get(Person, "candidate").squad_id is None
-        assert db.get(Person, "candidate").mobilization_status == "동원미지정"
+        assert db.get(Person, "candidate").mobilization_status == "동원지정"
     engine.dispose()

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -91,7 +92,10 @@ async def startup() -> None:
     initialize_attendance_cache()
     rag_server.start_loading()
     asyncio.create_task(asyncio.to_thread(copilot_llm.warm_up))  # 첫 LLM 질문이 느리지 않도록 미리 데운다
-    _training_reconciliation_task = asyncio.create_task(_training_reconciliation_loop())
+    if os.environ.get("DISABLE_BACKGROUND_JOBS", "").strip().lower() not in {"1", "true", "yes"}:
+        _training_reconciliation_task = asyncio.create_task(_training_reconciliation_loop())
+    else:
+        logger.info("DISABLE_BACKGROUND_JOBS set: scheduled training reconciliation is off")
 
 
 @app.on_event("shutdown")

@@ -17,8 +17,7 @@ from user.app.models.training_recalculation import (
     TrainingCarryoverResolution,
     TrainingYearResult,
 )
-from user.app.services.formation_designation import designate_for_assignment, restore_on_release
-from user.app.services.organization import assign_vacancies
+from user.app.services.organization import confirm_formation_preview, formation_overview, release_members
 from user.app.services.training import training_plan, target_training_hours
 
 
@@ -39,14 +38,14 @@ def db(tmp_path):
     engine.dispose()
 
 
-def add_formation(db, root_name="삼각동대", capacity=11):
+def add_formation(db, root_name="삼각동대", capacity=11, category="동원미지정"):
     root = OrganizationNode(kind="root", name=root_name)
     db.add(root)
     db.flush()
     platoon = OrganizationNode(kind="platoon", name="1소대", parent_id=root.id)
     db.add(platoon)
     db.flush()
-    squad = Squad(name="1분대")
+    squad = Squad(name="1분대", category=category)
     db.add(squad)
     db.flush()
     squad_node = OrganizationNode(
@@ -78,6 +77,11 @@ def add_person(db, military_number, unit, *, mobilization_status="동원미지�
     return person
 
 
+def auto_fill(db, node_id):
+    preview = formation_overview(db, node_id)
+    return preview, confirm_formation_preview(db, node_id, preview["snapshot_id"], None, "test")
+
+
 def test_auto_fill_uses_root_unit_exact_match_after_trim_and_nfc(db):
     root_name = "삼각동대"
     _, _, squad, squad_node = add_formation(db, root_name, capacity=3)
@@ -107,18 +111,18 @@ def test_auto_fill_uses_root_unit_exact_match_after_trim_and_nfc(db):
     )
     db.commit()
 
-    result = assign_vacancies(db, squad_node.id)
+    preview, result = auto_fill(db, squad_node.id)
 
     assigned_ids = set(db.scalars(
         select(Person.military_number).where(Person.squad_id == squad.id)
     ))
     assert assigned_ids == {"exact", "trailing-space", "unicode-equivalent"}
     assert result["total_assigned"] == 3
-    assert result["eligible_candidates"] == 3
-    assert result["excluded_candidates"] == 8
-    assert result["excluded_by_reason"] == {"소속 불일치": 8}
+    assert preview["counts"]["eligible_candidates"] == 3
+    assert preview["counts"]["excluded_candidates"] == 8
+    assert preview["excluded_by_reason"] == {"소속 불일치": 8}
     assert result["total_shortfall"] == 0
-    assert result["unplaced_by_reason"] == {}
+    assert preview["unplaced_by_reason"] == {}
     assert all(person.squad_id is None for person in people if person.military_number in {
         "internal-space", "blank", "other-unit",
         *(f"near-miss-{index}" for index in range(1, 6)),
@@ -135,62 +139,40 @@ def test_auto_fill_excludes_conflicting_designation_and_counts_reason(db):
     ))
     db.commit()
 
-    result = assign_vacancies(db, squad_node.id)
+    preview = formation_overview(db, squad_node.id)
 
-    assert result["total_assigned"] == 0
-    assert result["excluded_by_reason"] == {"동원 상태 확인 필요": 1}
-    assert result["excluded_candidates"] == 1
-    assert result["total_shortfall"] == 1
+    assert preview["assignments"] == []
+    assert preview["excluded_by_reason"] == {"동원 상태 확인 필요": 1}
+    assert preview["counts"]["excluded_candidates"] == 1
+    assert preview["total_shortfall"] == 1
+    with pytest.raises(ValueError):
+        confirm_formation_preview(db, squad_node.id, preview["snapshot_id"], None, "test")
+    assert db.get(Person, "conflict").squad_id is None
 
 
-@pytest.mark.parametrize("manual_change", ["person", "annual", None])
-def test_release_restores_only_fields_unchanged_since_assignment(db, monkeypatch, manual_change):
-    from user.app.services import training_recalculation
-
-    monkeypatch.setattr(training_recalculation, "recalculate_person", lambda *args, **kwargs: {})
-    person = add_person(db, "release", "삼각동대")
-    squad = Squad(name="release squad")
-    db.add(squad)
-    db.flush()
-    person.squad_id = squad.id
-    annual = AnnualStatus(
-        person_id=person.military_number,
-        service_year=1,
-        mobilization_status="동원미지정",
-    )
+def test_assignment_and_release_never_change_designation(db):
+    _, _, squad, squad_node = add_formation(db, capacity=2)
+    person = add_person(db, "keep", "삼각동대")
+    annual = AnnualStatus(person_id="keep", service_year=1, mobilization_status="동원미지정")
     db.add(annual)
-    db.flush()
+    db.commit()
 
-    designate_for_assignment(db, person, squad.id)
-    snapshot = db.get(FormationDesignation, person.military_number)
-    assert snapshot is not None
-    assert snapshot.previous_status == "동원미지정"
-    assert snapshot.previous_annual_status == "동원미지정"
-    assert snapshot.previous_annual_exists is True
+    _, result = auto_fill(db, squad_node.id)
 
-    if manual_change == "person":
-        person.mobilization_status = "학생예비군"
-    elif manual_change == "annual":
-        annual.mobilization_status = "학생예비군"
-    db.flush()
+    assert result["total_assigned"] == 1
+    assert person.squad_id == squad.id
+    assert (person.mobilization_status, annual.mobilization_status) == ("동원미지정", "동원미지정")
+    assert db.get(FormationDesignation, "keep") is None
 
-    restore_on_release(db, person, squad.id)
-
-    assert person.mobilization_status == (
-        "학생예비군" if manual_change == "person" else "동원미지정"
-    )
-    assert annual.mobilization_status == (
-        "학생예비군" if manual_change == "annual" else "동원미지정"
-    )
-    assert db.get(FormationDesignation, person.military_number) is None
+    assert release_members(db, squad_node.id, "keep") == {"released_count": 1}
+    assert person.squad_id is None
+    assert (person.mobilization_status, annual.mobilization_status) == ("동원미지정", "동원미지정")
+    assert db.get(FormationDesignation, "keep") is None
 
 
-def test_formation_recalculation_preserves_past_results_and_carryover(db):
+def test_formation_confirm_preserves_past_results_and_carryover(db):
+    _, _, squad, squad_node = add_formation(db)
     person = add_person(db, "history", "삼각동대", service_year=2)
-    squad = Squad(name="history squad")
-    db.add(squad)
-    db.flush()
-    person.squad_id = squad.id
     db.add_all([
         AnnualStatus(person_id=person.military_number, service_year=1, mobilization_status="동원미지정"),
         AnnualStatus(person_id=person.military_number, service_year=2, mobilization_status="동원미지정"),
@@ -228,19 +210,31 @@ def test_formation_recalculation_preserves_past_results_and_carryover(db):
         hours=4,
     )
     db.add(resolution)
-    db.flush()
+    db.commit()
+
+    def annual_rows():
+        return sorted((row.service_year, row.mobilization_status) for row in db.scalars(
+            select(AnnualStatus).where(AnnualStatus.person_id == person.military_number)))
+
+    def year_results():
+        return sorted((row.service_year, row.training_type, row.required_hours, row.unmet_hours)
+                      for row in db.scalars(select(TrainingYearResult)))
 
     past_result_before = (past_result.required_hours, past_result.unmet_hours)
     carryover_before = (carryover.original_hours, carryover.remaining_hours, carryover.status)
     resolution_before = (resolution.education_id, resolution.hours)
-    annual_before = db.get(AnnualStatus, (person.military_number, 1)).mobilization_status
+    annual_before = annual_rows()
+    results_before = year_results()
 
-    designate_for_assignment(db, person, squad.id)
+    _, result = auto_fill(db, squad_node.id)
 
+    assert result["total_assigned"] == 1
+    assert db.get(Person, "history").squad_id == squad.id
     assert (past_result.required_hours, past_result.unmet_hours) == past_result_before
     assert (carryover.original_hours, carryover.remaining_hours, carryover.status) == carryover_before
     assert (resolution.education_id, resolution.hours) == resolution_before
-    assert db.get(AnnualStatus, (person.military_number, 1)).mobilization_status == annual_before
+    assert annual_rows() == annual_before
+    assert year_results() == results_before
     assert db.get(FormationHistoryStatus, (person.military_number, 1)) is None
 
 

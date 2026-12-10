@@ -9,9 +9,9 @@ from user.app.models.user import User
 from user.app.services.auth import require_authenticated_scheduler, require_scheduler, require_viewer
 from user.app.services.formation_rollover import confirm_rollover, preview_rollover
 from user.app.services.organization import (
-    FormationPreviewChanged, assign_vacancies, confirm_formation_preview, create_unit, delete_unit,
+    FormationPreviewChanged, confirm_formation_preview, create_unit, delete_unit,
     expand_formation, formation_overview, hierarchy, move_unit, release_members, rename_unit,
-    undo_formation_auto_fill,
+    save_cadre_priority, set_squad_category, undo_formation_auto_fill, validate_formation_plan,
 )
 
 router = APIRouter(prefix="/organization", tags=["organization"])
@@ -33,6 +33,35 @@ class UnitRename(BaseModel):
 
 class FormationPreviewConfirmation(BaseModel):
     preview_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class Placement(BaseModel):
+    military_number: str = Field(min_length=1, max_length=50)
+    squad_id: int
+
+
+class FormationPreviewRequest(BaseModel):
+    # 부사관·장교 1/2/3순위 기준 순서 (보병/운전병/기타). 없으면 동대 저장값, 그다음 기본값.
+    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
+
+
+class FormationPlanValidation(BaseModel):
+    placements: list[Placement] = Field(default_factory=list, max_length=5000)
+    focus_person: str | None = Field(default=None, min_length=1, max_length=50)
+
+
+class FormationPlanConfirmation(BaseModel):
+    snapshot_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    placements: list[Placement] | None = Field(default=None, max_length=5000)
+    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
+
+
+class SquadCategoryUpdate(BaseModel):
+    category: str | None = Field(default=None, max_length=16)
+
+
+class CadrePriorityUpdate(BaseModel):
+    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
 
 
 class FormationUndoRequest(BaseModel):
@@ -87,6 +116,9 @@ def release_unit_members(
         raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
 
 
+BUSY = "다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요."
+
+
 @router.get("/{node_id}/formation-overview", dependencies=[Depends(require_viewer)])
 def get_formation_overview(node_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
     try:
@@ -96,28 +128,71 @@ def get_formation_overview(node_id: int, db: Session = Depends(get_db)) -> dict[
 
 
 @router.post("/{node_id}/auto-fill/preview", dependencies=[Depends(require_viewer)])
-def preview_auto_fill(node_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+def preview_auto_fill(
+    node_id: int, payload: FormationPreviewRequest | None = None, db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Dry run: nothing is saved until the reviewed plan is confirmed."""
     try:
-        return formation_overview(db, node_id)
+        return formation_overview(db, node_id, payload.cadre_priority if payload else None)
     except ValueError as error:
-        raise HTTPException(status_code=404, detail=str(error)) from error
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/{node_id}/auto-fill/validate", dependencies=[Depends(require_viewer)])
+def validate_auto_fill(
+    node_id: int, payload: FormationPlanValidation, db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """Validate a drag-swapped plan and list the valid target squads for one person."""
+    try:
+        return validate_formation_plan(
+            db, node_id, [(item.military_number, item.squad_id) for item in payload.placements],
+            payload.focus_person,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.post("/{node_id}/auto-fill/confirm", dependencies=[Depends(require_authenticated_scheduler)])
 def confirm_auto_fill(
     node_id: int,
-    payload: FormationPreviewConfirmation,
+    payload: FormationPlanConfirmation,
     db: Session = Depends(get_db),
     actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
     try:
         return confirm_formation_preview(
-            db, node_id, payload.preview_id, actor.id, actor.username,
+            db, node_id, payload.snapshot_id, actor.id, actor.username,
+            placements=None if payload.placements is None else [
+                (item.military_number, item.squad_id) for item in payload.placements
+            ],
+            cadre_priority=payload.cadre_priority,
         )
     except FormationPreviewChanged as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except OperationalError as error:
-        raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
+        raise HTTPException(status_code=409, detail=BUSY) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.patch("/{node_id}/category", dependencies=[Depends(require_authenticated_scheduler)])
+def change_squad_category(
+    node_id: int, payload: SquadCategoryUpdate, db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        return set_squad_category(db, node_id, payload.category, actor.id, actor.username)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.put("/{node_id}/cadre-priority", dependencies=[Depends(require_authenticated_scheduler)])
+def change_cadre_priority(
+    node_id: int, payload: CadrePriorityUpdate, db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        return save_cadre_priority(db, node_id, payload.cadre_priority, actor.id, actor.username)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -180,17 +255,10 @@ def remove_unit(
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@router.post("/{node_id}/auto-fill", dependencies=[Depends(require_authenticated_scheduler)])
-def auto_fill_unit(
-    node_id: int, db: Session = Depends(get_db),
-    actor: User = Depends(require_authenticated_scheduler),
-) -> dict[str, object]:
-    try:
-        return assign_vacancies(db, node_id, actor.id, actor.username)
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
-    except OperationalError as error:
-        raise HTTPException(status_code=409, detail="다른 편성 작업이 진행 중입니다. 잠시 후 다시 시도하세요.") from error
+@router.post("/{node_id}/auto-fill", status_code=410)
+def auto_fill_unit(node_id: int) -> None:
+    """Retired: auto-fill is now preview → review/drag-swap → confirm."""
+    raise HTTPException(status_code=410, detail="자동편성은 미리보기 후 확정 방식으로 바뀌었습니다. /auto-fill/preview 와 /auto-fill/confirm 을 사용하세요.")
 
 
 @router.post("/{node_id}/expand", dependencies=[Depends(require_scheduler)])

@@ -36,6 +36,7 @@ from user.app.services.training_results import (
     person_result_history,
     result_worklists,
     schedule_assignment_targets,
+    schedule_eligible_people,
     schedule_roster,
     move_schedule,
     update_schedule,
@@ -223,6 +224,15 @@ def get_training_assignment_candidates(
         ],
         "training_targets": targets,
     }
+
+
+@router.get("/training-schedules/{schedule_id}/eligible-people")
+def get_training_eligible_people(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_viewer),
+) -> dict[str, object]:
+    return schedule_eligible_people(db, schedule_id, actor.role)
 
 
 @router.post("/training-results/bulk-confirm")

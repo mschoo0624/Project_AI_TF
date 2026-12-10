@@ -8,6 +8,7 @@ from user.app.models.squad import Squad
 from user.app.schemas.person import PersonCreate
 from user.app.services.person import create_person
 from user.app.services.training import completed_training_hours
+from tests.formation_helpers import attach_squads
 
 
 def make_session() -> Session:
@@ -48,6 +49,8 @@ def test_add_new_person_null_previous_hours() -> None:
 def test_add_new_person_zero_previous_hours() -> None:
     db = make_session()
     db.add(Squad(id=1, name="test"))
+    db.flush()
+    attach_squads(db, {1: "동원지정"}, root_name="300연대")
     db.commit()
     payload = PersonCreate(
         military_number="24-70000003",
@@ -69,6 +72,7 @@ def test_add_new_person_zero_previous_hours() -> None:
     person = create_person(db, payload)
 
     assert person.registration_type == "신규"
+    assert person.squad_id == 1
     records = db.scalars(select(Education).where(Education.person_id == "24-70000003")).all()
     assert len(records) == 0
     db.close()

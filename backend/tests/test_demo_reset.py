@@ -24,9 +24,10 @@ from user.app.models.user import User
 from user.app.services.auth import issue_session, resolve_session
 from user.app.services.person_status import assignment_blockers, operational_statuses
 from user.app.services.assignment import (
-    auto_assign_people, classify_person_specialty, classify_specialty, confirm_assignment_selections,
-    formation_group, is_test_fixture_person,
+    classify_person_specialty, classify_specialty, confirm_assignment_selections, is_test_fixture_person,
 )
+from user.app.services.formation_rules import formation_group, person_categories
+from user.app.services.organization import formation_overview
 from user.app.services.specialties import SPECIALTY_CATALOG, TEST_POSITION_SPECIALTIES
 from user.app.services.person_profile import save_profile
 from user.app.services.training_recalculation import _today_korea
@@ -68,6 +69,26 @@ def perform_reset(engine):
     with Session(engine) as db:
         with db.begin():
             return seed.reset_test_data(db, _today_korea())
+
+
+def root_squads(db, root_name, categories):
+    """Put the fixture's squad nodes under a root and set categories (in squad id order)."""
+    root = OrganizationNode(kind="root", name=root_name)
+    db.add(root)
+    db.flush()
+    nodes = list(db.scalars(select(OrganizationNode).where(OrganizationNode.kind == "squad")
+                            .order_by(OrganizationNode.squad_id)))
+    for node, category in zip(nodes, categories):
+        node.parent_id = root.id
+        db.get(Squad, node.squad_id).category = category
+    db.flush()
+    return root
+
+
+def place_old_under_root(db):
+    root_squads(db, "삼각동대", ["동원지정", "동원미지정", "5~6년차", "7~8년차", "동원지정"])
+    db.get(Person, "OLD").unit = "삼각동대"
+    db.flush()
 
 
 def test_reset_is_repeatable_preserves_structure_and_removes_old_history(database):
@@ -182,7 +203,7 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         assert saved.specialty == "1111"
 
 
-def test_simplified_test_positions_auto_assign_with_branch_and_eligibility_rules(database):
+def test_simplified_test_positions_auto_fill_preview_with_category_and_eligibility_rules(database):
     engine, _, _ = database
     perform_reset(engine)
     with Session(engine) as db:
@@ -207,43 +228,29 @@ def test_simplified_test_positions_auto_assign_with_branch_and_eligibility_rules
         assert any(person.mobilization_status == "학생예비군" for person in people)
         assert any("보류" in reason for reason in blockers.values())
 
-        result = auto_assign_people(db)
-        assigned = result["assigned"]
-        assigned_ids = {item["military_number"] for item in assigned}
-        assert not assigned_ids.intersection(blockers)
-        army_rifle_assigned = [
-            item for item in assigned
-            if item["branch"] == "육군" and item["category"] == "병사" and item["position"] == "소총수"
-        ]
-        expected_rifle = {
-            person.military_number for person in people
-            if person.branch == "육군" and person.rank == "병장" and person.position == "소총수"
-            and person.military_number not in blockers
-        }
-        assert expected_rifle
-        assert {item['military_number'] for item in army_rifle_assigned} == expected_rifle
-        for branch in ("육군", "해군"):
-            expected = {person.military_number for person in people
-                        if person.branch == branch and person.rank == "병장" and person.position == "보병"
-                        and person.military_number not in blockers}
-            assert expected and expected <= assigned_ids
-        assert all(item["tier"] == "적소" for item in assigned)
-        group_counts = Counter((item["branch"], item["category"], item["position"]) for item in assigned)
-        full_groups = {
-            ("육군", "병사", "소총수"),
-            ("육군", "병사", "보병"),
-            ("해군", "병사", "보병"),
-        }
-        assert all(count < 11 for group, count in group_counts.items() if group not in full_groups)
-
+        root = root_squads(db, "가상동대A", ["동원미지정", "동원미지정", "5~6년차", "7~8년차", "동원지정"])
+        db.commit()
+        preview = formation_overview(db, root.id)
+        planned = {row["military_number"]: row["squad_id"] for row in preview["assignments"]}
+        assert planned
+        assert not set(planned).intersection(blockers)
+        # Unit mismatch fails closed before any other eligibility reason (except 9년차 이상).
+        assert preview["excluded_by_reason"]["소속 불일치"] == sum(person.unit == "가상동대B" for person in people)
+        assert preview["counts"]["expected_assignments"] == len(planned)
+        squad_categories = {squad.id: squad.category for squad in db.scalars(select(Squad))}
+        categories = person_categories(db, people)
         groups_by_squad = {}
-        counts_by_squad = {}
-        for item in assigned:
-            person = db.get(Person, item["military_number"])
-            groups_by_squad.setdefault(item["squad_id"], set()).add(formation_group(person))
-            counts_by_squad[item["squad_id"]] = counts_by_squad.get(item["squad_id"], 0) + 1
+        counts_by_squad = Counter(planned.values())
+        for number, squad_id in planned.items():
+            person = db.get(Person, number)
+            assert person.unit == "가상동대A"
+            assert categories[number] == squad_categories[squad_id]
+            groups_by_squad.setdefault(squad_id, set()).add(formation_group(person, categories[number]))
         assert all(len(groups) == 1 for groups in groups_by_squad.values())
         assert all(count <= 11 for count in counts_by_squad.values())
+        # 7년차 is a placeable 7~8년차 candidate, not excluded.
+        assert any(categories[number] == "7~8년차" for number in planned)
+        assert all(person.squad_id is None for person in db.scalars(select(Person)))
 
 
 def test_specialty_update_requires_existing_fixture_and_does_not_reset(database):
@@ -436,6 +443,7 @@ def test_profile_and_squad_status_refresh_after_registration_change(database):
         person.mobilization_status = "동원지정"
         person.specialty = "1111"
         db.flush()
+        place_old_under_root(db)
         confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
     client = make_client(engine)
     profile = get_json(client, "/persons/OLD")
@@ -471,6 +479,7 @@ def test_conflicting_designations_and_real_exclusions_block_assignment(database,
         person.mobilization_status = stored
         db.add(AnnualStatus(person_id="OLD", service_year=1, mobilization_status=annual))
         db.flush()
+        place_old_under_root(db)
         db.commit()
         labels = operational_statuses(db, [person])["OLD"]
         assert "동원 상태 확인 필요" in labels
@@ -480,7 +489,7 @@ def test_conflicting_designations_and_real_exclusions_block_assignment(database,
             assert blocker in blocked["OLD"]
             if blocker == "동원 상태 확인 필요":
                 assert "동원 상태 확인 필요" in labels
-                with pytest.raises(ValueError, match="not eligible for assignment"):
+                with pytest.raises(ValueError, match="편성 자격 제외: 동원 상태 확인 필요"):
                     confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
         else:
             assert "OLD" not in blocked
@@ -488,14 +497,17 @@ def test_conflicting_designations_and_real_exclusions_block_assignment(database,
             assert "편성 완료" in operational_statuses(db, [person])["OLD"]
             assert "편성 확인 필요" not in operational_statuses(db, [person])["OLD"]
             assert "동원 상태 확인 필요" not in operational_statuses(db, [person])["OLD"]
-        assert person.mobilization_status == (stored if blocker else "동원지정")
+        # Formation never changes designation.
+        assert person.mobilization_status == stored
 
 
-@pytest.mark.parametrize(("stored", "annual"), [
-    (None, "동원지정"), ("", "동원지정"), ("동원지정", None),
-    ("동원지정", ""), ("unknown", None), (None, None),
+@pytest.mark.parametrize(("stored", "annual", "expected"), [
+    (None, "동원지정", ["편성 가능"]), ("", "동원지정", ["편성 가능"]), ("동원지정", None, ["편성 가능"]),
+    ("동원지정", "", ["편성 가능"]),
+    # In 동원 years the squad category comes from the designation, so it must be known.
+    ("unknown", None, ["동원 구분 확인 필요"]), (None, None, ["동원 구분 미등록"]),
 ])
-def test_missing_designation_sources_are_not_conflicts_or_formation_blockers(database, stored, annual):
+def test_missing_designation_sources_are_not_conflicts_but_category_needs_one(database, stored, annual, expected):
     from user.app.services.person_status import assignment_blockers
 
     engine, _, _ = database
@@ -505,8 +517,9 @@ def test_missing_designation_sources_are_not_conflicts_or_formation_blockers(dat
         if annual is not None:
             db.add(AnnualStatus(person_id="OLD", service_year=1, mobilization_status=annual))
         db.flush()
-        assert operational_statuses(db, [person])["OLD"] == ["편성 가능"]
-        assert assignment_blockers(db, [person]) == {}
+        assert operational_statuses(db, [person])["OLD"] == expected
+        assert "동원 상태 확인 필요" not in assignment_blockers(db, [person]).get("OLD", "")
+        assert ("OLD" in assignment_blockers(db, [person])) == (expected != ["편성 가능"])
 
 
 def test_equivalent_designation_aliases_do_not_create_conflict(database):

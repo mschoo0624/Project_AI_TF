@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
@@ -31,7 +32,9 @@ from user.app.services.assignment import (
 )
 from user.app.services.auth import require_approver, require_scheduler, require_viewer
 from user.app.schemas.person import OperationalStatus
-from user.app.services.person_status import operational_statuses, transfer_review_warning
+from user.app.services.person_status import (
+	operational_statuses, prosecution_review_people, transfer_review_warning,
+)
 from user.app.services.training import (
 	NON_DESIGNATED_OR_UNSET,
 	TYPE_II_TRAINING_NAMES,
@@ -43,6 +46,13 @@ from user.app.services.training import (
 from user.app.services.training_recalculation import recalculate_person
 
 router = APIRouter(prefix="/transfers", tags=["transfers"])
+
+
+class TransferConfirmation(BaseModel):
+	# None은 1순위 추천 분대를 쓴다. 맞는 분대가 없으면 편성 대상(미편성)으로 등록한다.
+	squad_id: int | None = None
+	leave_unassigned: bool = False
+	review_acknowledged: bool = False
 
 
 @router.get("/{transfer_id}/assignment-review-warning", dependencies=[Depends(require_viewer)])
@@ -197,6 +207,7 @@ def submit_transfer_intake(
 	dependencies=[Depends(require_approver)])
 def confirm_transfer_intake(
 	transfer_id: int,
+	payload: TransferConfirmation | None = Body(default=None),
 	db: Session = Depends(get_db),
 	actor: User | None = Depends(require_approver),
 ) -> TransferIntakeRead:
@@ -252,11 +263,25 @@ def confirm_transfer_intake(
 			db, person.military_number, 1, "transfer", actor.username if isinstance(actor, User) else "transfer intake",
 			actor_user_id=actor.id if isinstance(actor, User) else None,
 		)
-		if eligible_assignment_people(db, [person]):
+		choice = payload or TransferConfirmation()
+		if choice.leave_unassigned:
+			assignment_reason = "등록 후 편성 대상으로 남겨 두었습니다."
+		elif eligible_assignment_people(db, [person]):
 			recommendations = recommend_squads_for_person(db, person.military_number)
-			if recommendations:
+			squad_id = choice.squad_id
+			if squad_id is None and recommendations:
+				squad_id = int(recommendations[0]["squad_id"])
+			if squad_id is not None:
+				if prosecution_review_people(db, [person]) and not choice.review_acknowledged:
+					db.rollback()
+					raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+						"code": "review_warning_unacknowledged",
+						"message": "고발 검토 대상입니다. 경고를 확인한 뒤 다시 등록하세요.",
+						"people": [person.military_number],
+					})
+				# The shared write path re-validates the chosen squad; a mismatch raises ValueError → 409.
 				confirm_assignment_selections(
-					db, [(person.military_number, int(recommendations[0]["squad_id"]))],
+					db, [(person.military_number, squad_id)],
 					commit=False, actor_user_id=actor.id if isinstance(actor, User) else None,
 					actor_label=actor.username if isinstance(actor, User) else "transfer intake",
 				)

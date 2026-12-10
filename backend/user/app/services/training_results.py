@@ -901,6 +901,141 @@ def schedule_assignment_candidates(
     ]
 
 
+# Subset of resolve_person_status labels that block taking part in a training session.
+SCHEDULE_BLOCKING_LABELS = (
+    "보류", "연기", "비활성", "휴가 중", "국외 체류", "등록 상태 확인 필요", "직책 미등록", "동원 상태 확인 필요",
+)
+
+
+def _conflicting_schedule_people(db: Session, schedule: TrainingSchedule) -> dict[str, str]:
+    """People already on another scheduled roster that meets on one of this schedule's dates."""
+    dates = [session.session_date for session in schedule.sessions]
+    if not dates:
+        return {}
+    rows = db.execute(
+        select(Education.person_id, TrainingSchedule.training_type, TrainingSchedule.training_round,
+               TrainingSession.session_date)
+        .join(TrainingSchedule, TrainingSchedule.id == Education.schedule_id)
+        .join(TrainingSession, TrainingSession.schedule_id == TrainingSchedule.id)
+        .where(
+            Education.schedule_id != schedule.id,
+            TrainingSchedule.status == "scheduled",
+            TrainingSession.session_date.in_(dates),
+        )
+        .order_by(TrainingSession.session_date)
+    ).all()
+    conflicts: dict[str, str] = {}
+    for person_id, training_type, training_round, session_date in rows:
+        conflicts.setdefault(
+            person_id,
+            f"일정 중복 ({session_date.isoformat()} {training_type} {training_round}차)",
+        )
+    return conflicts
+
+
+def schedule_eligible_people(
+    db: Session, schedule_id: int, actor_role: str = "scheduler",
+) -> dict[str, object]:
+    """Read-only list of people who suit a schedule, grouped by 순위, plus the excluded and why.
+
+    Built on the shared training plan, status and ranking functions; nothing is written.
+    """
+    from user.app.services.formation_rules import (
+        CATEGORY_LABELS, DEFAULT_CADRE_PRIORITY, formation_columns, rank_candidate, training_info,
+    )
+    from user.app.services.person_status import resolve_person_status, _today_korea
+
+    schedule = db.get(TrainingSchedule, schedule_id)
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="Training schedule not found")
+    people = list(db.scalars(
+        select(Person)
+        .where(Person.service_year == schedule.service_year)
+        .order_by(Person.name, Person.military_number)
+    ))
+    inputs = load_training_inputs(db, people)
+    columns = formation_columns(db, people)
+    hours = training_info(db, people)
+    conflicts = _conflicting_schedule_people(db, schedule)
+    today = _today_korea()
+    if schedule.status != "scheduled":
+        schedule_error = "Schedule is not open for roster assignment"
+    elif schedule.demo_early_save_enabled or schedule.demo_early_save_used:
+        schedule_error = "Roster is locked for this demo result entry"
+    elif not schedule.sessions:
+        schedule_error = "Schedule has no sessions"
+    else:
+        schedule_error = None
+
+    groups: dict[int, list[dict[str, object]]] = {1: [], 2: [], 3: []}
+    ranked_keys: dict[str, tuple] = {}
+    excluded: list[dict[str, object]] = []
+    categories: set[str] = set()
+    for person in people:
+        info = columns[person.military_number]
+        row: dict[str, object] = {
+            "military_number": person.military_number, "name": person.name,
+            "rank": person.rank, "branch": person.branch, "service_year": person.service_year,
+            "position": person.position, "specialty": person.specialty,
+            "driver_license_class": person.driver_license_class,
+            "category": info["formation_category"], "category_label": info["formation_category_label"],
+            "training_type": info["training_type"],
+            "required_hours": hours[person.military_number]["required_hours"],
+            "completed_hours": hours[person.military_number]["completed_hours"],
+            "remaining_hours": hours[person.military_number]["remaining_hours"],
+        }
+        if not training_plan_has_type(
+            schedule.training_type, schedule.service_year,
+            mobilization_status_for_year(db, person, schedule.service_year),
+            person.branch, person.rank, person.position,
+        ):
+            excluded.append({**row, "reason": f"훈련 유형 불일치 ({info['training_type']})"})
+            continue
+        if info["formation_category"]:
+            categories.add(str(info["formation_category"]))
+        labels = resolve_person_status(person, inputs[person.military_number], today).labels
+        blocking = [label for label in SCHEDULE_BLOCKING_LABELS if label in labels]
+        remaining = row["remaining_hours"]
+        if blocking:
+            reason = " · ".join(blocking)
+        elif remaining is not None and int(remaining) <= 0:
+            reason = "잔여 시간 없음"
+        elif person.military_number in conflicts:
+            reason = conflicts[person.military_number]
+        else:
+            reason = schedule_error or _schedule_roster_person_error(
+                db, schedule, person, schedule.training_round, actor_role,
+            )
+        if reason:
+            excluded.append({**row, "reason": reason})
+            continue
+        ranked = rank_candidate(person, DEFAULT_CADRE_PRIORITY)
+        ranked_keys[person.military_number] = ranked.key
+        groups[ranked.priority].append({**row, **ranked.as_dict()})
+
+    for rows in groups.values():
+        rows.sort(key=lambda item: ranked_keys[str(item["military_number"])])
+    counts: dict[str, int] = {}
+    for item in excluded:
+        reason = str(item["reason"]).split(" (")[0].split(" · ")[0]
+        counts[reason] = counts.get(reason, 0) + 1
+    return {
+        "schedule": {
+            "id": schedule.id, "training_type": schedule.training_type,
+            "training_round": schedule.training_round, "service_year": schedule.service_year,
+            "status": schedule.status,
+            "categories": sorted(categories),
+            "category_labels": [CATEGORY_LABELS.get(item, item) for item in sorted(categories)],
+            "session_dates": [session.session_date.isoformat() for session in schedule.sessions],
+        },
+        "eligible": {f"{priority}순위": rows for priority, rows in groups.items()},
+        "eligible_count": sum(len(rows) for rows in groups.values()),
+        "excluded": excluded,
+        "excluded_by_reason": counts,
+        "notice": None,
+    }
+
+
 def schedule_roster(
     db: Session, schedule_id: int, session_id: int | None = None,
     today: date | None = None,

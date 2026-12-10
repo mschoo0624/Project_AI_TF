@@ -9,7 +9,6 @@ from sqlalchemy import select
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
 from user.app.schemas.person import OperationalStatus
-from user.app.services.formation_year import formation_year_band
 from user.app.services.training import (
     DESIGNATED, NON_DESIGNATED, PARTIAL_HOLD, STUDENT, TrainingInputs,
     load_training_inputs,
@@ -100,14 +99,21 @@ def resolve_person_status(person: Person, source: TrainingInputs, today: date) -
         labels.append("0년차")
     elif person.service_year < 0:
         labels.append("연차 확인 필요")
-    elif formation_year_band(person.service_year, person.rank) is None:
-        labels.append("7년차 이상")
     if not person.position or not person.position.strip():
         labels.append("직책 미등록")
     if _mobilization_classifications(person, source) & STUDENT:
         labels.append("학생예비군")
     if _has_mobilization_conflict(person, source):
         labels.append("동원 상태 확인 필요")
+    from user.app.services.formation_rules import squad_category_for
+
+    annual = source.annual.get(person.service_year) if person.service_year is not None else None
+    problem = squad_category_for(
+        person.rank, person.service_year, person.mobilization_status,
+        annual.mobilization_status if annual is not None else None,
+    ).problem
+    if problem:
+        labels.append(problem)
     return PersonStatus(tuple(labels), " · ".join(labels) if labels else None)
 
 
@@ -126,11 +132,18 @@ def assignment_blockers(
     return blocked
 
 
+EXCLUSION_REASON_PRIORITY = (
+    "9년차 이상", "보류", "연기", "비활성", "0년차", "연차 미등록", "연차 확인 필요", "학생예비군",
+    "동원 상태 확인 필요", "동원 구분 미등록", "동원 구분 확인 필요", "직책 미등록",
+)
+
+
 def assignment_exclusion_reason(blocker: str | None) -> str | None:
+    """Pick the primary reason shown in badges, the 편성 제외 tab and result counts."""
     if blocker is None:
         return None
     labels = set(blocker.split(" · "))
-    for reason in ("7년차 이상", "보류", "연기", "비활성", "0년차", "학생예비군", "동원 상태 확인 필요"):
+    for reason in EXCLUSION_REASON_PRIORITY:
         if reason in labels:
             return reason
     return "편성 확인 필요"
@@ -176,12 +189,19 @@ def operational_statuses(
     today = today or _today_korea()
     inputs = inputs if inputs is not None else load_training_inputs(db, people)
     review_people = prosecution_review_people(db, people, inputs=inputs)
-    from user.app.services.assignment import FormationGroup, formation_group
+    from user.app.models.squad import Squad
+    from user.app.services.formation_rules import FormationGroup, formation_group, person_categories
     squad_ids = {person.squad_id for person in people if person.squad_id is not None}
     groups: dict[int, set[FormationGroup]] = {}
+    squad_categories: dict[int, str | None] = {}
     if squad_ids:
-        for member in db.scalars(select(Person).where(Person.squad_id.in_(squad_ids))):
-            groups.setdefault(member.squad_id, set()).add(formation_group(member))
+        members = list(db.scalars(select(Person).where(Person.squad_id.in_(squad_ids))))
+        member_categories = person_categories(db, members)
+        for member in members:
+            groups.setdefault(member.squad_id, set()).add(
+                formation_group(member, member_categories[member.military_number]))
+        squad_categories = dict(db.execute(select(Squad.id, Squad.category).where(Squad.id.in_(squad_ids))).all())
+    categories = person_categories(db, [person for person in people if person.squad_id is not None])
     result: dict[str, list[OperationalStatus]] = {}
     for person in people:
         source = inputs[person.military_number]
@@ -194,7 +214,9 @@ def operational_statuses(
             labels.append("고발대상자")
         if person.squad_id is not None:
             invalid_group = len(groups.get(person.squad_id, set())) > 1
-            labels.append("편성 확인 필요" if state.assignment_blocker or invalid_group else "편성 완료")
+            category_mismatch = categories.get(person.military_number) != squad_categories.get(person.squad_id)
+            labels.append("편성 확인 필요" if state.assignment_blocker or invalid_group or category_mismatch
+                          else "편성 완료")
         elif state.assignment_blocker is None:
             labels.append("편성 가능")
         result[person.military_number] = labels

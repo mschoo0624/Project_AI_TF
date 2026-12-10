@@ -19,6 +19,7 @@ from user.app.models.user import User
 from user.app.schemas.person import PersonCreate, PersonProfileUpdate, PersonUpdate
 from user.app.api.reservists import create_reservist, update_reservist
 from user.app.services.person_profile import ProfileError, save_profile
+from tests.formation_helpers import ROOT, attach_squads
 
 
 @pytest.fixture
@@ -29,7 +30,8 @@ def db():
         session.execute(text("PRAGMA foreign_keys=ON"))
         session.add(Squad(id=1, name="1분대"))
         session.flush()
-        session.add(Person(military_number="26-100", name="테스트", branch="육군", rank="병장",
+        attach_squads(session, {1: "동원지정"})
+        session.add(Person(military_number="26-100", name="테스트", branch="육군", rank="병장", unit=ROOT,
                            service_year=2, position="행정병", specialty="3111101", status="active",
                            mobilization_status="동원지정", squad_id=1))
         session.commit()
@@ -104,9 +106,11 @@ def test_supplied_army_specialty_is_editable_and_branch_scoped(db):
     assert "specialty" in error.value.fields
 
 
-def test_legacy_patch_cannot_bypass_same_position_guard(db):
-    db.add(Squad(id=2, name="signal squad"))
-    db.add(Person(military_number="signal", name="signal", branch="육군", rank="병장",
+def test_legacy_patch_cannot_bypass_branch_guard(db):
+    db.add(Squad(id=2, name="air squad"))
+    db.flush()
+    attach_squads(db, {2: "동원지정"})
+    db.add(Person(military_number="air", name="air", branch="공군", rank="병장", unit=ROOT,
                   service_year=2, position="통신병", specialty="171101", status="active",
                   mobilization_status="동원지정", squad_id=2))
     db.commit()
@@ -114,21 +118,30 @@ def test_legacy_patch_cannot_bypass_same_position_guard(db):
     with pytest.raises(HTTPException) as error:
         update_reservist("26-100", PersonUpdate(squad_id=2), db, actor)
     assert error.value.status_code == 409
+    assert "군별 불일치" in error.value.detail
     assert db.get(Person, "26-100").squad_id == 1
 
 
-def test_creation_designates_undesignated_person_in_compatible_squad(db):
+def test_creation_places_person_by_category_without_changing_designation(db):
     actor = User(username="test", password_hash="unused", role="scheduler")
-    payload = PersonCreate(military_number="26-300", name="test", branch="육군", rank="병장",
-                           service_year=2, position="행정병", specialty="3111101",
-                           mobilization_status="동원미지정", squad_id=1)
-    created = create_reservist(payload, db, actor)
-    assert created.squad_id == 1
-    assert created.mobilization_status == "동원지정"
-    assert created.operational_statuses == ["편성 완료"]
+    payload = dict(name="test", branch="육군", rank="병장", unit=ROOT,
+                   service_year=2, position="소총수", specialty="1111",
+                   mobilization_status="동원미지정")
+    with pytest.raises(HTTPException) as error:
+        create_reservist(PersonCreate(military_number="26-300", squad_id=1, **payload), db, actor)
+    assert error.value.status_code == 409
+    assert "분대 구분 불일치" in error.value.detail
+    assert db.get(Person, "26-300") is None
+
+    db.add(Squad(id=3, name="3분대"))
+    db.flush()
+    attach_squads(db, {3: "동원미지정"})
+    db.commit()
+    created = create_reservist(PersonCreate(military_number="26-300", squad_id=3, **payload), db, actor)
+    assert created.squad_id == 3
+    assert created.mobilization_status == "동원미지정"
+    assert "편성 완료" in created.operational_statuses
     assert db.get(Person, "26-100").squad_id == 1
-    assert db.get(Person, "26-300").mobilization_status == "동원지정"
-    assert db.get(AnnualStatus, ("26-300", 2)).mobilization_status == "동원지정"
-    designation = db.get(FormationDesignation, "26-300")
-    assert designation.previous_status == "동원미지정"
-    assert designation.changed is True
+    annual = db.get(AnnualStatus, ("26-300", 2))
+    assert annual is None or annual.mobilization_status == "동원미지정"
+    assert db.get(FormationDesignation, "26-300") is None

@@ -47,7 +47,6 @@ from user.app.schemas.person import (
 from user.app.services.person_profile import ProfileError, profile_options, save_profile
 from user.app.services.assignment import grouped_candidates, confirm_assignment_selections, reassign_person
 from user.app.services.audit import record_change
-from user.app.services.formation_designation import restore_on_release
 from user.app.services.person import create_person
 from user.app.services.person_search import PersonSearch, search_people
 from user.app.services.person_status import operational_statuses
@@ -480,6 +479,8 @@ def list_persons_with_training_summary(
 	))
 	hours_by_person = _current_roster_hours(db, people)
 	statuses_by_person = operational_statuses(db, people)
+	from user.app.services.formation_rules import formation_columns
+	columns_by_person = formation_columns(db, people)
 	latest_records: dict[tuple[str, int], Education] = {}
 	person_ids = [person.military_number for person in people]
 	if person_ids:
@@ -535,6 +536,7 @@ def list_persons_with_training_summary(
 			"training_hours_summary": summary,
 			"operational_statuses": statuses_by_person[person.military_number],
 			**specialty_metadata(person.specialty),
+			**columns_by_person[person.military_number],
 		}))
 	return result
 
@@ -698,9 +700,7 @@ def update_reservist(
 				db.execute(update(Assignment).where(
 					Assignment.person_id == military_number, Assignment.status == "assigned",
 				).values(status="released"))
-				previous_squad = person.squad_id
 				person.squad_id = None
-				restore_on_release(db, person, previous_squad, actor.id, actor.username)
 				record_change(db, "release", f"편성 해제 {person.name}", [released])
 			elif person.squad_id is None:
 				confirm_assignment_selections(db, [(military_number, squad_id)], commit=False,

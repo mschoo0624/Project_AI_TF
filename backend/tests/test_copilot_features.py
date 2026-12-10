@@ -32,15 +32,16 @@ def make_session() -> Session:
 def add_person(db: Session, number: str, rank: str = "병장", squad_id: int | None = None, branch: str = "육군",
 		service_year: int = 5, status: str = "active", name: str | None = None) -> Person:
 	person = Person(military_number=number, name=name or number, branch=branch, rank=rank, service_year=service_year,
-		position="소총수", mobilization_status="동원지정", status=status, squad_id=squad_id)
+		position="소총수", mobilization_status="동원지정", status=status, squad_id=squad_id, unit="전투편성")
 	db.add(person)
 	return person
 
 
 def seed(db: Session) -> None:
-	"""1소대(1·2분대), 2소대(1분대). 분대 정원 11명."""
+	"""1소대(1·2분대), 2소대(1분대). 분대 정원 11명. 병장 5년차는 '5~6년차' 분대 구분."""
 	db.add(User(id=1, username="scheduler", password_hash="unused", unit_code="TEST", position="test"))
-	db.add_all([Squad(id=1, name="1분대"), Squad(id=2, name="2분대"), Squad(id=3, name="1분대")])
+	db.add_all([Squad(id=1, name="1분대", category="5~6년차"), Squad(id=2, name="2분대", category="5~6년차"),
+		Squad(id=3, name="1분대", category="5~6년차")])
 	db.add_all([
 		OrganizationNode(id=1, kind="root", name="전투편성"),
 		OrganizationNode(id=10, parent_id=1, kind="platoon", name="1소대"),
@@ -210,12 +211,12 @@ def test_copilot_never_adds_squads() -> None:
 		for index in range(11):
 			add_person(db, f"full{squad_id}-{index}", squad_id=squad_id)
 	for index in range(12):
-		add_person(db, f"new-{index:02d}", rank="하사")
+		add_person(db, f"new-{index:02d}")
 	db.commit()
 
 	response = ask(db, "미편성 인원들 편성해줘")
 	assert response.proposal is None
-	assert "분대가 약 2개 더 있어야" in response.message  # 육군 부사관 12명 → 11명 + 1명
+	assert "분대가 약 2개 더 있어야" in response.message  # 육군 병사 5~6년차 12명 → 11명 + 1명
 	assert "편제 화면에서 분대를 직접 추가" in response.message
 
 	response = ask(db, "분대 3개 추가해줘")
@@ -237,7 +238,8 @@ def test_data_check_finds_wrong_assignments_and_mixed_squads() -> None:
 
 	message = ask(db, "이상 데이터 점검해줘").message
 	assert "편성 대상이 아닌데 편성됨 1명" in message
-	assert "1소대 2분대: 육군 병사 소총수, 해군 병사 소총수" in message
+	assert "분대 구분·군별·인원 구분이 섞인 분대 2명" in message
+	assert "1소대 2분대: 육군 병사 5~6년차, 해군 병사 5~6년차" in message
 
 
 # ---------------------------------------------------------------- 교육·현황·개인

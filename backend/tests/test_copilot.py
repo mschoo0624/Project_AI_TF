@@ -27,16 +27,20 @@ def make_session() -> Session:
 	return Session(engine)
 
 
-def add_person(db: Session, number: str, rank: str, squad_id: int | None, branch: str = "육군", registration_type: str | None = None) -> None:
+def add_person(db: Session, number: str, rank: str, squad_id: int | None, branch: str = "육군", registration_type: str | None = None, service_year: int = 5) -> None:
 	db.add(Person(
-		military_number=number, name=number, branch=branch, rank=rank, service_year=5,
+		military_number=number, name=number, branch=branch, rank=rank, service_year=service_year,
 		position="소총수", mobilization_status="동원지정", status="active", unit="전투편성",
 		squad_id=squad_id, registration_type=registration_type,
 	))
 
 
 def seed(db: Session) -> None:
-	db.add_all([Squad(id=1, name="1소대 1분대"), Squad(id=2, name="1분대"), Squad(id=3, name="2분대"), Squad(id=4, name="1소대 2분대")])
+	# 부사관·장교 5년차 동원지정은 '동원지정' 분대 구분에 들어간다.
+	db.add_all([
+		Squad(id=squad_id, name=name, category="동원지정")
+		for squad_id, name in ((1, "1소대 1분대"), (2, "1분대"), (3, "2분대"), (4, "1소대 2분대"))
+	])
 	db.add_all([
 		OrganizationNode(id=1, kind="root", name="전투편성"),
 		OrganizationNode(id=10, parent_id=1, kind="platoon", name="1소대"),
@@ -47,7 +51,7 @@ def seed(db: Session) -> None:
 		OrganizationNode(id=22, parent_id=20, kind="squad", name="2분대", squad_id=3, planned_strength=11),
 	])
 	add_person(db, "26-0001", "하사", 1)
-	add_person(db, "26-0002", "병장", 1)
+	add_person(db, "26-0002", "병장", 1, service_year=3)  # 병 3년차 동원지정: 같은 분대 구분, 다른 인원 구분
 	add_person(db, "26-0003", "중위", 2)
 	add_person(db, "26-0004", "하사", 3, branch="해군")
 	add_person(db, "26-0101", "하사", None, registration_type="예비군 전입")
@@ -163,15 +167,15 @@ def test_pending_transfer_preview_names_auto_assigned_squad() -> None:
 	seed(db)
 	submit_transfer_intake(TransferIntakeCreate(person=TransferPersonDetails(
 		military_number="26-70000099", name="대기전입", branch="해군", rank="하사",
-		service_year=5, position="소총수", mobilization_status="동원지정",
+		service_year=5, position="소총수", mobilization_status="동원지정", unit="전투편성",
 	)), db)
 
 	response = chat(ChatRequest(message="방금 등록한 전입자 어디 편성돼?"), db)
 
 	assert response.proposal is None
-	# 빈 분대(1소대 2분대)가 인원 수가 가장 적어 1순위, 해군 부사관 분대(4소대 2분대)가 다음
-	assert "1순위인 1소대 2분대" in response.message
-	assert "4소대 2분대" in response.message
+	# 일부 편성된 호환 분대(해군 부사관이 있는 4소대 2분대)가 1순위, 빈 분대(1소대 2분대)가 다음
+	assert "1순위인 4소대 2분대" in response.message
+	assert "1소대 2분대" in response.message
 	assert ids(response, "highlight") == ["26-70000099"]
 	assert db.get(Person, "26-70000099") is None
 
@@ -248,7 +252,7 @@ def test_name_lookup_strips_particle_and_proposes() -> None:
 	db = make_session()
 	seed(db)
 	db.add(Person(military_number="26-0200", name="황성민", branch="육군", rank="하사", service_year=5,
-		position="소총수", mobilization_status="동원지정", status="active"))
+		position="소총수", mobilization_status="동원지정", status="active", unit="전투편성"))
 	db.commit()
 
 	response = chat(ChatRequest(message="황성민은 어디 편성해?"), db)
@@ -259,14 +263,19 @@ def test_name_lookup_strips_particle_and_proposes() -> None:
 
 
 def test_pending_undesignated_transfer_preview_recommends_compatible_assignment():
+	from tests.formation_helpers import add_squads
+
 	db = make_session()
 	seed(db)
+	add_squads(db, {"1소대 3분대": "동원미지정"}, root_name="전투편성")
+	db.commit()
 	submit_transfer_intake(TransferIntakeCreate(person=TransferPersonDetails(
 		military_number="26-70000098", name="pending", branch="육군", rank="병장",
-		service_year=2, position="소총수", mobilization_status="동원미지정",
+		service_year=2, position="소총수", mobilization_status="동원미지정", unit="전투편성",
 	)), db)
 	response = chat(ChatRequest(message="방금 등록한 전입자 어디 편성돼?"), db)
 	assert response.proposal is None
+	assert "1순위인 1소대 3분대" in response.message
 	assert "자동 배정됩니다" in response.message
 	assert "미편성으로 등록" not in response.message
 	assert "실패" not in response.message
@@ -276,7 +285,7 @@ def test_bulk_assignment_plans_without_saving() -> None:
 	db = make_session()
 	seed(db)
 	db.add(Person(military_number="26-0300", name="연차없음", branch="육군", rank="하사", service_year=None,
-		position="소총수", mobilization_status="동원지정", status="active"))
+			position="소총수", mobilization_status="동원지정", status="active", unit="전투편성"))
 	db.commit()
 
 	response = chat(ChatRequest(message="미편성 인원들 편성해줘"), db)
@@ -293,7 +302,11 @@ def test_bulk_plan_respects_capacity_and_groups() -> None:
 	from user.app.services.organization import plan_vacancies
 
 	db = make_session()
-	db.add_all([Squad(id=1, name="가득 찬 분대"), Squad(id=2, name="빈 분대"), Squad(id=3, name="해군 분대")])
+	db.add_all([
+		Squad(id=1, name="가득 찬 분대", category="5~6년차"),
+		Squad(id=2, name="빈 분대", category="5~6년차"),
+		Squad(id=3, name="해군 분대", category="5~6년차"),
+	])
 	db.add_all([
 		OrganizationNode(id=1, kind="root", name="전투편성"),
 		*(OrganizationNode(id=10 + squad_id, parent_id=1, kind="squad", name=f"{squad_id}분대",
@@ -315,7 +328,7 @@ def test_bulk_assignment_excludes_zero_year() -> None:
 	db = make_session()
 	seed(db)
 	db.add(Person(military_number="26-0400", name="영년차", branch="육군", rank="하사", service_year=0,
-		position="소총수", mobilization_status="동원지정", status="active"))
+			position="소총수", mobilization_status="동원지정", status="active", unit="전투편성"))
 	db.commit()
 
 	response = chat(ChatRequest(message="미편성 인원들 편성해줘"), db)

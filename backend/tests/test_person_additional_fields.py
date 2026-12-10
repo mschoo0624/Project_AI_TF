@@ -66,11 +66,13 @@ def test_migration_adds_nullable_columns_without_changing_old_information():
             original = connection.execute(text('SELECT * FROM person')).mappings().one()
             ensure_person_detail_columns(connection)
             columns = {column['name']: column for column in inspect(connection).get_columns('person')}
-            assert set(columns) == set(original) | set(DETAILS)
-            assert all(columns[key]['nullable'] and columns[key]['default'] is None for key in DETAILS)
+            added = set(DETAILS) | {'driver_license_class'}
+            assert set(columns) == set(original) | added
+            assert all(columns[key]['nullable'] and columns[key]['default'] is None for key in added)
             row = connection.execute(text('SELECT * FROM person')).mappings().one()
             assert {key: row[key] for key in original} == dict(original)
             assert subset(row) == dict.fromkeys(DETAILS)
+            assert row['driver_license_class'] is None
             connection.execute(text('UPDATE person SET assembly_time=:value'), {'value': 'M+1일 14시'})
             ensure_person_detail_columns(connection)
             assert connection.scalar(text('SELECT assembly_time FROM person')) == 'M+1일 14시'

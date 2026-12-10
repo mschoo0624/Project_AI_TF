@@ -30,9 +30,20 @@ def ensure_person_detail_columns(connection: Connection) -> None:
         "assembly_time": "VARCHAR(100)",
         "response_time": "VARCHAR(100)",
         "address": "VARCHAR(255)",
+        "driver_license_class": "VARCHAR(4)",
     }.items():
         if name not in existing:
             connection.execute(text(f"ALTER TABLE person ADD COLUMN {name} {column_type}"))
+
+
+def ensure_formation_category_columns(connection: Connection) -> None:
+    """Add squad category and saved cadre priority columns; existing rows stay NULL (미지정)."""
+    squad_columns = {column["name"] for column in inspect(connection).get_columns("squad")}
+    if "category" not in squad_columns:
+        connection.execute(text("ALTER TABLE squad ADD COLUMN category VARCHAR(16)"))
+    node_columns = {column["name"] for column in inspect(connection).get_columns("organization_node")}
+    if "cadre_priority" not in node_columns:
+        connection.execute(text("ALTER TABLE organization_node ADD COLUMN cadre_priority VARCHAR(64)"))
 
 
 def main_db_path() -> Path:
@@ -149,6 +160,7 @@ def init_db() -> None:
     travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
     with engine.begin() as connection:
         ensure_person_detail_columns(connection)
+        ensure_formation_category_columns(connection)
         ensure_training_complaint_columns(connection)
         from user.app.services.prosecution_defaults import seed_unit_settings
         seed_unit_settings(connection)
@@ -520,23 +532,7 @@ def _ensure_squad_based_hierarchy(connection) -> None:
         ):
             obsolete_ids = set(range(1, 21))
 
-    if obsolete_ids:
-        from sqlalchemy import select
-        from sqlalchemy.orm import Session
-        from user.app.models.formation_designation import FormationDesignation
-        from user.app.models.person import Person
-        from user.app.services.formation_designation import restore_on_release
-
-        with Session(bind=connection, autoflush=False) as db:
-            people = list(db.scalars(
-                select(Person).join(FormationDesignation).where(Person.squad_id.in_(obsolete_ids))
-            ))
-            for person in people:
-                previous_squad = person.squad_id
-                person.squad_id = None
-                restore_on_release(db, person, previous_squad, actor_label="system: hierarchy migration")
-            db.commit()
-
+    # Formation no longer owns designation values; releasing legacy squads only unassigns.
     for squad_id in sorted(obsolete_ids):
         connection.execute(text('UPDATE person SET squad_id = NULL WHERE squad_id = :sid'), {'sid': squad_id})
         connection.execute(text('DELETE FROM assignment WHERE squad_id = :sid'), {'sid': squad_id})

@@ -40,6 +40,8 @@ class Person(Base):
     status: Mapped[str] = mapped_column(String(50), default="active")
     squad_id: Mapped[int | None] = mapped_column(ForeignKey("squad.id"), nullable=True)
     registration_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # 운전병 면허 등급(대형/중형/소형); 순위 2순위 정렬에만 사용한다.
+    driver_license_class: Mapped[str | None] = mapped_column(String(4), nullable=True)
     # Explicit marker for generated test people; 군번 format no longer identifies them.
     is_test_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
