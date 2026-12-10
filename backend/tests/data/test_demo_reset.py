@@ -44,10 +44,13 @@ def database(tmp_path):
         raw.execute("INSERT INTO submissions VALUES ('old', '{}')")
         raw.execute("INSERT INTO worklog_day(date, created_at) VALUES ('2000-01-01', '2000-01-01')")
     with Session(engine) as db:
+        root = OrganizationNode(kind="root", name="가상동대A")
+        db.add(root)
         squads = [Squad(name=f"가상분대{i}") for i in range(5)]
         db.add_all(squads)
         db.flush()
-        db.add_all(OrganizationNode(kind="squad", name=row.name, squad_id=row.id) for row in squads)
+        db.add_all(OrganizationNode(kind="squad", name=row.name, squad_id=row.id, parent_id=root.id)
+                   for row in squads)
         db.add(Person(military_number="OLD", name="old", branch="육군", service_year=1,
                       rank="병장", position="소총수", mobilization_status="동원미지정"))
         user = User(username="old", password_hash="old", role="approver")
@@ -73,6 +76,7 @@ def test_seeded_mobilization_periods_match_records_and_required_hours(database):
             seed.reset_test_data(db, today)
         records = list(db.scalars(select(Education)))
         assert all(row.schedule is not None for row in records)
+        records = [row for row in records if row.person_id.startswith("TEST-")]
         occupied = {}
         person_days = set()
         for row in records:
@@ -147,13 +151,14 @@ def test_reset_is_repeatable_preserves_structure_and_removes_old_history(databas
         assert old.execute("SELECT id FROM submissions").fetchall() == [("old",)]
     for _ in range(2):
         result = perform_reset(engine)
-        assert result["reservists"] == 120
+        assert result["reservists"] == 116
         assert result["accounts"] == 6
         with Session(engine) as db:
             assert db.get(Person, "OLD") is None
+            assert set(db.scalars(select(Person.military_number))) == seed.STANDARD_PERSON_IDS | seed.EXAMPLE_PERSON_IDS
             assert resolve_session(db, token) is None
             assert list(db.scalars(select(Squad.name))) == [f"가상분대{i}" for i in range(5)]
-            assert list(db.scalars(select(OrganizationNode.name))) == [f"가상분대{i}" for i in range(5)]
+            assert list(db.scalars(select(OrganizationNode.name))) == ["가상동대A", *[f"가상분대{i}" for i in range(5)]]
             assert set(db.scalars(select(User.username))) == {row[0] for row in seed.ACCOUNTS}
             assert not db.execute(text("SELECT * FROM submissions")).all()
             assert not db.execute(text("SELECT * FROM worklog_day")).all()
@@ -184,7 +189,12 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
                                    person_details={"branch": "unknown", "position": "custom", "specialty": "custom"},
                                    training_records=[], status="pending")
         db.add(unrelated)
-        people = list(db.scalars(select(Person)))
+        people = list(db.scalars(select(Person).where(Person.military_number.like("TEST-%"))))
+        prosecution_profiles = {
+            person.military_number: {column.name: getattr(person, column.name) for column in Person.__table__.columns}
+            for person in db.scalars(select(Person).where(Person.military_number.in_(seed.EXAMPLE_PERSON_IDS)))
+        }
+        assert len(prosecution_profiles) == 6
         for person in people:
             person.position, person.specialty = "소총수", "행정"
             number = int(person.military_number.removeprefix("TEST-"))
@@ -213,12 +223,16 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         }
         report = seed.update_test_specialties(db)
         db.commit()
+        assert report["updated_reservists"] == 110
         assert report["positions"] == 6
         assert report["specialties"] >= 40
         assert report["test_data_prefix"] == "TEST-"
         assert set(report["categories"]) == {"전투병과", "기술병과", "행정병과", "특수병과"}
         assert resolve_session(db, token).username == "demo-chief"
         assert unrelated.person_details == {"branch": "unknown", "position": "custom", "specialty": "custom"}
+        for person_id, profile in prosecution_profiles.items():
+            person = db.get(Person, person_id)
+            assert {column.name: getattr(person, column.name) for column in Person.__table__.columns} == profile
         for intake in db.scalars(select(TransferIntake)):
             assert ({column.name: getattr(intake, column.name) for column in TransferIntake.__table__.columns
                      if column.name != "person_details"},
@@ -256,9 +270,10 @@ def test_simplified_test_positions_auto_assign_with_branch_and_eligibility_rules
     perform_reset(engine)
     with Session(engine) as db:
         people = list(db.scalars(select(Person).order_by(Person.military_number)))
-        assert len(people) == 120
-        assert all(is_test_fixture_person(person) for person in people)
-        assert {person.position for person in people} == set(TEST_POSITION_SPECIALTIES)
+        assert len(people) == 116
+        standard_people = [person for person in people if person.military_number.startswith("TEST-")]
+        assert all(is_test_fixture_person(person) for person in standard_people)
+        assert {person.position for person in standard_people} == set(TEST_POSITION_SPECIALTIES)
         assert set(TEST_POSITION_SPECIALTIES["소총수"][0]) == {
             "1111", "1112", "1113", "1121", "1122", "1123", "1127",
         }
@@ -296,7 +311,7 @@ def test_simplified_test_positions_auto_assign_with_branch_and_eligibility_rules
                         if person.branch == branch and person.rank == "병장" and person.position == "보병"
                         and person.military_number not in blockers}
             assert expected and expected <= assigned_ids
-        assert all(item["tier"] == "적소" for item in assigned)
+        assert all(item["tier"] == "적소" for item in assigned if item["military_number"].startswith("TEST-"))
         group_counts = Counter((item["branch"], item["category"], item["position"]) for item in assigned)
         full_groups = {
             ("육군", "병사", "소총수"),
@@ -324,6 +339,24 @@ def test_specialty_update_requires_existing_fixture_and_does_not_reset(database)
         assert resolve_session(db, token).username == "old"
 
 
+def test_specialty_update_still_accepts_the_original_120_test_people(database):
+    engine, _, token = database
+    with Session(engine) as db:
+        db.add_all(Person(
+            military_number=f"TEST-{number:04d}", name=f"기존예시{number}",
+            branch="육군", rank="병장", service_year=1,
+            position="소총수", specialty="행정", is_test_data=True,
+        ) for number in range(1, 121))
+        db.flush()
+        report = seed.update_test_specialties(db)
+        assert report["updated_reservists"] == 120
+        assert all(person.specialty in SPECIALTY_CATALOG for person in db.scalars(
+            select(Person).where(Person.military_number.like("TEST-%")),
+        ))
+        assert db.get(Person, "OLD").name == "old"
+        assert resolve_session(db, token).username == "old"
+
+
 def make_client(engine):
     return api_client(engine, auth.router, dashboard.router, training_results.router,
                       reservists.persons_router, reservists.router, training.router,
@@ -336,22 +369,25 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
     perform_reset(engine)
     client = make_client(engine)
     roster = get_json(client, "/persons/roster")
-    assert len(roster) == 120
+    assert len(roster) == 116
     by_id = {row["military_number"]: row for row in roster}
     targets = get_json(client, "/reservists/prosecution-targets")
     assert {row["military_number"] for row in targets} == {
         row["military_number"] for row in roster if "고발대상자" in row["operational_statuses"]
     }
-    assert len(targets) == 10
+    assert {row["military_number"] for row in targets} == seed.EXAMPLE_PERSON_IDS
+    assert len(targets) == 6
     with Session(engine) as db:
-        for number in range(31, 41):
+        for person_id in seed.EXAMPLE_PERSON_IDS:
             absences = list(db.scalars(select(Education).where(
-                Education.person_id == f"TEST-{number:04d}",
+                Education.person_id == person_id,
                 Education.attendance_status == "무단불참",
             ).order_by(Education.scheduled_date)))
-            assert len(absences) == (1 if number <= 35 else 3)
+            assert absences
+            is_type_one = absences[0].training_type == "동원훈련Ⅰ형"
+            assert len(absences) == (1 if is_type_one else 3)
             assert all(row.confirmed_by for row in absences)
-            if number >= 36:
+            if not is_type_one:
                 assert [row.training_round for row in absences] == [1, 2, 3]
     for start in (26, 46, 51, 56, 61, 71, 76):
         assert all(not {"보류", "연기", "고발대상자"} & set(by_id[f"TEST-{i:04d}"]["operational_statuses"])
@@ -361,7 +397,7 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
         assert summary["unmet_required_hours"] == 0
         assert summary["carryover_hours"] > 0
     summary = get_json(client, "/dashboard/summary")
-    assert sum(summary["by_branch"].values()) == 120
+    assert sum(summary["by_branch"].values()) == 116
     assert summary["prosecution_people"] == len(targets)
     assert summary["held_or_delayed"] == sum(
         bool({"보류", "연기"} & set(row["operational_statuses"])) for row in roster
@@ -430,4 +466,4 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
     pending_transfer = next(row for row in get_json(client, "/transfers") if row["status"] == "pending")
     response = client.patch(f"/transfers/{pending_transfer['id']}/confirm")
     assert response.status_code == 200, response.text
-    assert len(get_json(client, "/persons/roster")) == 121
+    assert len(get_json(client, "/persons/roster")) == 117
