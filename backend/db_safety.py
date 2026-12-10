@@ -17,8 +17,15 @@ LIVE_DB = (BACKEND / "project_ai_tf.db").resolve()
 
 
 def is_live(path: Path) -> bool:
+    """Any database carrying the live file name is treated as live, wherever it sits.
+
+    Path identity alone is not enough: the maintenance scripts also run from git
+    worktrees whose own backend/project_ai_tf.db is a different (often absent) file.
+    """
     path = path.resolve()
-    return path == LIVE_DB or (LIVE_DB.exists() and path.exists() and path.samefile(LIVE_DB))
+    if path.name == LIVE_DB.name:
+        return True
+    return LIVE_DB.exists() and path.exists() and path.samefile(LIVE_DB)
 
 
 def guard_isolated_path(raw: Path) -> Path:
@@ -53,14 +60,16 @@ def verify_backup(backup: Path, target: Path) -> Path:
 def resolve_target(db: Path, allow_live: Path | None) -> tuple[Path, bool]:
     """Return (path, live). The live DB needs --allow-live BACKUP; copies need nothing."""
     path = db.resolve()
+    if is_live(path):
+        if allow_live is None:
+            raise SystemExit(f"Refusing to modify the live database without --allow-live BACKUP: {path}")
+        if not path.is_file():
+            raise SystemExit(f"Database not found: {path}")
+        verify_backup(allow_live, path)
+        return path, True
     if not path.is_file():
         raise SystemExit(f"Database not found: {path}")
-    if not is_live(path):
-        return path, False
-    if allow_live is None:
-        raise SystemExit(f"Refusing to modify the live database without --allow-live BACKUP: {path}")
-    verify_backup(allow_live, path)
-    return path, True
+    return path, False
 
 
 def bind_app_engine(path: Path) -> None:
