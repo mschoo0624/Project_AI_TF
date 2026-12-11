@@ -76,8 +76,8 @@ def main(argv=None):
     copy_rule_pdfs(backend, target)
     seed = resources / 'seed'
     snapshot(source_db, seed / 'business.sqlite3')
-    copy_seed_attachments(backend, seed)
     prepare_databases(backend, seed, resources / 'templates/worklogs.sqlite3', profile=args.db_profile)
+    copy_seed_attachments(backend, seed)
     validate_seed_attachments(seed)
     config = {'python': str(backend / '.venv/Scripts/python.exe'), 'ollama': shutil.which('ollama'),
               'classifierModel': 'qwen3:4b-instruct', 'chatModel': 'qwen2.5:7b'}

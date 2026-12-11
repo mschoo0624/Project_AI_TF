@@ -4,7 +4,7 @@ import hashlib
 from pathlib import Path
 import re
 
-from .extraction import BASE, blank_date_form, catalog, validate_field
+from .extraction import BASE, blank_date_form, catalog, date_list, validate_field
 from .layout import sources_for
 from .specification_cache import load_json
 
@@ -104,6 +104,13 @@ def _valid_field_evidence(value, quotes, spec, doc):
         groups.setdefault(page['number'], (page, []))[1].append(quote['quote'])
     # Keep pages separate while allowing contextual labels without repeating
     # the value. Type, literal-value and exact-date checks remain unchanged.
+    if spec.get('type') == 'dates' and value is not None:
+        try:
+            values = date_list(value)
+        except ValueError:
+            return False
+        return all(any(not validate_field({'value': day, 'evidence': texts}, {'type': 'date'}, page, doc['document_id'])['errors']
+                       for page, texts in groups.values()) for day in values)
     return any(not validate_field({'value': value, 'evidence': texts}, spec, page, doc['document_id'])['errors']
                for page, texts in groups.values())
 
@@ -172,6 +179,8 @@ class Evaluation:
             else:
                 if not any(_same(value, v) for v in values): values.append(value)
                 evidence.extend(quotes)
+        if not invalid and values and spec.get('type') == 'dates':
+            return sorted({day for value in values for day in date_list(value)}), 'pass', evidence
         if invalid or len(values) > 1:
             return None, 'review', evidence
         return (values[0], 'pass', evidence) if values else (None, 'missing', evidence)
@@ -248,9 +257,18 @@ class Evaluation:
                     train_start, train_end = map(_date, values[2:])
                     result['values'].update(calculated_days=days, calculated_start=start.isoformat(), calculated_end=end.isoformat())
                 else:
-                    start, end, train_start, train_end = map(_date, values)
+                    start = self.date_endpoint(values[0], rule.get('start_select'))
+                    end = self.date_endpoint(values[1], rule.get('end_select'))
+                    train_start, train_end = map(_date, values[2:])
                 if start > end or train_start > train_end: raise ValueError()
                 passed = start <= train_end and train_start <= end
+            elif op == 'date_occurs_in_period':
+                days = [date.fromisoformat(day) for day in date_list(values[0])]
+                start, end = map(_date, values[1:])
+                if start > end: raise ValueError()
+                matched = [day.isoformat() for day in days if start <= day <= end]
+                result['values']['overlapping_dates'] = matched
+                passed = bool(matched)
             elif op == 'window':
                 day, start, end = map(_date, values)
                 if start > end: raise ValueError()
@@ -266,6 +284,15 @@ class Evaluation:
             result['status'] = 'review'
             result['message'] = '값의 형식·기간 순서 또는 단위를 확인해야 합니다.'
         return result
+
+    @staticmethod
+    def date_endpoint(value, select=None):
+        if select is None:
+            return _date(value)
+        days = [date.fromisoformat(day) for day in date_list(value)]
+        if select == 'min': return min(days)
+        if select == 'max': return max(days)
+        raise ValueError('지원하지 않는 날짜 선택 방식입니다.')
 
 
 def verify_application(documents, context=None):

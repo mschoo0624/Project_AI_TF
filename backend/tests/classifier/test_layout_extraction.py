@@ -20,8 +20,8 @@ def test_review_only_fields_are_read_from_layout_not_sent_to_model():
     assert not {'issued_on', 'surgery_date', 'injury_date'} & requested
     assert result['fields']['document_title']['value'] == '진단서'
     assert ''.join(result['fields']['certificate_registration_number']['value'].split()) == '2026-000184'
-    assert ''.join(result['fields']['certificate_serial_number']['value'].split()) == 'D-2026-0416-003'
-    assert result['fields']['onset_date']['value'] == '2026-04-16'
+    assert ''.join(result['fields']['certificate_serial_number']['value'].split()) == 'D-2026-1210-003'
+    assert result['fields']['onset_date']['value'] == '2026-12-10'
     assert '비호정형외과의원' == ''.join(result['fields']['medical_institution']['value'].split())
     assert result['fields']['doctor_name']['value'] == '한의사'
     assert result['fields']['doctor_kind']['value'] == '의사'
@@ -74,10 +74,13 @@ def test_medical_pdf_period_uses_split_date_cells_and_ignores_blank_hospital_dat
         result = {key: {'value': None, 'evidence_ids': []} for key in payload['requested_fields']}
         date_sources = [s['id'] for s in sources if '진단 연월일' in (s['text'] + s['label'])]
         opinion = next(s for s in sources if '진단일로부터 약 8주' in s['text'])
-        result['diagnosis_date'] = {'value': '2026-04-16', 'evidence_ids': date_sources}
-        result['treatment_opinion'] = {'value': ' '.join(opinion['text'].split()), 'evidence_ids': [opinion['id']]}
+        if 'diagnosis_date' in result:
+            result['diagnosis_date'] = {'value': '2026-12-10', 'evidence_ids': date_sources}
+        if 'treatment_opinion' in result:
+            result['treatment_opinion'] = {'value': ' '.join(opinion['text'].split()), 'evidence_ids': [opinion['id']]}
         for key, label in [('admission_date', '입원일'), ('discharge_date', '퇴원일')]:
-            result[key]['evidence_ids'] = [s['id'] for s in sources if label in s['text']]
+            if key in result:
+                result[key]['evidence_ids'] = [s['id'] for s in sources if label in s['text']]
         return json.dumps(result, ensure_ascii=False)
 
     extraction = ex.extract_application(path, 'postponement.illness', client=client)
@@ -85,7 +88,7 @@ def test_medical_pdf_period_uses_split_date_cells_and_ignores_blank_hospital_dat
     assert extraction['fields']['discharge_date']['status'] == 'missing'
     period = suggest_period({'application_type': 'postponement.illness',
                              'analysis_state': 'completed', 'extraction': extraction})
-    assert (period['start_date'], period['end_date']) == ('2026-04-16', '2026-06-10')
+    assert (period['start_date'], period['end_date']) == ('2026-12-10', '2027-02-03')
     for endpoint in period['date_evidence'].values():
         quotes = [proof['quote'] for proof in endpoint['evidence']]
         assert any('진단 연월일' in text for text in quotes)
@@ -197,6 +200,6 @@ def test_compact_full_page_has_no_missing_sources():
         assert {s['id'] for s in requests[0]['sources']} == {s['id'] for s in result['pdf']['pages'][0]['sources']}
         assert 'issued_on' not in requests[0]['requested_fields']
         if kind == 'postponement.illness':
-            assert result['fields']['issued_on']['value'] == '2026-04-16'
+            assert result['fields']['issued_on']['value'] == '2026-12-10'
         else:
             assert 'issued_on' not in result['fields']

@@ -11,7 +11,7 @@ export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 export const CLASSIFIER_BASE = import.meta.env.VITE_CLASSIFIER_API_BASE_URL ?? '/classifier-api'
 export type Fact = { value: string | boolean | number | null; source: string }
 export type Proof = { quote?: string; page?: number; source?: string; bbox?: [number, number, number, number] | null }
-export type ExtractedField = { value: string | boolean | number | null; status: string; evidence: Proof[]; errors: string[] }
+export type ExtractedField = { value: string | string[] | boolean | number | null; status: string; evidence: Proof[]; errors: string[] }
 export type Extraction = { application_type: string; fields: Record<string, ExtractedField>; status?: string; pdf?: { pages: { number: number; width: number; height: number }[] } }
 export type ReviewItem = { id: string; label: string; fields: string[]; description?: string; person_fields?: string[]; context_fields?: string[] }
 export type Citation = { table: number; page: number; item: string; provision: string; page_text: string; source_url: string }
@@ -90,6 +90,7 @@ export function formatApprovalTime(value?: string | null): string {
 }
 export function fieldValue(submission: Submission, key: string): string {
   const value = submission.extraction.fields[key]?.value
+  if (Array.isArray(value)) return value.length ? value.join(', ') : '—'
   return value == null ? '—' : typeof value === 'boolean' ? value ? '예' : '아니오' : String(value)
 }
 export async function loadSubmissionData(signal?: AbortSignal): Promise<{ submissions: SubmissionSummary[]; postponements: Postponement[] }> {

@@ -24,6 +24,7 @@ SYSTEM = '''신청 문서에서 요청한 항목만 추출한다. 승인/반려�
 각 필드를 {"value": 값, "evidence_ids": ["제공된 source id"]}로 JSON 출력한다. 근거 문장을 다시 쓰지 않는다.
 미기재는 null과 빈 evidence_ids이며 false가 아니다. boolean은 실제 명시적 부정만 false다.
 날짜는 연월일이 모두 있을 때만 YYYY-MM-DD로 정규화한다. 일자를 보충하지 않는다.
+dates 형식은 해당 항목에 명시된 모든 날짜를 배열로 반환한다. 복수 시험일은 상충이 아니며, 미기재는 null이다.
 부분 날짜나 상충한 정보는 null로 하고 원문 근거를 모두 남긴다.
 승선일은 onboard_start, 하선일은 onboard_end다. 재학중과 미귀국도 명시된 상태다.
 요청된 대상자 정보만 추출한다. 계산하거나 사실을 추측하지 않는다.
@@ -55,7 +56,8 @@ def selected_fields(application_type):
     rules = load_json(BASE / 'verification_rules.json')
     entry = rules['types'][application_type]
     needed = (rule_fields(entry.get('common', rules['common'])) | rule_fields(entry['checks'])
-              | rule_fields(entry.get('review_items', [])) | rule_fields(entry.get('period', {})))
+              | rule_fields(entry.get('review_items', [])) | rule_fields(entry.get('period', {}))
+              | rule_fields(entry.get('comparison_checks', [])))
     needed = extraction_dependencies(needed, common)
     unknown = needed - common['fields'].keys()
     if unknown:
@@ -95,7 +97,10 @@ def ask_qwen(messages):
     requested = json.loads(messages[-1]['content'])['requested_fields']
     body['options']['num_predict'] = min(4096, max(1024, len(requested)*128))
     body['format'] = {'type': 'object', 'properties': {
-        key: {'type': 'object', 'properties': {'value': {'type': [{'string': 'string', 'date': 'string', 'number': 'number', 'boolean': 'boolean'}[spec['type']], 'null']},
+        key: {'type': 'object', 'properties': {'value': (
+              {'type': ['array', 'null'], 'items': {'type': 'string'}, 'minItems': 1}
+              if spec['type'] == 'dates' else
+              {'type': [{'string': 'string', 'date': 'string', 'number': 'number', 'boolean': 'boolean'}[spec['type']], 'null']}),
               'evidence_ids': {'type': 'array', 'items': {'type': 'string'}}},
               'required': ['value', 'evidence_ids'], 'additionalProperties': False}
         for key, spec in requested.items()}, 'required': list(requested), 'additionalProperties': False}
@@ -118,9 +123,20 @@ def ask_qwen(messages):
         raise ModelError('잘못된 Ollama 응답입니다.') from exc
 
 
+def date_list(value):
+    """Canonical explicit dates; accept legacy scalar values without inventing dates."""
+    values = [value] if isinstance(value, str) else value
+    if not isinstance(values, list) or not values or not all(type(item) is str for item in values):
+        raise ValueError('날짜 또는 비어 있지 않은 날짜 목록이 필요합니다.')
+    for item in values:
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', item) or date.fromisoformat(item).isoformat() != item:
+            raise ValueError('정확한 YYYY-MM-DD 날짜가 필요합니다.')
+    return sorted(set(values))
+
+
 def blank_date_form(quotes, spec):
     """Recognize an unfilled year/month/day form, not a partial or relative date."""
-    if spec.get('type') != 'date' or not quotes:
+    if spec.get('type') not in ('date', 'dates') or not quotes:
         return False
     label = compact(spec.get('label', ''))
     blank_found = False
@@ -161,6 +177,8 @@ def validate_field(item, spec, page, document_id):
         if value is not None:
             kind = spec['type']
             valid = ((kind in ('string', 'date') and type(value) is str and bool(value.strip())) or
+                     (kind == 'dates' and (type(value) is str or
+                       (type(value) is list and bool(value) and all(type(v) is str for v in value)))) or
                      (kind == 'boolean' and type(value) is bool) or
                      (kind == 'number' and type(value) in (int, float) and math.isfinite(value)))
             if not valid:
@@ -169,12 +187,12 @@ def validate_field(item, spec, page, document_id):
                 errors.append('missing_evidence')
             if spec.get('literal') and isinstance(value, str) and not any(compact(value) in compact(q) for q in quotes):
                 errors.append('value_not_in_evidence')
-            if kind == 'date' and type(value) is str:
+            if kind in ('date', 'dates') and valid:
                 try:
-                    parsed = date.fromisoformat(value)
-                    if parsed.isoformat() != value:
-                        raise ValueError()
-                    if not any(value == value_in_source for q in quotes for value_in_source,_ in dates(q)):
+                    date_values = date_list(value)
+                    if kind == 'dates': value = date_values
+                    supported = {day for q in quotes for day, _ in dates(q)}
+                    if any(day not in supported for day in date_values):
                         errors.append('date_not_supported')
                 except ValueError:
                     errors.append('invalid_date')
@@ -202,6 +220,10 @@ def resolve_field(item, spec, page, document_id, allowed):
     if spec['type'] == 'date' and isinstance(value, str):
         parsed = dates(value)
         if len(parsed) == 1: value = parsed[0][0]
+    elif spec['type'] == 'dates' and value is not None:
+        values = [value] if isinstance(value, str) else value
+        if isinstance(values, list):
+            value = [parsed[0][0] if isinstance(v, str) and len(parsed := dates(v)) == 1 else v for v in values]
     result = validate_field({'value': value, 'evidence': [s['text'] for s in selected]}, spec, page, document_id)
     for proof, source in zip(result['evidence'], selected):
         proof.update(source_id=source['id'], bbox=source.get('bbox'), table=source.get('table'),
@@ -408,8 +430,13 @@ def extract_application(path, application_type, *, applicant_name=None, client=a
                 candidates.append({'value': item['value'], 'evidence': item['evidence']})
         errors = sorted({e for item in items for e in item['errors']})
         evidence = [e for item in items for e in item['evidence']]
-        value = candidates[0]['value'] if len(candidates) == 1 and not errors else None
-        status = ('invalid' if errors else 'conflicting' if len(candidates) > 1 else
+        multiple_dates = fields[key]['type'] == 'dates'
+        unresolved_dates = multiple_dates and any(item['status'] == 'unresolved' for item in items)
+        if multiple_dates and candidates and not errors and not unresolved_dates:
+            value = sorted({day for candidate in candidates for day in date_list(candidate['value'])})
+        else:
+            value = candidates[0]['value'] if len(candidates) == 1 and not errors and not unresolved_dates else None
+        status = ('invalid' if errors else 'unresolved' if unresolved_dates else 'conflicting' if len(candidates) > 1 and not multiple_dates else
                   'explicit_negative' if value is False else 'observed' if value is not None else
                   'unresolved' if any(item['status'] == 'unresolved' for item in items) else 'missing')
         merged[key] = {'value': value, 'status': status, 'evidence': evidence,

@@ -3,18 +3,37 @@
   "application_type": "postponement.illness",
   "applicant_name": "홍길동",
   "filename": "홍길동.pdf",
-  "document_sha256": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+  "document_sha256": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
   "provenance": {
-    "source": "current_classifier_submission",
-    "extraction_specification_version": "0.3.0",
-    "analysis_completed_at": "2026-12-10T04:50:02.642393+00:00",
-    "submitted_at": "2026-12-10T04:48:51.061012+00:00"
+    "source": "classifier_upload_api_real_qwen",
+    "model": "qwen3:4b-instruct",
+    "specification_version": "0.4.0",
+    "submitted_at": "2026-12-10T04:48:51.061012+00:00",
+    "source_upload_submitted_at": "2026-12-11T06:29:36.649099+00:00",
+    "analysis_completed_at": "2026-12-11T06:30:54.129442+00:00",
+    "elapsed_seconds": 78.48,
+    "model_calls": 1,
+    "source_submission_id": "qwen_49e1fdfd2bf34b3b8b00319df68ab13c",
+    "replaces_document_sha256": [
+      "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42"
+    ],
+    "demo_comparison": {
+      "training_start": "2027-01-11",
+      "training_end": "2027-01-13",
+      "overlaps": true,
+      "source": "Current training-overlap API checked on prepared debug and demo DB copies after date-comparison update"
+    },
+    "initial_upload_comparison": {
+      "training_start": "2027-01-11",
+      "training_end": "2027-01-13",
+      "overlaps": false
+    }
   },
   "extraction": {
     "schema_version": 1,
     "application_type": "postponement.illness",
-    "specification_version": "0.3.0",
-    "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+    "specification_version": "0.4.0",
+    "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
     "status": "needs_review",
     "fields": {
       "certificate_registration_number": {
@@ -22,7 +41,7 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "등록번호\n2026-000184",
             "bbox": [
@@ -42,7 +61,7 @@
             "value": "2026-000184",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "등록번호\n2026-000184",
                 "bbox": [
@@ -62,13 +81,13 @@
         "errors": []
       },
       "certificate_serial_number": {
-        "value": "D-2026-0416-003",
+        "value": "D-2026-1210-003",
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "연 번 호\nD-2026-0416-003",
+            "quote": "연 번 호\nD-2026-1210-003",
             "bbox": [
               59.2,
               138.209,
@@ -83,12 +102,12 @@
         ],
         "candidates": [
           {
-            "value": "D-2026-0416-003",
+            "value": "D-2026-1210-003",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "연 번 호\nD-2026-0416-003",
+                "quote": "연 번 호\nD-2026-1210-003",
                 "bbox": [
                   59.2,
                   138.209,
@@ -106,13 +125,13 @@
         "errors": []
       },
       "onset_date": {
-        "value": "2026-04-16",
+        "value": "2026-12-10",
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "2026 년 4 월 16 일",
+            "quote": "2026 년 12 월 10 일",
             "bbox": [
               175.0,
               285.767,
@@ -127,12 +146,12 @@
         ],
         "candidates": [
           {
-            "value": "2026-04-16",
+            "value": "2026-12-10",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "2026 년 4 월 16 일",
+                "quote": "2026 년 12 월 10 일",
                 "bbox": [
                   175.0,
                   285.767,
@@ -154,14 +173,14 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
             "bbox": [
-              59.2,
-              473.122,
-              535.2,
-              611.451
+              135.60434,
+              524.107212907,
+              312.0,
+              543.75
             ],
             "table": 0,
             "row": 11,
@@ -174,9 +193,9 @@
             "value": "비 호 정형외과의원",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
                 "bbox": [
                   59.2,
                   473.122,
@@ -198,14 +217,14 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
             "bbox": [
-              59.2,
-              473.122,
-              535.2,
-              611.451
+              263.21518,
+              590.274900907,
+              346.0,
+              610.75
             ],
             "table": 0,
             "row": 11,
@@ -218,9 +237,9 @@
             "value": "한의사",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
                 "bbox": [
                   59.2,
                   473.122,
@@ -242,14 +261,14 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
             "bbox": [
-              59.2,
-              473.122,
-              535.2,
-              611.451
+              415.412695,
+              567.619659907,
+              533.273155,
+              587.5
             ],
             "table": 0,
             "row": 11,
@@ -262,9 +281,9 @@
             "value": "제 1 2 3 4 5 6 호",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
                 "bbox": [
                   59.2,
                   473.122,
@@ -286,14 +305,14 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
             "bbox": [
-              59.2,
-              473.122,
-              535.2,
-              611.451
+              250.50207,
+              567.619659907,
+              293.403155,
+              588.0
             ],
             "table": 0,
             "row": 11,
@@ -306,9 +325,9 @@
             "value": "의사",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
                 "bbox": [
                   59.2,
                   473.122,
@@ -330,7 +349,7 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "진 단 서",
             "bbox": [
@@ -350,7 +369,7 @@
             "value": "진단서",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "진 단 서",
                 "bbox": [
@@ -374,7 +393,7 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "홍길동",
             "bbox": [
@@ -394,7 +413,7 @@
             "value": "홍길동",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "홍길동",
                 "bbox": [
@@ -425,7 +444,7 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "(주 질병ㆍ부상) 우측 무릎 염좌\n(부 질병ㆍ부상)",
             "bbox": [
@@ -440,7 +459,7 @@
             "source_id": "p1s10"
           },
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "질병분류기호\nS82",
             "bbox": [
@@ -460,7 +479,7 @@
             "value": "우측 무릎 염좌",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "(주 질병ㆍ부상) 우측 무릎 염좌\n(부 질병ㆍ부상)",
                 "bbox": [
@@ -475,7 +494,7 @@
                 "source_id": "p1s10"
               },
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "질병분류기호\nS82",
                 "bbox": [
@@ -496,10 +515,10 @@
       },
       "admission_date": {
         "value": null,
-        "status": "unresolved",
+        "status": "missing",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "입원일: 년 월 일부터",
             "bbox": [
@@ -519,10 +538,10 @@
       },
       "discharge_date": {
         "value": null,
-        "status": "unresolved",
+        "status": "missing",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "퇴원일: 년 월 일",
             "bbox": [
@@ -545,7 +564,7 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "010203-3020105",
             "bbox": [
@@ -565,7 +584,7 @@
             "value": "010203-3020105",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "010203-3020105",
                 "bbox": [
@@ -585,11 +604,11 @@
         "errors": []
       },
       "diagnosis_date": {
-        "value": "2026-04-16",
+        "value": "2026-12-10",
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "진단 연월일",
             "bbox": [
@@ -604,9 +623,9 @@
             "source_id": "p1s14"
           },
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
-            "quote": "2026 년 4월 16일",
+            "quote": "2026 년 12월 10일",
             "bbox": [
               418.2,
               285.767,
@@ -621,10 +640,10 @@
         ],
         "candidates": [
           {
-            "value": "2026-04-16",
+            "value": "2026-12-10",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "진단 연월일",
                 "bbox": [
@@ -639,9 +658,9 @@
                 "source_id": "p1s14"
               },
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
-                "quote": "2026 년 4월 16일",
+                "quote": "2026 년 12월 10일",
                 "bbox": [
                   418.2,
                   285.767,
@@ -663,7 +682,7 @@
         "status": "observed",
         "evidence": [
           {
-            "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
             "page": 1,
             "quote": "경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정\n또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하\n제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활\n물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로\n사료됩니다.",
             "bbox": [
@@ -683,7 +702,7 @@
             "value": "경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정 또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하 제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활 물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.",
             "evidence": [
               {
-                "document_id": "2bec11f80d7f3f360b3adc7f742b9ea8ab38a3e30a9af64ed44fb32744796b42",
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
                 "page": 1,
                 "quote": "경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정\n또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하\n제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활\n물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로\n사료됩니다.",
                 "bbox": [
@@ -708,16 +727,94 @@
         "evidence": [],
         "candidates": [],
         "errors": []
+      },
+      "treatment_start": {
+        "value": null,
+        "status": "missing",
+        "evidence": [],
+        "candidates": [],
+        "errors": []
+      },
+      "treatment_end": {
+        "value": null,
+        "status": "missing",
+        "evidence": [],
+        "candidates": [],
+        "errors": []
+      },
+      "issued_on": {
+        "value": "2026-12-10",
+        "status": "observed",
+        "evidence": [
+          {
+            "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
+            "page": 1,
+            "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+            "bbox": [
+              59.2,
+              473.122,
+              535.2,
+              611.451
+            ],
+            "table": 0,
+            "row": 11,
+            "column": 1,
+            "source_id": "p1s25"
+          }
+        ],
+        "candidates": [
+          {
+            "value": "2026-12-10",
+            "evidence": [
+              {
+                "document_id": "bc355962415c67d0b4bd75397665663f850e528860af9c76154fa651c6ad51dd",
+                "page": 1,
+                "quote": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+                "bbox": [
+                  59.2,
+                  473.122,
+                  535.2,
+                  611.451
+                ],
+                "table": 0,
+                "row": 11,
+                "column": 1,
+                "source_id": "p1s25"
+              }
+            ]
+          }
+        ],
+        "errors": []
+      },
+      "surgery_date": {
+        "value": null,
+        "status": "missing",
+        "evidence": [],
+        "candidates": [],
+        "errors": []
+      },
+      "injury_date": {
+        "value": null,
+        "status": "missing",
+        "evidence": [],
+        "candidates": [],
+        "errors": []
       }
     },
     "missing_fields": [
       "subject_birth_date",
-      "secondary_diagnosis"
+      "admission_date",
+      "discharge_date",
+      "secondary_diagnosis",
+      "treatment_start",
+      "treatment_end",
+      "surgery_date",
+      "injury_date"
     ],
     "eligibility_decision": null,
     "pdf": {
       "schema_version": 1,
-      "source_file": "홍길동.pdf",
+      "source_file": "qwen_49e1fdfd2bf34b3b8b00319df68ab13c.pdf",
       "status": "extracted",
       "table_strategy": "lines",
       "coordinate_system": "PDF points; top-left origin; bbox=[x0, top, x1, bottom]",
@@ -728,7 +825,7 @@
           "width": 595.0,
           "height": 841.0,
           "status": "extracted",
-          "text": "■ 의료법 시행규칙 [별지 제5호의2서식] <개정 2019. 9. 27.>\n진 단 서\n등록번호\n2026-000184\n연 번 호\nD-2026-0416-003\n환자의\n환자의 성명 홍길동 010203-3020105\n주민등록번호\n환자의 주소 서울특별시 성북구 안암동2가 94-17\n(전화번호: 0 1 0 - 1 2 3 4 -1 2 3 4 )\n질병분류기호\n병 명 (주 질병ㆍ부상) 우측 무릎 염좌\n[ ] 임상적 추정 S82\n[√ ] 최 종 진 단 (부 질병ㆍ부상)\n발병 연월일 2026 년 4 월 16 일 진단 연월일 2026 년 4월 16일\n경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정\n또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하\n치료 내용 및 향후\n제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활\n치료에 대한 소견 물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로\n사료됩니다.\n입원ㆍ퇴원 연월일 입원일: 년 월 일부터 퇴원일: 년 월 일\n용 도 예비군 훈련 연기 신청용\n비 고\n상기 소견은 진단일 현재 기준이며, 증상 경과에 따라 변동될 수 있음\n「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)\n작 성 방 법\n1. 환자의 인적사항은 진찰한 의사, 치과의사 또는 한의사가 주민등록증, 기간 만료 전 여권, 운전면허증, 공무원증, 국립ㆍ공립대학 학생증, 군무\n원증, 건강보험증, 외국인등록증 등 국가공인 신분증(환자가 미성년자인 경우에는 주민등록등본ㆍ초본, 학생증 등으로 대체 가능합니다)과 대조\n하여 확인하고 서명 또는 날인합니다.\n2. \"병명\"란에는 \"임상적 추정\"과 \"최종진단\" 중 택일하여 [ ]에 √ 표시를 하고, 질병명은 한글로 적되 영어로 적을 경우에는 한글을 함께\n적으며, 질병분류기호도 함께 적습니다.\n210mm×297mm[백상지 80g/㎡]",
+          "text": "■ 의료법 시행규칙 [별지 제5호의2서식] <개정 2019. 9. 27.>\n진 단 서\n등록번호\n2026-000184\n연 번 호\nD-2026-1210-003\n환자의\n환자의 성명 홍길동 010203-3020105\n주민등록번호\n환자의 주소 서울특별시 성북구 안암동2가 94-17\n(전화번호: 0 1 0 - 1 2 3 4 -1 2 3 4 )\n질병분류기호\n병 명 (주 질병ㆍ부상) 우측 무릎 염좌\n[ ] 임상적 추정 S82\n[√ ] 최 종 진 단 (부 질병ㆍ부상)\n발병 연월일 2026 년 12 월 10 일 진단 연월일 2026 년 12월 10일\n경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정\n또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하\n치료 내용 및 향후\n제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활\n치료에 대한 소견 물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로\n사료됩니다.\n입원ㆍ퇴원 연월일 입원일: 년 월 일부터 퇴원일: 년 월 일\n용 도 예비군 훈련 연기 신청용\n비 고\n상기 소견은 진단일 현재 기준이며, 증상 경과에 따라 변동될 수 있음\n「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)\n작 성 방 법\n1. 환자의 인적사항은 진찰한 의사, 치과의사 또는 한의사가 주민등록증, 기간 만료 전 여권, 운전면허증, 공무원증, 국립ㆍ공립대학 학생증, 군무\n원증, 건강보험증, 외국인등록증 등 국가공인 신분증(환자가 미성년자인 경우에는 주민등록등본ㆍ초본, 학생증 등으로 대체 가능합니다)과 대조\n하여 확인하고 서명 또는 날인합니다.\n2. \"병명\"란에는 \"임상적 추정\"과 \"최종진단\" 중 택일하여 [ ]에 √ 표시를 하고, 질병명은 한글로 적되 영어로 적을 경우에는 한글을 함께\n적으며, 질병분류기호도 함께 적습니다.\n210mm×297mm[백상지 80g/㎡]",
           "words": [
             {
               "text": "■",
@@ -884,7 +981,7 @@
               ]
             },
             {
-              "text": "D-2026-0416-003",
+              "text": "D-2026-1210-003",
               "bbox": [
                 106.0,
                 146.75,
@@ -1352,9 +1449,9 @@
               ]
             },
             {
-              "text": "4",
+              "text": "12",
               "bbox": [
-                261.51,
+                256.0,
                 296.5,
                 267.02,
                 306.5
@@ -1370,7 +1467,7 @@
               ]
             },
             {
-              "text": "16",
+              "text": "10",
               "bbox": [
                 283.0,
                 296.5,
@@ -1424,16 +1521,16 @@
               ]
             },
             {
-              "text": "4월",
+              "text": "12월",
               "bbox": [
-                480.459,
+                474.949,
                 296.5,
                 496.576,
                 306.5
               ]
             },
             {
-              "text": "16일",
+              "text": "10일",
               "bbox": [
                 498.0,
                 296.5,
@@ -2324,9 +2421,9 @@
               ]
             },
             {
-              "text": "4",
+              "text": "12",
               "bbox": [
-                471.51,
+                466.0,
                 507.5,
                 477.02,
                 517.5
@@ -2342,7 +2439,7 @@
               ]
             },
             {
-              "text": "16",
+              "text": "10",
               "bbox": [
                 498.0,
                 507.5,
@@ -3247,7 +3344,7 @@
                 ],
                 [
                   {
-                    "text": "연 번 호\nD-2026-0416-003",
+                    "text": "연 번 호\nD-2026-1210-003",
                     "bbox": [
                       59.488,
                       138.209,
@@ -3312,7 +3409,7 @@
                 ],
                 [
                   {
-                    "text": "2026 년 4 월 16 일",
+                    "text": "2026 년 12 월 10 일",
                     "bbox": [
                       174.986,
                       285.767,
@@ -3353,8 +3450,8 @@
             },
             {
               "id": "p1s2",
-              "text": "연 번 호\nD-2026-0416-003",
-              "normalized_text": "연 번 호 D-2026-0416-003",
+              "text": "연 번 호\nD-2026-1210-003",
+              "normalized_text": "연 번 호 D-2026-1210-003",
               "bbox": [
                 59.2,
                 138.209,
@@ -3540,8 +3637,8 @@
             },
             {
               "id": "p1s13",
-              "text": "2026 년 4 월 16 일",
-              "normalized_text": "2026-04-16 일",
+              "text": "2026 년 12 월 10 일",
+              "normalized_text": "2026-12-10 일",
               "bbox": [
                 175.0,
                 285.767,
@@ -3569,13 +3666,13 @@
               "table": 0,
               "row": 6,
               "column": 3,
-              "label": "2026 년 4 월 16 일",
+              "label": "2026 년 12 월 10 일",
               "font_size": 11.027947999999924
             },
             {
               "id": "p1s15",
-              "text": "2026 년 4월 16일",
-              "normalized_text": "2026-04-16일",
+              "text": "2026 년 12월 10일",
+              "normalized_text": "2026-12-10일",
               "bbox": [
                 418.2,
                 285.767,
@@ -3744,8 +3841,8 @@
             },
             {
               "id": "p1s25",
-              "text": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 4 월 16 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
-              "normalized_text": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다. 2026-04-16 일 의료기관 명칭: 비 호 정형외과의원 주소: 광주광역시 일곡동 [√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호 성 명: 한의사 (서명 또는 인)",
+              "text": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다.\n2026 년 12 월 10 일\n의료기관 명칭: 비 호 정형외과의원\n주소: 광주광역시 일곡동\n[√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호\n성 명: 한의사 (서명 또는 인)",
+              "normalized_text": "「의료법」 제17조 및 같은 법 시행규칙 제9조제1항에 따라 위와 같이 진단합니다. 2026-12-10 일 의료기관 명칭: 비 호 정형외과의원 주소: 광주광역시 일곡동 [√ ]의사 [ ]치과의사 [ ]한의사 면허번호 제 1 2 3 4 5 6 호 성 명: 한의사 (서명 또는 인)",
               "bbox": [
                 59.2,
                 473.122,
@@ -3850,7 +3947,9 @@
           "patient_resident_number",
           "diagnosis_date",
           "treatment_opinion",
-          "secondary_diagnosis"
+          "secondary_diagnosis",
+          "treatment_start",
+          "treatment_end"
         ],
         "source_ids": [
           "p1s1",
@@ -3885,7 +3984,7 @@
           "p1s30"
         ],
         "attempt": 1,
-        "response": "{\n  \"admission_date\": {\n    \"evidence_ids\": [\n      \"p1s19\"\n    ],\n    \"value\": null\n  },\n  \"diagnosis\": {\n    \"evidence_ids\": [\n      \"p1s10\",\n      \"p1s11\"\n    ],\n    \"value\": \"우측 무릎 염좌\"\n  },\n  \"diagnosis_date\": {\n    \"evidence_ids\": [\n      \"p1s14\",\n      \"p1s15\"\n    ],\n    \"value\": \"2026-04-16\"\n  },\n  \"discharge_date\": {\n    \"evidence_ids\": [\n      \"p1s20\"\n    ],\n    \"value\": null\n  },\n  \"patient_resident_number\": {\n    \"evidence_ids\": [\n      \"p1s6\"\n    ],\n    \"value\": \"010203-3020105\"\n  },\n  \"secondary_diagnosis\": {\n    \"evidence_ids\": [],\n    \"value\": null\n  },\n  \"subject_birth_date\": {\n    \"evidence_ids\": [],\n    \"value\": null\n  },\n  \"subject_name\": {\n    \"evidence_ids\": [\n      \"p1s4\"\n    ],\n    \"value\": \"홍길동\"\n  },\n  \"treatment_opinion\": {\n    \"evidence_ids\": [\n      \"p1s17\"\n    ],\n    \"value\": \"경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정 또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하 제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활 물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.\"\n  }\n}"
+        "response": "{\n  \"admission_date\": {\n    \"evidence_ids\": [\n      \"p1s19\"\n    ],\n    \"value\": null\n  },\n  \"diagnosis\": {\n    \"evidence_ids\": [\n      \"p1s10\",\n      \"p1s11\"\n    ],\n    \"value\": \"우측 무릎 염좌\"\n  },\n  \"diagnosis_date\": {\n    \"evidence_ids\": [\n      \"p1s14\",\n      \"p1s15\"\n    ],\n    \"value\": \"2026-12-10\"\n  },\n  \"discharge_date\": {\n    \"evidence_ids\": [\n      \"p1s20\"\n    ],\n    \"value\": null\n  },\n  \"patient_resident_number\": {\n    \"evidence_ids\": [\n      \"p1s6\"\n    ],\n    \"value\": \"010203-3020105\"\n  },\n  \"secondary_diagnosis\": {\n    \"evidence_ids\": [],\n    \"value\": null\n  },\n  \"subject_birth_date\": {\n    \"evidence_ids\": [],\n    \"value\": null\n  },\n  \"subject_name\": {\n    \"evidence_ids\": [\n      \"p1s4\"\n    ],\n    \"value\": \"홍길동\"\n  },\n  \"treatment_end\": {\n    \"evidence_ids\": [],\n    \"value\": null\n  },\n  \"treatment_opinion\": {\n    \"evidence_ids\": [\n      \"p1s17\"\n    ],\n    \"value\": \"경골 근위부 미세 골절로 전위가 심하지 않아 수술 없이 도수 정복 및 석고 고정 또는 보조기 착용 등 보존적 치료를 시행하였습니다. 약 6주간 고정 및 체중 부하 제한이 필요하며, 정기적 X-ray로 골유합을 확인할 예정입니다. 고정 제거 후 재활 물리치료가 필요하며, 진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.\"\n  },\n  \"treatment_start\": {\n    \"evidence_ids\": [],\n    \"value\": null\n  }\n}"
       }
     ],
     "consistency_issues": [

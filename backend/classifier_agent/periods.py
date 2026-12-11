@@ -35,12 +35,6 @@ class PeriodCandidate:
     date_evidence: dict
 
 
-def _date(value):
-    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
-        raise ValueError('정확한 연월일이 필요합니다.')
-    return date.fromisoformat(value)
-
-
 def _submitted_on(item):
     try:
         value = datetime.fromisoformat(item['created_at'].replace('Z', '+00:00'))
@@ -86,8 +80,9 @@ class PeriodEvidence:
         return {'value': value.isoformat(), 'basis': basis,
                 'evidence': _unique(proof), 'fields': fields}
 
-    def direct_endpoint(self, value, field):
-        return self.endpoint(value, f'{self.label(field)}: 문서에 기재된 날짜 {value}', [field])
+    def direct_endpoint(self, value, field, select=None):
+        selection = {'min': '가장 이른 날짜', 'max': '마지막 날짜'}.get(select, '날짜')
+        return self.endpoint(value, f'{self.label(field)}: 문서에 기재된 {selection} {value}', [field])
 
     def read(self, field):
         if not field:
@@ -103,9 +98,9 @@ class PeriodEvidence:
             raise ValueError(f'{self.label(field)}의 원문 근거 또는 상충 값을 확인하세요.')
         return value if state == 'pass' else None
 
-    def day(self, field):
+    def day(self, field, select=None):
         value = self.read(field)
-        return _date(value) if value is not None else None
+        return Evaluation.date_endpoint(value, select) if value is not None else None
 
     def submitted(self):
         value = _submitted_on(self.item)
@@ -204,10 +199,11 @@ class PeriodEvidence:
         if op == 'manual':
             return None
         if op == 'range':
-            start, end = self.day(rule.get('start_field')), self.day(rule.get('end_field'))
+            start = self.day(rule.get('start_field'), rule.get('start_select'))
+            end = self.day(rule.get('end_field'), rule.get('end_select'))
             date_evidence = {
-                'start_date': self.direct_endpoint(start, rule.get('start_field')),
-                'end_date': self.direct_endpoint(end, rule.get('end_field')),
+                'start_date': self.direct_endpoint(start, rule.get('start_field'), rule.get('start_select')),
+                'end_date': self.direct_endpoint(end, rule.get('end_field'), rule.get('end_select')),
             }
         elif op == 'window':
             day = self.day(rule['field'])
@@ -226,13 +222,20 @@ class PeriodEvidence:
             start, end, date_evidence = self.duration(rule)
         else:
             raise ValueError('지원하지 않는 기간 규칙입니다.')
-        if rule.get('start_source') == 'submitted':
+        label = rule['label']
+        source = rule.get('start_source')
+        if source == 'submitted' or (source == 'submitted_if_missing' and start is None):
             start = self.submitted()
+            basis = f'문서 제출 시각을 한국시간으로 환산한 접수일 {start}'
+            if source == 'submitted_if_missing':
+                basis = f'{self.label(rule.get("start_field"))} 미기재: {rule.get("start_source_label", "신청일")}(한국시간) {start} 적용'
+                if start is not None:
+                    label = rule.get('start_fallback_label', label)
             date_evidence['start_date'] = self.endpoint(
-                start, f'문서 제출 시각을 한국시간으로 환산한 접수일 {start}', ['created_at'])
+                start, basis, ['created_at'])
         if start is not None and end is not None and end < start:
             raise ValueError('종료일이 시작일보다 빠릅니다. 제출 시점과 문서 기간을 확인하세요.')
-        return PeriodCandidate(start, end, rule['label'], date_evidence) if start or end else None
+        return PeriodCandidate(start, end, label, date_evidence) if start or end else None
 
 
 def suggest_period(item):
@@ -286,8 +289,11 @@ def suggest_period(item):
                     'evidence': _unique(entry for endpoint in endpoints for entry in endpoint['evidence']),
                     'fields': _unique(field for endpoint in endpoints for field in endpoint['fields']),
                 }
-    if not result['start_date']:
-        result['warnings'].append('시작일을 확정할 근거가 없습니다. 담당자가 확인하여 입력하세요.')
-    if not result['end_date']:
-        result['warnings'].append('종료일을 확정할 근거가 없습니다. 담당자가 확인하여 입력하세요.')
+    for key, label in (('start_date', '시작일'), ('end_date', '종료일')):
+        if result[key]:
+            continue
+        message = spec.get('missing_messages', {}).get(key)
+        result['warnings'].append(message or f'{label}을 확정할 근거가 없습니다. 담당자가 확인하여 입력하세요.')
+        if message:
+            result['date_evidence'][key]['basis'] = message
     return result

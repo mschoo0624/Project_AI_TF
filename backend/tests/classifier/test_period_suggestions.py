@@ -295,17 +295,90 @@ def test_long_illness_missing_receipt_date_does_not_use_today():
 
 def test_exam_uses_document_registration_not_submission_day():
     item = submission('postponement.exam', {
-        'registration_date': '2026-04-01', 'exam_date': '2026-05-10',
+        'registration_date': '2026-04-01', 'exam_date': ['2026-05-12', '2026-05-13'],
+        'issued_on': '2026-04-30',
     }, created_at='2026-04-20T00:00:00Z')
     result = suggest_period(item)
 
-    assert (result['start_date'], result['end_date']) == ('2026-04-01', '2026-05-10')
+    assert (result['start_date'], result['end_date']) == ('2026-04-01', '2026-05-13')
     assert result['status'] == 'suggested'
+    assert '응시원서 접수일부터 시험 완료일까지' in result['basis']
+    assert result['provision'] == '제24조 및 별표 7 제5호: 각종 시험응시'
+    assert not any('응시원서 접수일 확인 필요' in message for message in result['warnings'])
     for key, field in [('start_date', 'registration_date'), ('end_date', 'exam_date')]:
         endpoint = result['date_evidence'][key]
         assert endpoint['value'] == result[key]
         assert endpoint['fields'] == [field]
         assert endpoint['evidence'] == item['extraction']['fields'][field]['evidence']
+
+
+def test_exam_missing_registration_uses_korean_application_day_without_changing_extraction():
+    item = submission('postponement.exam', {
+        'exam_date': ['2027-01-13', '2027-01-12'], 'exam_stage': '제2차',
+        'issued_on': '2026-12-10',
+    }, created_at='2026-12-10T16:00:00Z', context={
+        'training_start': {'value': '2027-01-11', 'source': 'synthetic training'},
+        'training_end': {'value': '2027-01-13', 'source': 'synthetic training'},
+    })
+    before = deepcopy(item)
+    result = suggest_period(item)
+    assert (result['start_date'], result['end_date'], result['status']) == ('2026-12-11', '2027-01-13', 'suggested')
+    start = result['date_evidence']['start_date']
+    assert start['value'] == '2026-12-11' and start['evidence'] == [] and start['fields'] == ['created_at']
+    assert '접수일 미기재' in start['basis'] and '연기 신청일(한국시간) 2026-12-11 적용' in start['basis']
+    assert '초깃값' in result['basis']
+    assert any(source['field'] == 'created_at' and source['evidence'] == [] for source in result['sources'])
+    assert any('합격 발표 대기' in message for message in result['warnings'])
+    assert any('최초 훈련 부과일 기준 6개월' in message for message in result['warnings'])
+    assert any('통산 연기 횟수' in message for message in result['warnings'])
+    assert result['date_evidence']['end_date']['fields'] == ['exam_date']
+    assert '마지막 날짜' in result['date_evidence']['end_date']['basis']
+    assert result['date_evidence']['end_date']['evidence'] == item['extraction']['fields']['exam_date']['evidence']
+    assert item == before
+
+
+@pytest.mark.parametrize('created_at', [None, 'not-a-timestamp'])
+def test_exam_missing_registration_and_application_day_leave_start_empty(created_at):
+    item = submission('postponement.exam', {
+        'exam_date': ['2027-01-12', '2027-01-13'], 'issued_on': '2026-12-10',
+    }, created_at=created_at)
+
+    result = suggest_period(item)
+
+    assert (result['start_date'], result['end_date'], result['status']) == (None, '2027-01-13', 'partial')
+    start = result['date_evidence']['start_date']
+    assert start['value'] is None and start['evidence'] == [] and start['fields'] == []
+    assert '응시원서 접수일과 연기 신청일' in start['basis']
+    assert start['basis'] in result['warnings']
+
+
+def test_exam_application_after_exam_does_not_reverse_or_clamp_period():
+    result = suggest_period(submission('postponement.exam', {'exam_date': ['2027-01-12', '2027-01-13']},
+                                       created_at='2027-01-14T00:00:00Z'))
+    assert result['status'] == 'needs_review'
+    assert result['start_date'] is None and result['end_date'] is None
+    assert any('종료일이 시작일보다 빠릅니다' in message for message in result['warnings'])
+
+
+@pytest.mark.parametrize('problem', ['conflicting', 'unresolved', 'invalid', 'forged_evidence'])
+def test_exam_bad_registration_evidence_is_not_mislabeled_as_a_missing_date(problem):
+    item = submission('postponement.exam', {
+        'registration_date': '2026-04-01', 'exam_date': ['2026-05-12', '2026-05-13'],
+    })
+    registration = item['extraction']['fields']['registration_date']
+    if problem == 'forged_evidence':
+        registration['evidence'][0]['quote'] = '문서에 없는 접수일'
+    else:
+        registration['status'] = problem
+
+    result = suggest_period(item)
+
+    assert result['status'] == 'needs_review'
+    assert result['start_date'] is None and result['end_date'] is None
+    assert any('상충 값' in message for message in result['warnings'])
+    assert not any('응시원서 접수일 확인 필요' in message for message in result['warnings'])
+    assert all(endpoint == {'value': None, 'basis': '', 'evidence': [], 'fields': []}
+               for endpoint in result['date_evidence'].values())
 
 
 @pytest.mark.parametrize(('kind', 'start_field', 'end_field'), [

@@ -146,19 +146,24 @@ def _referenced_attachments(seed):
 
 
 def copy_seed_attachments(backend, seed):
-    """Copy only files referenced by the selected source database snapshot."""
+    """Collect referenced originals after preparation restores verified example PDFs."""
     sources = {'classifier': backend / 'classifier_agent/data',
                'travel_files': Path(os.getenv('TRAVEL_FILES_DIR', str(backend / 'travel_files')))}
     for folder in sources:
         (seed / folder).mkdir(parents=True, exist_ok=True)
     for folder, filename, label in _referenced_attachments(seed):
+        destination = (seed / folder / filename).resolve()
+        if not destination.is_relative_to(seed.resolve()):
+            raise RuntimeError(f'Unsafe {label.lower()} path')
+        if folder == 'classifier' and destination.is_file():
+            continue
         source_dir = sources[folder].expanduser().resolve()
         source = (source_dir / filename).resolve()
         if not source.is_relative_to(source_dir):
             raise RuntimeError(f'Unsafe {label.lower()} path')
         if not source.is_file():
             raise RuntimeError(f'{label} missing: {filename}')
-        shutil.copy2(source, seed / folder / filename)
+        shutil.copy2(source, destination)
 
 
 def validate_seed_attachments(seed):

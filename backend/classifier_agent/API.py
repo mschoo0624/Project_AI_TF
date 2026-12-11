@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from .extraction import ModelError, catalog, extract_application, selected_fields
 from .verification import BASE, Evaluation, rules_catalog, verify_application
+from .periods import suggest_period
 from . import submissions
 from .layout import refine_evidence_boxes
 from .review_decision import apply_decision, linked_postponement, prepare_review, require_complete
@@ -173,10 +174,26 @@ def training_overlap(id: str, start: date, end: date):
     evaluator = Evaluation([item['extraction']], context)
     def periods(rules):
         for rule in rules:
-            if rule.get('op') in ('overlap', 'window', 'point_window') and 'context.training_start' in rule.get('fields', []):
+            if rule.get('op') in ('overlap', 'window', 'point_window', 'date_occurs_in_period') and 'context.training_start' in rule.get('fields', []):
                 yield evaluator.evaluate(rule)
             yield from periods(rule.get('children', []))
-    checks = list(periods(entry.get('common', []) + entry['checks']))
+    checks = list(periods(entry.get('common', []) + entry['checks'] + entry.get('comparison_checks', [])))
+    suggestion = suggest_period(item)
+    endpoints = [suggestion['date_evidence'][key] for key in ('start_date', 'end_date')]
+    if suggestion['status'] == 'suggested' and all(
+            point['value'] and point['evidence'] and 'created_at' not in point['fields']
+            for point in endpoints):
+        period_start, period_end = (date.fromisoformat(point['value']) for point in endpoints)
+        overlaps = period_start <= end and start <= period_end
+        checks.append({
+            'id': 'suggested_period_overlap', 'label': '문서 근거 기간과 훈련 기간 대조',
+            'status': 'pass' if overlaps else 'fail',
+            'required_fields': list(dict.fromkeys(field for point in endpoints for field in point['fields'])),
+            'evidence': [proof for point in endpoints for proof in point['evidence']],
+            'values': {'start_date': period_start.isoformat(), 'end_date': period_end.isoformat(),
+                       'context.training_start': start.isoformat(), 'context.training_end': end.isoformat()},
+            'message': suggestion['basis'],
+        })
     return {'overlaps': any(check['status'] == 'pass' for check in checks), 'checks': checks}
 
 

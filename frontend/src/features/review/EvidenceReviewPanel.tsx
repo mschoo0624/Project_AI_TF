@@ -5,9 +5,9 @@ import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './a
 import ProvisionDialog from './ProvisionDialog'
 
 const labels: Record<string, string> = { subject_name: '성명', subject_birth_date: '생년월일', patient_resident_number: '주민등록번호' }
-const DEMO_TRAINING_DATES = '2026년 5월 11일 ~ 5월 13일'
-const DEMO_TRAINING_START = '2026-05-11'
-const DEMO_TRAINING_END = '2026-05-13'
+const DEMO_TRAINING_DATES = '2027년 1월 11일 ~ 1월 13일'
+const DEMO_TRAINING_START = '2027-01-11'
+const DEMO_TRAINING_END = '2027-01-13'
 const dateLabels = { start_date: '적용 시작일', end_date: '적용 종료일' } as const
 type DateField = keyof typeof dateLabels
 const compact = (value: string) => value.replace(/\s+/g, '')

@@ -116,13 +116,13 @@ class BuildTests(unittest.TestCase):
 
                 def prepare(backend_path, seed, worklog_template, *, profile):
                     self.assertEqual(backend_path, backend)
-                    # Existing attachments must be present before a new example is seeded.
-                    self.assertEqual((seed / f'classifier/{profile}.pdf').read_bytes(), profile.encode())
+                    self.assertFalse((seed / f'classifier/{profile}.pdf').exists())
                     with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
                         db.execute("INSERT INTO submissions VALUES ('new-example')")
                         db.execute('CREATE TABLE prepared (value TEXT)')
                         db.execute("INSERT INTO prepared VALUES ('ready')")
                         db.commit()
+                    (seed / 'classifier').mkdir()
                     (seed / 'classifier/new-example.pdf').write_bytes(b'new PDF')
                     worklog_template.parent.mkdir(parents=True)
                     with closing(sqlite3.connect(worklog_template)) as db:
@@ -259,6 +259,36 @@ class BuildTests(unittest.TestCase):
                 with patch.dict(build.os.environ, {'TRAVEL_FILES_DIR': str(backend / 'travel_files')}):
                     with self.assertRaisesRegex(RuntimeError, 'Travel attachment missing|Unsafe travel attachment'):
                         build.copy_seed_attachments(backend, seed)
+
+    def test_prepared_example_original_is_retained_without_development_upload_folder(self):
+        for development_original in (False, True):
+            with self.subTest(development_original=development_original), tempfile.TemporaryDirectory() as folder:
+                backend, seed = Path(folder) / 'backend', Path(folder) / 'seed'
+                (seed / 'classifier').mkdir(parents=True)
+                original = seed / 'classifier/example.pdf'
+                original.write_bytes(b'verified prepared original')
+                with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
+                    db.execute('CREATE TABLE submissions (id TEXT)')
+                    db.execute("INSERT INTO submissions VALUES ('example')")
+                    db.commit()
+                if development_original:
+                    uploads = backend / 'classifier_agent/data'
+                    uploads.mkdir(parents=True)
+                    (uploads / 'example.pdf').write_bytes(b'other development original')
+                build.copy_seed_attachments(backend, seed)
+                build.validate_seed_attachments(seed)
+                self.assertEqual(original.read_bytes(), b'verified prepared original')
+
+    def test_missing_non_example_submission_still_stops_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            backend, seed = Path(folder) / 'backend', Path(folder) / 'seed'
+            seed.mkdir()
+            with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
+                db.execute('CREATE TABLE submissions (id TEXT)')
+                db.execute("INSERT INTO submissions VALUES ('ordinary-upload')")
+                db.commit()
+            with self.assertRaisesRegex(RuntimeError, 'Submission original PDF missing'):
+                build.copy_seed_attachments(backend, seed)
 
     def test_pdf_templates_are_packaged_for_backend(self):
         with tempfile.TemporaryDirectory() as folder:

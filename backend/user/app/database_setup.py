@@ -81,11 +81,11 @@ def validate_database(bind) -> None:
 
 
 def seed_initial_examples(bind, *, classifier_data_dir: Path | None = None) -> dict:
-    from user.app.seeds.demo_postponement import seed_demo_illness_application
+    from user.app.seeds.demo_postponement import seed_demo_applications
     from user.app.seeds.demo_training_calendar import prepare_demo_training_calendar
 
     prepare_demo_training_calendar(bind)
-    return seed_demo_illness_application(bind, pdf_dir=classifier_data_dir)
+    return seed_demo_applications(bind, pdf_dir=classifier_data_dir)
 
 
 def prepare_database(path: Path, *, repair_legacy_data: bool = False,

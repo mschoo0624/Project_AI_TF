@@ -20,7 +20,7 @@ def present(key, label=None): return leaf(key, label or key, 'present', [key])
 def eq(key, value, label): return leaf(key, label, 'equals', [key], value=value)
 def enum(key, accepted, label, rejected=()): return leaf(key, label, 'enum', [key], accepted=accepted, rejected=list(rejected))
 def manual(id, label, fields=()): return leaf(id, label, 'manual', list(fields))
-def overlap(start, end): return leaf(start+'_overlap', '사유 기간과 훈련기간의 중복(양 끝 날짜 포함)', 'overlap', [start, end, 'context.training_start', 'context.training_end'])
+def overlap(start, end, **kwargs): return leaf(start+'_overlap', '사유 기간과 훈련기간의 중복(양 끝 날짜 포함)', 'overlap', [start, end, 'context.training_start', 'context.training_end'], **kwargs)
 def window(key, before, after, label): return leaf(key+'_window', label, 'window', [key, 'context.training_start', 'context.training_end'], before=before, after=after)
 
 
@@ -59,13 +59,15 @@ def period_catalog(types):
         return candidate(id, label, 'window', [field], field=field, before=before,
                          after=after, **kwargs)
 
-    def setperiod(key, *children, warnings=(), provision=None):
+    def setperiod(key, *children, warnings=(), provision=None, missing_messages=None):
         postponement = key.startswith('postponement.')
         types[key]['period'] = dict(
             **source,
             provision=provision or ('제24조 및 별표 7의 해당 연기사유 기간' if postponement
                                    else '제23조: 보류사유 발생일부터 해소일까지'),
             warnings=list(warnings), children=list(children))
+        if missing_messages:
+            types[key]['period']['missing_messages'] = missing_messages
 
     # Normal employment lasts only for the documented qualifying appointment/job.
     for key in types:
@@ -131,9 +133,17 @@ def period_catalog(types):
               date_window('death', '사망일을 포함한 7일', 'death_date', 0, 6),
               date_range('care', '위독 가족 간호 필요 기간', 'care_start', 'care_end'))
     setperiod('postponement.disaster', date_range('recovery', '재난·재해 수습 기간', 'recovery_start', 'recovery_end'))
-    setperiod('postponement.exam', date_range('exam', '일반 시험 접수일부터 시험일까지', 'registration_date', 'exam_date'),
-              manual('multistage_exam', '다단계 시험의 발표 대기·다음 시험 기간은 원본으로 확인', ['exam_stage']),
-              warnings=['시험 단계가 확인되지 않거나 다단계 합격·발표 대기인 경우 최초 부과일·다음 단계 및 6개월 제한을 별도로 확인합니다.'])
+    setperiod('postponement.exam', date_range('exam', '시험 응시 기간: 응시원서 접수일부터 시험 완료일까지', 'registration_date', 'exam_date', end_select='max',
+              start_source='submitted_if_missing', start_source_label='연기 신청일',
+              start_fallback_label='시험 응시 기간 초깃값: 원서 접수일 미기재 시 연기 신청일부터 시험 완료일까지'),
+              manual('multistage_exam', '다단계 시험의 이전 단계 합격·발표 대기와 최초 훈련 부과일은 별도 확인', ['exam_stage']),
+              provision='제24조 및 별표 7 제5호: 각종 시험응시',
+              missing_messages={'start_date': '응시원서 접수일과 연기 신청일을 확인할 수 없습니다. 시작일을 직접 확인하여 입력하세요.'},
+              warnings=[
+                  '다단계 시험은 이전 단계 합격 또는 합격 발표 대기 여부를 확인하세요. 제2차·제3차 표기만으로 합격일·발표일을 확정하지 않습니다.',
+                  '최초 훈련 부과일 기준 6개월 이후의 다음 단계 시험은 연기 대상에서 제외됩니다.',
+                  '시험 응시 증빙과 통산 연기 횟수 제한(6회, 병무청 동원훈련 포함)을 확인하세요.',
+              ])
     setperiod('postponement.distance_attendance', date_range('attendance', '출석수업·시험 일정', 'event_start', 'event_end'))
     spouse = {'any': [{'field': 'relationship', 'accepted': ['배우자', '처', '아내', '남편']},
                       {'field': 'event_kind', 'accepted': ['배우자 출산', '배우자 출산 예정', '배우자 출산예정']} ]}
@@ -244,10 +254,13 @@ def build():
                 eq('context.immigration_records_confirmed', True, '공적 출입국 기록과 실제 체류기간 확인'),
                 manual('overseas_scope', '미귀국의 종료일·예정 출국의 사후 확인 및 훈련종류별 적용 범위 검토', ['travel_status']), coverage='partial')
     setrule('postponement.exam', present('exam_name', '응시 시험'),
-            group('exam_period', '일반 시험 또는 단계별 시험', 'any', overlap('registration_date', 'exam_date'),
+            group('exam_period', '일반 시험 또는 단계별 시험', 'any', overlap('registration_date', 'exam_date', end_select='max'),
                   manual('multi_stage_exam', '다단계 시험 합격/발표 대기 및 최초 부과일 기준 다음 시험 6개월 제한은 담당자가 원본으로 확인', ['exam_stage'])),
             leaf('exam_limit', '병무청 포함 통산 시험 연기 6회 미만', 'less_than', ['context.exam_lifetime_count'], limit=6),
             eq('context.exam_document_confirmed', True, '시험일·응시 증빙 확인(필요 시 시행기관 조회)'), coverage='partial')
+    types['postponement.exam']['comparison_checks'] = [
+        leaf('exam_dates_overlap', '문서에 기재된 시험일과 화면 훈련기간 대조', 'date_occurs_in_period',
+             ['exam_date', 'context.training_start', 'context.training_end'])]
     setrule('postponement.distance_attendance',
             enum('study_mode', ['방송통신', '원격', '사이버', '통신', '방송'], '방송통신 또는 원격 교육'),
             overlap('event_start', 'event_end'), eq('context.attendance_schedule_confirmed', True, '출석수업 또는 시험 일정의 증빙 확인'))
@@ -410,7 +423,8 @@ def build():
         ]
     used = set()
     for entry in types.values():
-        used.update(references(entry.get('common', result['common']) + entry['checks'] + entry['review_items'] + [entry['period']]))
+        used.update(references(entry.get('common', result['common']) + entry['checks'] + entry['review_items']
+                               + [entry['period']] + entry.get('comparison_checks', [])))
     used = extraction_dependencies(used, common)
     assert used <= common['fields'].keys(), used - common['fields'].keys()
     common['fields'] = {k: v for k, v in common['fields'].items() if k in used}

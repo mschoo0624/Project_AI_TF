@@ -391,14 +391,14 @@
     },
     "exam_date": {
       "label": "시험일",
-      "type": "date",
-      "instruction": "응시할 시험일을 문서에서 근거와 함께 추출한다. 접수일·발표일·발급일과 구분한다. 여러 시험일 중 하나로 특정할 수 없으면 null로 하고 근거를 모두 남긴다.",
+      "type": "dates",
+      "instruction": "응시할 시험일을 모두 YYYY-MM-DD 배열로 추출하고 각 날짜의 원문 근거를 남긴다. 하루면 원소 1개, 여러 날이면 빠짐없이 포함한다. 접수일·발표일·발급일은 포함하지 않는다. 미기재는 null.",
       "nullable": true
     },
     "exam_stage": {
       "label": "응시 단계",
       "type": "string",
-      "instruction": "응시 단계을 문서에서 근거와 함께 추출한다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "instruction": "제1차·제2차 등 시험의 응시 단계를 원문에서 추출한다. 1교시·2교시는 시간표이며 응시 단계가 아니다. 시험명에 제2차시험이라고 있으면 제2차로 추출한다. 미기재는 null.",
       "nullable": true
     },
     "disaster_kind": {

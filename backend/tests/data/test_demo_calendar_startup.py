@@ -123,7 +123,7 @@ def test_shared_example_preparation_aligns_calendar_before_application_seed(stor
         calls.append(pdf_dir)
         return {'created': False}
 
-    monkeypatch.setattr(demo_postponement, 'seed_demo_illness_application', application_seed)
+    monkeypatch.setattr(demo_postponement, 'seed_demo_applications', application_seed)
     folder = tmp_path / 'pdfs'
     if entrypoint == 'development':
         assert seed_initial_examples(store, classifier_data_dir=folder) == {'created': False}

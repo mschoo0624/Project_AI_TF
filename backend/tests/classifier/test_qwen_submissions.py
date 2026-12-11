@@ -1,5 +1,6 @@
-"""Persistence and UI workflow integration. Extraction is stubbed, not an LLM evaluation."""
+"""Persistence and UI integration using stubbed or recorded extraction, without model calls."""
 from pathlib import Path
+import json
 from threading import Event, Thread
 from concurrent.futures import ThreadPoolExecutor
 import pytest
@@ -161,6 +162,103 @@ def test_training_overlap_uses_display_dates_without_saving_context(client, star
     response = client.get(f"/submissions/{item['id']}/training-overlap?start=2026-05-11&end=2026-05-13")
     assert response.status_code == 200
     assert response.json()['overlaps'] is expected
+    assert api.submissions.get(item['id']) == before
+
+
+def test_exam_display_overlap_does_not_require_registration_or_change_decision(client):
+    from backend.tests.classifier.helpers import document
+    item = upload(client)
+    api.submissions.update(item['id'], lambda row: row.update(
+        application_type='postponement.exam',
+        extraction=document('postponement.exam', {'exam_date': ['2026-05-12', '2026-05-13']})))
+    before = api.submissions.get(item['id'])
+    response = client.get(f"/submissions/{item['id']}/training-overlap?start=2026-05-11&end=2026-05-13")
+    assert response.status_code == 200
+    assert response.json()['overlaps'] is True
+    check = next(row for row in response.json()['checks'] if row['id'] == 'exam_dates_overlap')
+    assert check['values']['overlapping_dates'] == ['2026-05-12', '2026-05-13']
+    assert api.submissions.get(item['id']) == before
+
+
+@pytest.mark.parametrize('start,end,expected', [
+    ('2026-12-09', '2026-12-09', False),
+    ('2026-12-09', '2026-12-10', True),
+    ('2027-01-11', '2027-01-13', True),
+    ('2027-02-03', '2027-02-04', True),
+    ('2027-02-04', '2027-02-05', False),
+])
+def test_document_period_display_overlap_keeps_medical_eligibility_for_review(client, start, end, expected):
+    from backend.tests.classifier.helpers import document
+    item = upload(client)
+    api.submissions.update(item['id'], lambda row: row.update(extraction=document('postponement.illness', {
+        'diagnosis_date': '2026-12-10',
+        'treatment_opinion': '진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.',
+    })))
+    before = api.submissions.get(item['id'])
+    response = client.get(f"/submissions/{item['id']}/training-overlap?start={start}&end={end}")
+    assert response.status_code == 200
+    result = response.json()
+    assert result['overlaps'] is expected
+    check = next(row for row in result['checks'] if row['id'] == 'suggested_period_overlap')
+    assert check['status'] == ('pass' if expected else 'fail')
+    assert (check['values']['start_date'], check['values']['end_date']) == ('2026-12-10', '2027-02-03')
+    assert check['evidence']
+    assert all(row['status'] == 'review' for row in result['checks'] if row['id'] == 'treatment_period')
+    assert api.submissions.get(item['id']) == before
+
+
+@pytest.mark.parametrize('fault', ['missing_start', 'empty', 'conflicting', 'missing_evidence'])
+def test_display_overlap_rejects_incomplete_or_untrusted_periods(client, fault):
+    from backend.tests.classifier.helpers import document
+    item = upload(client)
+    extraction = document('postponement.illness', {
+        'diagnosis_date': '2026-12-10',
+        'treatment_opinion': '진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.',
+    })
+    if fault == 'missing_start':
+        del extraction['fields']['diagnosis_date']
+    elif fault == 'empty':
+        extraction['fields'].clear()
+    elif fault == 'conflicting':
+        extraction['fields']['diagnosis_date']['status'] = 'conflicting'
+    else:
+        extraction['fields']['diagnosis_date']['evidence'] = []
+    api.submissions.update(item['id'], lambda row: row.update(extraction=extraction))
+    before = api.submissions.get(item['id'])
+    response = client.get(f"/submissions/{item['id']}/training-overlap?start=2027-01-11&end=2027-01-13")
+    assert response.status_code == 200
+    assert response.json()['overlaps'] is False
+    assert all(row['id'] != 'suggested_period_overlap' for row in response.json()['checks'])
+    assert api.submissions.get(item['id']) == before
+
+
+def test_exam_application_day_fallback_is_not_document_overlap_evidence(client):
+    from backend.tests.classifier.helpers import document
+    item = upload(client)
+    api.submissions.update(item['id'], lambda row: row.update(
+        application_type='postponement.exam', created_at='2026-12-10T16:00:00Z',
+        extraction=document('postponement.exam', {'exam_date': ['2027-01-12', '2027-01-13']})))
+    before = api.submissions.get(item['id'])
+    suggestion = api.suggest_period(before)
+    assert suggestion['status'] == 'suggested'
+    assert suggestion['start_date'] == '2026-12-11'
+    response = client.get(f"/submissions/{item['id']}/training-overlap?start=2027-01-04&end=2027-01-06")
+    assert response.status_code == 200
+    assert response.json()['overlaps'] is False
+    assert all(row['id'] != 'suggested_period_overlap' for row in response.json()['checks'])
+    assert api.submissions.get(item['id']) == before
+
+
+def test_recorded_future_medical_pdf_period_overlaps_demo_training(client):
+    fixture = json.loads((Path(__file__).resolve().parents[2] / 'demo_data/illness_application.json').read_text(encoding='utf-8'))
+    item = upload(client)
+    api.submissions.update(item['id'], lambda row: row.update(extraction=fixture['extraction']))
+    before = api.submissions.get(item['id'])
+    response = client.get(f"/submissions/{item['id']}/training-overlap?start=2027-01-11&end=2027-01-13")
+    assert response.status_code == 200
+    assert response.json()['overlaps'] is True
+    check = next(row for row in response.json()['checks'] if row['id'] == 'suggested_period_overlap')
+    assert (check['values']['start_date'], check['values']['end_date']) == ('2026-12-10', '2027-02-03')
     assert api.submissions.get(item['id']) == before
 
 

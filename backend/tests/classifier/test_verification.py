@@ -201,6 +201,46 @@ def test_counts_missing_and_limit():
     assert verify_application([doc], context(exam_document_confirmed=True))['result'] == 'insufficient'
 
 
+def test_date_list_evidence_covers_each_day_across_pages_and_rejects_any_forged_quote():
+    from copy import deepcopy
+    doc = document('postponement.exam', {'exam_date': ['2026-05-12', '2026-05-13']})
+    doc['pdf']['pages'] = [
+        {'number': 1, 'text': '시험일 2026-05-12'},
+        {'number': 2, 'text': '시험일 2026-05-13'},
+    ]
+    doc['fields']['exam_date']['evidence'] = [
+        {'document_id': doc['document_id'], 'page': page['number'], 'quote': page['text']}
+        for page in doc['pdf']['pages']]
+    assert Evaluation([doc], {}).read('exam_date')[:2] == (['2026-05-12', '2026-05-13'], 'pass')
+    bad = deepcopy(doc)
+    bad['fields']['exam_date']['evidence'][1]['quote'] = '시험일 2026-05-14'
+    assert Evaluation([bad], {}).read('exam_date')[1] == 'review'
+    bad = deepcopy(doc)
+    bad['fields']['exam_date']['value'].append('2026-05-14')
+    assert Evaluation([bad], {}).read('exam_date')[1] == 'review'
+
+
+def test_date_lists_from_multiple_documents_are_additive_and_keep_scalar_compatibility():
+    first = document('postponement.exam', {'exam_date': '2026-05-12'}, id='first')
+    second = document('postponement.exam', {'exam_date': ['2026-05-13']}, id='second')
+    assert Evaluation([first, second], {}).read('exam_date')[:2] == (['2026-05-12', '2026-05-13'], 'pass')
+
+
+def test_date_occurrence_does_not_fill_gaps_or_replace_exam_eligibility():
+    doc = document('postponement.exam', {'exam_date': ['2026-05-10', '2026-05-13'], 'exam_stage': '제2차'})
+    rule = rules_catalog()['types']['postponement.exam']['comparison_checks'][0]
+    ctx = context(training_start='2026-05-11', training_end='2026-05-12')
+    assert Evaluation([doc], ctx).evaluate(rule)['status'] == 'fail'
+    ctx = context(training_start='2026-05-11', training_end='2026-05-13')
+    check = Evaluation([doc], ctx).evaluate(rule)
+    assert check['status'] == 'pass'
+    assert check['values']['overlapping_dates'] == ['2026-05-13']
+    result = verify_application([doc], ctx)
+    assert result['result'] != 'sufficient'
+    assert result['automatic_approval'] is False
+    assert all(check['id'] != rule['id'] for check in result['checks'])
+
+
 def test_months_are_not_days():
     rule = rules_catalog()['types']['policy.long_illness']['checks'][1]
     for text, expected in [('179일 치료가 필요함', 'fail'), ('180일 치료가 필요함', 'pass'), ('6개월 치료가 필요함', 'review')]:

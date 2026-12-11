@@ -7316,7 +7316,8 @@
                 "exam_date",
                 "context.training_start",
                 "context.training_end"
-              ]
+              ],
+              "end_select": "max"
             },
             {
               "id": "multi_stage_exam",
@@ -7352,36 +7353,57 @@
         "승진시험: 직장확인서",
         "시험일 미기재: 시행기관 확인 근거"
       ],
+      "comparison_checks": [
+        {
+          "id": "exam_dates_overlap",
+          "label": "문서에 기재된 시험일과 화면 훈련기간 대조",
+          "op": "date_occurs_in_period",
+          "fields": [
+            "exam_date",
+            "context.training_start",
+            "context.training_end"
+          ]
+        }
+      ],
       "period": {
         "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
         "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
         "effective_date": "2026-10-14",
         "order_number": "국방부훈령 제3216호",
-        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "provision": "제24조 및 별표 7 제5호: 각종 시험응시",
         "warnings": [
-          "시험 단계가 확인되지 않거나 다단계 합격·발표 대기인 경우 최초 부과일·다음 단계 및 6개월 제한을 별도로 확인합니다."
+          "다단계 시험은 이전 단계 합격 또는 합격 발표 대기 여부를 확인하세요. 제2차·제3차 표기만으로 합격일·발표일을 확정하지 않습니다.",
+          "최초 훈련 부과일 기준 6개월 이후의 다음 단계 시험은 연기 대상에서 제외됩니다.",
+          "시험 응시 증빙과 통산 연기 횟수 제한(6회, 병무청 동원훈련 포함)을 확인하세요."
         ],
         "children": [
           {
             "id": "exam",
-            "label": "일반 시험 접수일부터 시험일까지",
+            "label": "시험 응시 기간: 응시원서 접수일부터 시험 완료일까지",
             "op": "range",
             "fields": [
               "registration_date",
               "exam_date"
             ],
             "start_field": "registration_date",
-            "end_field": "exam_date"
+            "end_field": "exam_date",
+            "end_select": "max",
+            "start_source": "submitted_if_missing",
+            "start_source_label": "연기 신청일",
+            "start_fallback_label": "시험 응시 기간 초깃값: 원서 접수일 미기재 시 연기 신청일부터 시험 완료일까지"
           },
           {
             "id": "multistage_exam",
-            "label": "다단계 시험의 발표 대기·다음 시험 기간은 원본으로 확인",
+            "label": "다단계 시험의 이전 단계 합격·발표 대기와 최초 훈련 부과일은 별도 확인",
             "op": "manual",
             "fields": [
               "exam_stage"
             ]
           }
-        ]
+        ],
+        "missing_messages": {
+          "start_date": "응시원서 접수일과 연기 신청일을 확인할 수 없습니다. 시작일을 직접 확인하여 입력하세요."
+        }
       },
       "review_items": [
         {
