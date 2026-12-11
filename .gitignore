@@ -3,9 +3,12 @@
 /desktop/.offline/
 /desktop/node_modules/
 /desktop/runtime.local.json
-/desktop/__pycache__/
+__pycache__/
+*.py[cod]
 .pytest_cache/
 *.db
+# Track the curated demo dataset; keep the live debug database local.
+!/backend/project_ai_tf_demo.db
 *.db-wal
 *.db-shm
 # Preserve retired classifier uploads locally without tracking them after code removal.

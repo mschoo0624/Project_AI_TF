@@ -13,6 +13,11 @@ from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
+from align_demo_training_dates import align_generated_training
+from demo_prosecution import EXAMPLE_PERSON_IDS, LEGACY_PERSON_IDS, seed_prosecution_examples
+from demo_training_dates import (
+    DEMO_TRAINING_LOCATIONS, demo_training_location, demo_training_sessions,
+)
 from user.app import models  # noqa: F401
 from user.app.database import Base, main_db_path
 from user.app.models.annual_status import AnnualStatus
@@ -43,6 +48,9 @@ SCENARIOS = (
     "보류예정", "연기승인", "연기대기", "연기반려", "결과미등록", "학생이수",
     "학생검토", "국외체류", "귀국완료", "국외보류", "올해완료이월잔여", "7년차이월",
 )
+# Keep the other scenario IDs stable; these two blocks were replaced by six named examples.
+RETIRED_PROSECUTION_SCENARIOS = frozenset({6, 7})
+STANDARD_PERSON_IDS = frozenset(f"TEST-{number:04d}" for number in range(1, 121)) - LEGACY_PERSON_IDS
 ACCOUNTS = (
     ("demo-chief", "approver", "310101", "동대장", True),
     ("demo-clerk", "scheduler", "310101", "상근예비역", True),
@@ -57,15 +65,34 @@ EXTRA_TABLES = ("worklog_revision", "worklog_event", "worklog_day", "submissions
 
 def _record(db: Session, person: Person, year: int, kind: str, hours: int,
             day: date, status: str = "이수", round_number: int = 1,
-            confirmed: bool = True) -> Education:
+            confirmed: bool = True, *, required_hours: int, actor: User,
+            schedules: dict[tuple, TrainingSchedule],
+            not_before: date | None = None, as_of: date | None = None) -> Education:
+    sessions = demo_training_sessions(day, kind, required_hours, not_before=not_before,
+                                      completed=status == "이수")
+    day, last_day = sessions[0][0], sessions[-1][0]
+    if status == "이수" and as_of is not None and last_day > as_of:
+        status, hours, confirmed = "훈련 예정", 0, False
     row = Education(
         person_id=person.military_number, education_year=year,
         training_year=day.year, scheduled_date=day, training_type=kind,
         training_round=round_number, attendance_status=status, training_hours=hours,
         confirmed_by="demo-chief" if confirmed else None,
-        confirmed_at=datetime.combine(day, datetime.min.time()) if confirmed else None,
+        confirmed_at=datetime.combine(last_day, datetime.min.time()) if confirmed else None,
         notes="가상 테스트 자료",
     )
+    location = demo_training_location(kind, required_hours, person.unit)
+    key = (kind, year, round_number, sessions, location)
+    if key not in schedules:
+        schedules[key] = TrainingSchedule(
+            title=f"가상 {year}년차 {kind} {round_number}차",
+            location=location,
+            training_type=kind, training_round=round_number, service_year=year,
+            created_by_user_id=actor.id,
+            sessions=[TrainingSession(day_number=index, session_date=day, credited_hours=credit)
+                      for index, (day, credit) in enumerate(sessions, start=1)],
+        )
+    row.schedule = schedules[key]
     db.add(row)
     db.flush()
     return row
@@ -83,18 +110,20 @@ def _test_rank(number: int, rank: str) -> str:
 
 
 def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
-                 actor: User, today: date) -> Person:
+                 actor: User, today: date, schedules: dict[tuple, TrainingSchedule]) -> Person:
+    if scenario in RETIRED_PROSECUTION_SCENARIOS:
+        raise ValueError("Use seed_prosecution_examples for prosecution scenarios")
     number = scenario * 5 + variant + 1
     year = (1, 2, 4, 5, 6)[variant]
     if scenario == 0:
         year = 0
-    elif scenario in {6, 7, 17, 18, 19, 20, 21}:
+    elif scenario in {17, 18, 19, 20, 21}:
         year = 2
     elif scenario == 22:
         year = 6
     elif scenario == 23:
         year = 7
-    mobilization = "동원지정" if scenario == 6 else "동원미지정"
+    mobilization = "동원미지정"
     if scenario in {17, 18}:
         mobilization = "학생예비군"
     branch = ("육군", "해군", "공군", "해병대", "육군")[variant]
@@ -132,7 +161,8 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 if (scenario == 22 and training_year == 4) or (scenario == 23 and training_year == 6):
                     continue
                 _record(db, person, training_year, str(component["name"]), int(component["hours"]),
-                        date(today.year - year + training_year, 6, 1))
+                        date(today.year - year + training_year, 6, 1),
+                        required_hours=int(component["hours"]), actor=actor, schedules=schedules, as_of=today)
     components = _plan(person, year)
     current: list[Education] = []
     if scenario not in {0, 1, 18, 23}:
@@ -143,9 +173,8 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 status, hours, day, confirmed = "이수", required, today - timedelta(days=14), True
             elif scenario == 4:
                 status, hours, day, confirmed = "조기퇴소", min(4, required), today - timedelta(days=14), True
-            elif scenario in {5, 6, 7}:
-                status, day, confirmed = "무단불참", today - timedelta(days=14), scenario != 5
-                round_number = 3 if scenario == 7 else 1
+            elif scenario == 5:
+                status, day, confirmed = "무단불참", today - timedelta(days=14), False
             elif scenario in {8, 11}:
                 status, day, confirmed = "보류", today if scenario == 8 else today - timedelta(days=60), True
             elif scenario == 12:
@@ -156,11 +185,9 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 day = today - timedelta(days=30)
             elif scenario in {19, 21}:
                 day = today
-            if scenario == 7:
-                for prior_round in (1, 2):
-                    _record(db, person, year, kind, 0, day - timedelta(days=(3 - prior_round) * 14),
-                            "무단불참", prior_round)
-            current.append(_record(db, person, year, kind, hours, day, status, round_number, confirmed))
+            current.append(_record(db, person, year, kind, hours, day, status, round_number, confirmed,
+                                   required_hours=required, actor=actor, schedules=schedules,
+                                   not_before=today + timedelta(days=1) if day > today else None, as_of=today))
     if scenario in {8, 9, 10, 11, 12, 13, 14, 15}:
         state = "pending" if scenario in {9, 14} else "rejected" if scenario in {10, 15} else "approved"
         start, end = today - timedelta(days=7), today + timedelta(days=14)
@@ -173,33 +200,17 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                 person_id=person.military_number, type="delay" if scenario >= 13 else "hold",
                 reason="가상 개인사유 테스트", category="policy.test", status=state,
                 training_year=record.training_year, education_record_id=record.id,
-                start_date=start, end_date=end,
+                start_date=min(start, record.scheduled_date) if scenario == 12 else start, end_date=end,
                 decided_by=actor.username if state != "pending" else None,
                 approved_at=datetime.now() if state == "approved" else None,
             ))
     if scenario in {2, 16} and current:
         record = current[0]
-        schedule = TrainingSchedule(
-            title=f"가상 {SCENARIOS[scenario]} {variant + 1}", training_type=record.training_type,
-            training_round=1, service_year=year, created_by_user_id=actor.id,
-        )
-        db.add(schedule)
-        db.flush()
-        remaining = int(components[0]["hours"])
-        day_number = 1
-        while remaining:
-            hours = min(8, remaining)
-            db.add(TrainingSession(schedule_id=schedule.id, day_number=day_number,
-                                   session_date=record.scheduled_date + timedelta(days=day_number - 1),
-                                   credited_hours=hours))
-            remaining -= hours
-            day_number += 1
-        record.schedule_id = schedule.id
         db.add(TrainingNotification(education_id=record.id,
                                    status=("pending", "sent", "failed", "pending", "sent")[variant]))
     db.flush()
-    recalculate_person(db, person.military_number, reason="test_data_reset", actor=actor.username, today=today)
     if scenario in {19, 20, 21}:
+        recalculate_person(db, person.military_number, reason="test_data_reset", actor=actor.username, today=today)
         travel.create_record(
             db, actor, military_number=person.military_number, country="가상국가",
             departure_date=today - timedelta(days=400 if scenario == 21 else 20),
@@ -237,9 +248,13 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
         db.add(user)
         users.append(user)
     db.flush()
+    schedules: dict[tuple, TrainingSchedule] = {}
     for scenario in range(len(SCENARIOS)):
+        if scenario in RETIRED_PROSECUTION_SCENARIOS:
+            continue
         for variant in range(5):
-            _seed_person(db, scenario, variant, squads, users[0], today)
+            _seed_person(db, scenario, variant, squads, users[0], today, schedules)
+    seed_prosecution_examples(db, today=today, align_calendar=False)
     for index, state in enumerate(("pending", "pending", "rejected", "confirmed")):
         number = "TEST-0006" if state == "confirmed" else f"INTAKE-{index + 1:04d}"
         person_data = PersonRead.model_validate(db.get(Person, "TEST-0006")).model_dump(mode="json")
@@ -258,11 +273,16 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
             manager=manager, created_by=manager, updated_by=manager,
             tasks=[{"id": 1, "label": "가상 대상자 훈련 상태 확인", "done": False}],
         ))
-    db.flush()
+    align_generated_training(db)
     people = list(db.scalars(select(Person)))
+    for person in people:
+        recalculate_person(db, person.military_number, reason="test_data_reset", actor=users[0].username, today=today)
     badges = operational_statuses(db, people)
     counts = dict(Counter(label for labels in badges.values() for label in labels))
-    if len(people) != 120 or any(counts.get(label, 0) < 5 for label in ("보류", "연기", "고발대상자", "편성 가능")):
+    prosecution_ids = {person_id for person_id, labels in badges.items() if "고발대상자" in labels}
+    if (len(people) != len(STANDARD_PERSON_IDS) + len(EXAMPLE_PERSON_IDS)
+            or prosecution_ids != EXAMPLE_PERSON_IDS
+            or any(counts.get(label, 0) < 5 for label in ("보류", "연기", "편성 가능"))):
         raise RuntimeError(f"Seed scenario validation failed: {len(people)} people, {counts}")
     errors = db.execute(text("PRAGMA foreign_key_check")).all()
     integrity = db.scalar(text("PRAGMA integrity_check"))
@@ -277,16 +297,17 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
 
 
 def update_test_specialties(db: Session) -> dict[str, object]:
-    """Update only fixture formation fields; do not reset users or linked business history."""
-    people = [db.get(Person, f"TEST-{number:04d}") for number in range(1, 121)]
-    if any(person is None for person in people):
-        raise RuntimeError("All TEST-0001 through TEST-0120 must exist. No data was updated.")
+    """Update standard fixtures, preserving the six curated prosecution profiles."""
+    people = list(db.scalars(select(Person).where(
+        Person.military_number.in_(STANDARD_PERSON_IDS | LEGACY_PERSON_IDS),
+    ).order_by(Person.military_number)))
+    if not STANDARD_PERSON_IDS <= {person.military_number for person in people}:
+        raise RuntimeError("All standard TEST fixtures must exist. No data was updated.")
     categories: Counter[str] = Counter()
     positions: set[str] = set()
     codes: set[str] = set()
-    for number, person in enumerate(people, 1):
-        if person is None:
-            raise RuntimeError("Test person disappeared during update.")
+    for person in people:
+        number = int(person.military_number.removeprefix("TEST-"))
         specialty = demo_specialty(number, person.branch)
         before = {"position": person.position, "specialty": person.specialty, "rank": person.rank}
         person.position, person.specialty = specialty.position, specialty.code
@@ -301,7 +322,7 @@ def update_test_specialties(db: Session) -> dict[str, object]:
                 actor_label="test_data_update", before_data=json.dumps(before, ensure_ascii=False),
                 after_data=json.dumps(after, ensure_ascii=False),
             ))
-    fixture_numbers = {person.military_number for person in people if person is not None}
+    fixture_numbers = {person.military_number for person in people}
     fixture_intakes = {f"INTAKE-{number:04d}": number + 5 for number in range(1, 4)}
     for intake in db.scalars(select(TransferIntake)):
         if intake.military_number not in fixture_numbers and intake.military_number not in fixture_intakes:
@@ -319,7 +340,7 @@ def update_test_specialties(db: Session) -> dict[str, object]:
     db.flush()
     if db.execute(text("PRAGMA foreign_key_check")).all():
         raise RuntimeError("Foreign-key verification failed; roll back the update.")
-    return {"updated_reservists": 120, "positions": len(positions), "specialties": len(codes),
+    return {"updated_reservists": len(people), "positions": len(positions), "specialties": len(codes),
             "categories": dict(categories), "test_data_prefix": "TEST-"}
 
 
@@ -340,7 +361,7 @@ def main() -> None:
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--confirm-reset", action="store_true", help="Delete ALL accounts, personnel and linked history")
     actions.add_argument("--update-specialties-only", action="store_true",
-                         help="Back up and update TEST-0001..0120 formation fields only; retain accounts/history")
+                         help="Back up and update standard TEST formation fields; retain curated prosecution profiles/accounts/history")
     actions.add_argument("--reconcile-assignments", action="store_true",
                          help="Back up and release ineligible or mixed-position squad memberships; retain designation/history")
     args = parser.parse_args()

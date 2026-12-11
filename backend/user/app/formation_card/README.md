@@ -52,5 +52,5 @@ GET /reservists/{군번}/formation-card.pdf?download=true
 프로젝트 루트에서 실행합니다. 가상 인원·메모리 SQLite만 사용합니다.
 
 ```powershell
-.\backend\.venv\Scripts\python.exe -m pytest backend/tests/test_formation_card_data.py backend/tests/test_formation_card_pdf.py backend/tests/test_prosecution_attachments.py backend/tests/test_prosecution_bundle.py desktop/test_build.py -q -p no:cacheprovider
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests/formation/test_formation_card_data.py backend/tests/formation/test_formation_card_pdf.py backend/tests/prosecution/test_prosecution_attachments.py backend/tests/prosecution/test_prosecution_bundle.py desktop/tests/test_build.py -q -p no:cacheprovider
 ```

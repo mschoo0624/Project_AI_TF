@@ -1,12 +1,15 @@
 """Postponement API backed by the integrated classifier routes."""
 
 from datetime import date, datetime
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
+
+from classifier_agent.periods import suggest_period
 
 from user.app.database import get_db
 from user.app.models.person import Person
@@ -20,11 +23,12 @@ from user.app.services.classifier_client import (
     get_submission,
     verify_documents,
 )
-from user.app.services.auth import require_approver, require_scheduler, require_viewer
+from user.app.services.auth import get_current_user, require_approver, require_scheduler, require_viewer
 from user.app.services.postponement_decisions import (
     decide_postponement,
     lock_review_transaction,
     revoke_postponement as revoke_decision,
+    revise_document_decision,
     submission_in_session,
     validate_scope,
 )
@@ -39,6 +43,11 @@ router = APIRouter(prefix="/postponements", tags=["postponements"])
 
 def _actor_value(actor: User) -> str:
     return actor.username[:100]
+
+
+def _decision_actor(actor: User = Depends(get_current_user),
+                    _permission: User = Depends(require_approver)) -> User:
+    return actor
 
 
 class ResolveApplicant(BaseModel):
@@ -93,7 +102,8 @@ def review_context(submission_id: str, db: Session = Depends(get_db), _viewer: U
         .where(TrainingSession.schedule_id.in_(schedule_ids)).group_by(TrainingSession.schedule_id)
     )} if schedule_ids else {}
     application = db.scalar(select(Postponement).where(Postponement.classifier_submission_id == submission_id))
-    return {'person': {'name': person.name, 'military_number': person.military_number, 'branch': person.branch} if person else None,
+    return {'period_suggestion': suggest_period(item),
+            'person': {'name': person.name, 'military_number': person.military_number, 'branch': person.branch} if person else None,
             'trainings': [{
                 'id': row.id, 'training_type': row.training_type, 'training_round': row.training_round,
                 'training_year': row.training_year, 'scheduled_date': row.scheduled_date,
@@ -210,12 +220,43 @@ class ApprovalDecision(DecisionNote):
     review_revision: int | None = Field(default=None, ge=0)
 
 
+class DecisionCorrection(DecisionNote):
+    model_config = ConfigDict(extra='forbid')
+    decision: Literal['approved', 'declined']
+    review_revision: int = Field(ge=0)
+    review_checks: dict[str, StrictBool]
+    change_reason: str = Field(min_length=1, max_length=2000)
+    start_date: date | None = None
+    end_date: date | None = None
+    education_record_id: int | None = Field(default=None, gt=0)
+
+    @field_validator('change_reason')
+    @classmethod
+    def nonblank_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError('수정 사유를 입력하세요.')
+        return value.strip()
+
+
+@router.patch('/submissions/{submission_id}/decision')
+def correct_document_decision(
+    submission_id: str, payload: DecisionCorrection, db: Session = Depends(get_db),
+    actor: User = Depends(_decision_actor),
+) -> dict:
+    return revise_document_decision(
+        db, submission_id, payload.decision, _actor_value(actor), actor_user_id=actor.id,
+        note=payload.note, change_reason=payload.change_reason, expected_revision=payload.review_revision,
+        checks=payload.review_checks,
+        scope=payload.model_dump(include={'start_date', 'end_date', 'education_record_id'}),
+    )
+
+
 @router.patch("/{postponement_id}/approve", response_model=PostponementRead)
 def approve_postponement(
     postponement_id: int,
     payload: ApprovalDecision | None = None,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_approver),
+    actor: User = Depends(_decision_actor),
 ) -> Postponement:
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:
@@ -235,7 +276,7 @@ def reject_postponement(
     postponement_id: int,
     payload: DecisionNote | None = None,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_approver),
+    actor: User = Depends(_decision_actor),
 ) -> Postponement:
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:
@@ -280,7 +321,7 @@ def update_postponement(
 def revoke_postponement(
     postponement_id: int,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_approver),
+    actor: User = Depends(_decision_actor),
 ) -> Postponement:
     postponement = db.get(Postponement, postponement_id)
     if postponement is None:

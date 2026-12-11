@@ -24,7 +24,7 @@ const receipt = { delivered_at: '2026-08-28T05:30:00+00:00', recipient: '가상�
 const basicLaw = '예비군법 제6조 제1항, 제15조 제9항 제1호'
 const typeOneLaw = '병역법 제50조 제3항, 제90조 제1항 제1호'
 
-test('long automatic reasons are rejected before preview or save', () => {
+test('reason text respects the manual field length limit before preview or save', () => {
   const form = { ...createBlankDraft(), reason: '가'.repeat(6000) }
   assert.equal(draftSizeError(form, []), '')
   assert.ok(draftSizeError({ ...form, reason: form.reason + '나' }, []))

@@ -117,7 +117,7 @@ source 문자열을 받는 것만으로 해당 자료나 담당자 권한이 인
 
 ```powershell
 backend/.venv/Scripts/python.exe backend/classifier_agent/specifications/build_verification_rules.py
-backend/.venv/Scripts/python.exe -m pytest backend/tests/test_verification.py -q
+backend/.venv/Scripts/python.exe -m pytest backend/tests/classifier/test_verification.py -q
 ```
 
 테스트 입력은 코드 안의 가상 조건이며 모델 평가나 실제 신청자 자료가 아니다.

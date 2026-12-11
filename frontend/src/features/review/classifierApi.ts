@@ -1,4 +1,5 @@
 import { jsonRequest, readErrorDetail } from '../../shared/http'
+import { authenticatedFetch } from '../auth/auth'
 export { jsonRequest } from '../../shared/http'
 
 const approvalTimeFormatter = new Intl.DateTimeFormat('sv-SE', {
@@ -10,27 +11,53 @@ export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 export const CLASSIFIER_BASE = import.meta.env.VITE_CLASSIFIER_API_BASE_URL ?? '/classifier-api'
 export type Fact = { value: string | boolean | number | null; source: string }
 export type Proof = { quote?: string; page?: number; source?: string; bbox?: [number, number, number, number] | null }
-export type ExtractedField = { value: string | boolean | number | null; status: string; evidence: Proof[]; errors: string[] }
+export type ExtractedField = { value: string | string[] | boolean | number | null; status: string; evidence: Proof[]; errors: string[] }
 export type Extraction = { application_type: string; fields: Record<string, ExtractedField>; status?: string; pdf?: { pages: { number: number; width: number; height: number }[] } }
 export type ReviewItem = { id: string; label: string; fields: string[]; description?: string; person_fields?: string[]; context_fields?: string[] }
 export type Citation = { table: number; page: number; item: string; provision: string; page_text: string; source_url: string }
 export type Check = { id: string; label: string; status: 'pass' | 'fail' | 'missing' | 'review'; message?: string; values?: Record<string, unknown>; children?: Check[]; evidence?: Proof[]; required_for_result?: boolean }
 export type Verification = { result: string; result_label: string; checks: Check[]; missing_information: string[]; related_provisions: Citation[] }
+export type DecisionScope = { start_date: string | null; end_date: string | null; education_record_id: number | null; training_year: number | null }
+export type DecisionSnapshot = {
+  status: 'pending' | 'approved' | 'declined' | 'revoked'; note: string | null;
+  decided_at: string | null; approved_at: string | null; revoked_at: string | null;
+  scope: DecisionScope | null; review_checks: Record<string, boolean>
+}
+export type DecisionHistory = {
+  action: 'initial' | 'correction' | 'revocation'; at: string | null; actor: string | null; reason: string | null;
+  legacy?: boolean; before: DecisionSnapshot | null; after: DecisionSnapshot
+}
 export type Submission = {
   id: string; filename: string; saved_path: string; military_number: string; applicant_name: string;
   application_type: string; reason_category: string; extraction: Extraction; verification: Verification | null;
   context: Record<string, Fact>; status: 'pending' | 'approved' | 'declined' | 'revoked'; note: string | null;
   confirmation_requested: boolean; created_at: string; decided_at: string | null; projectPostponementId?: number
   analysis_state?: 'queued' | 'analyzing' | 'completed' | 'failed' | 'cancelled'; analysis_error?: string | null;
+  analysis_completed_at?: string | null
   review_items: ReviewItem[]; review_checks: Record<string, boolean>; review_revision: number
   reanalysis?: boolean
   approved_at?: string | null
   revoked_at?: string | null
+  approval_scope?: DecisionScope | null
+  decision_history?: DecisionHistory[]
 }
-export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' | 'context' | 'review_items' | 'review_checks' | 'saved_path'> & {
+export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' | 'context' | 'review_items' | 'review_checks' | 'saved_path' | 'decision_history'> & {
   document_title?: string | null; issued_on?: string | null; document_number?: string | null; occupation?: string | null
 }
 export type ApprovalScope = { start_date: string; end_date: string; education_record_id: number | null }
+export type PeriodDateEvidence = { value: string | null; basis: string; evidence: Proof[]; fields: string[] }
+export type PeriodSuggestion = {
+  start_date: string | null; end_date: string | null; status: 'suggested' | 'partial' | 'needs_review'
+  basis: string; warnings: string[]; sources: { field: string; label: string; evidence: Proof[] }[]; provision: string
+  source_url?: string | null; effective_date?: string | null
+  date_evidence?: { start_date: PeriodDateEvidence; end_date: PeriodDateEvidence }
+}
+export type ReviewContext = {
+  person: { name: string; military_number: string; branch: string } | null
+  trainings: { id: number; training_type: string; training_round: number | null; training_year: number | null; scheduled_date: string | null; start_date: string | null; end_date: string | null }[]
+  application?: { id: number; start_date: string | null; end_date: string | null; education_record_id: number | null; status: string } | null
+  period_suggestion?: PeriodSuggestion
+}
 export type MatchedPerson = { military_number: string; name: string; branch: string; status: string; service_year: number; position?: string; mobilization_status?: string }
 export type Postponement = { id: number; person_id: string; classifier_submission_id: string | null; status: string; type: string; category: string | null; reason: string; approved_at?: string | null; start_date?: string | null; end_date?: string | null; training_year?: number | null }
 export type ApplicationType = { id: string; label: string }
@@ -39,7 +66,7 @@ export type RuleCatalog = { common: Rule[]; types: Record<string, { common?: Rul
 export type FieldDefinitions = Record<string, { label: string; type: string }>
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
+  const response = await authenticatedFetch(url, init)
   if (!response.ok) {
     let message = `요청 실패 (HTTP ${response.status})`
     const detail = await readErrorDetail(response)
@@ -63,6 +90,7 @@ export function formatApprovalTime(value?: string | null): string {
 }
 export function fieldValue(submission: Submission, key: string): string {
   const value = submission.extraction.fields[key]?.value
+  if (Array.isArray(value)) return value.length ? value.join(', ') : '—'
   return value == null ? '—' : typeof value === 'boolean' ? value ? '예' : '아니오' : String(value)
 }
 export async function loadSubmissionData(signal?: AbortSignal): Promise<{ submissions: SubmissionSummary[]; postponements: Postponement[] }> {
@@ -115,6 +143,19 @@ export async function decide(item: Submission, decision: 'approved' | 'declined'
   await request(`${API_BASE}/postponements/${id}/${decision === 'approved' ? 'approve' : 'reject'}`, jsonRequest('PATCH', decision === 'approved'
     ? { note, ...scope, review_revision: item.review_revision } : { note }))
   notifyReviewChanged()
+}
+export async function correctDecision(item: Submission, decision: 'approved' | 'declined', changeReason: string, note: string, scope?: ApprovalScope): Promise<Submission> {
+  if (!changeReason.trim()) throw new Error('수정 사유를 입력하세요.')
+  if (decision === 'approved') {
+    if (!item.military_number) throw new Error('대상자가 연결되지 않은 문서는 승인할 수 없습니다.')
+    if (!scope?.start_date || !scope.end_date || scope.start_date > scope.end_date) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
+  }
+  const saved = await request<Submission>(`${API_BASE}/postponements/submissions/${encodeURIComponent(item.id)}/decision`, jsonRequest('PATCH', {
+    decision, note, change_reason: changeReason.trim(), review_revision: item.review_revision,
+    review_checks: item.review_checks, ...(decision === 'approved' ? scope : {}),
+  }))
+  notifyReviewChanged()
+  return saved
 }
 export async function verifySubmission(item: Submission, context: Record<string, Fact>): Promise<Verification> {
   const result = !item.military_number ? await request<Verification>(`${CLASSIFIER_BASE}/submissions/${item.id}/verify`, jsonRequest('POST', { context })) : await request<Verification>(`${API_BASE}/postponements/verify`, jsonRequest('POST', {

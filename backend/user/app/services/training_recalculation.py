@@ -230,6 +230,10 @@ def _hold_is_eligible(postponement: Postponement) -> bool:
     # 출입국 직권 보류는 담당자가 요건을 확인해 확정한 것이라 사유 문구·기간으로 다시 판정하지 않습니다.
     if postponement.category == "travel.hold":
         return True
+    # 문서 검토로 승인한 보류의 적용 기간은 증명된 사유 전체 기간보다 짧을 수 있습니다.
+    # 접수일 이후의 적용 기간만으로 담당자가 확정한 보류를 연기로 바꾸지 않습니다.
+    if postponement.status == "approved" and postponement.classifier_submission_id:
+        return True
     duration = 0
     if postponement.start_date and postponement.end_date:
         duration = (postponement.end_date - postponement.start_date).days + 1

@@ -64,4 +64,4 @@ AITF/
 └── presentations/            발표자료
 ```
 
-`backend/project_ai_tf.db`가 기본 업무 DB입니다. DB 경로를 변경하거나 테스트 자료를 초기화하는 작업은 백엔드 안내의 명시적인 명령으로 수행합니다. 실행 데이터·제출 원본과 빌드 결과는 소스와 구분해 관리합니다.
+`backend/project_ai_tf.db`가 기본 디버그 DB이며, 데모 데이터는 `backend/project_ai_tf_demo.db`로 분리합니다. 빌드에는 선택한 DB 하나만 포함합니다(기본 `debug`, `--db-profile demo`로 변경). DB 실행 경로와 초기화 방법은 [백엔드 안내](backend/README.md#디버그데모-db), EXE 생성은 [빌드 안내](desktop/README.md)를 참고하세요. 제출 원본과 빌드 결과는 소스와 구분해 관리합니다.

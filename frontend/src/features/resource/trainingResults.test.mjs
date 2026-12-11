@@ -1,24 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import test from 'node:test'
+import { loadTypescript } from '../../../tests/support/load-typescript.mjs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import ts from 'typescript'
 
-const require = createRequire(import.meta.url)
-function loadComponent(path, extraExports = '', dependencies = {}) {
-  const source = readFileSync(new URL(path, import.meta.url), 'utf8')
-    .replace(/import\.meta\.env\.[A-Z_]+/g, 'undefined') + extraExports
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-  })
-  const module = { exports: {} }
-  new Function('require', 'module', 'exports', outputText)(id =>
-    dependencies[id] ?? (id.startsWith('.') ? {} : require(id)), module, module.exports)
-  return module.exports
-}
-const { TrainingResultsPanel } = loadComponent('./ResourceRosterPage.tsx', '\nexport { TrainingResultsPanel }')
+const loadComponent = (path, extraExports = '', dependencies = {}) => loadTypescript(new URL(path, import.meta.url), {
+  extraExports, dependencies, stubRelativeImports: true,
+})
+const { TrainingResultsPanel, buildYearRounds } = loadComponent('./ResourceRosterPage.tsx', '\nexport { TrainingResultsPanel, buildYearRounds }')
 const record = (changes = {}) => ({ id: 1, education_year: 1, training_type: '동원훈련Ⅱ형',
   training_round: 3, attendance_status: '무단불참', training_hours: 0, prosecution_trigger: false, ...changes })
 const render = records => renderToStaticMarkup(createElement(TrainingResultsPanel, {
@@ -31,53 +20,67 @@ test('a third training round alone does not create a prosecution label', () => {
   assert.doesNotMatch(html, /고발 대상/)
 })
 
-test('a cross-year prosecution trigger is shown even on the first round', () => {
-  const html = render([record({ education_year: 2, training_round: 1, prosecution_trigger: true })])
+test('a prior-year Type I first-round prosecution trigger remains visible', () => {
+  const html = render([record({ education_year: 1, training_type: '동원훈련Ⅰ형', training_round: 1, prosecution_trigger: true })])
   assert.match(html, /무단불참 · 고발 대상/)
 })
 
 test('Type I uses the backend decision rather than inferring it from an absence', () => {
-  assert.doesNotMatch(render([record({ training_type: '동원훈련Ⅰ형' })]), /고발 대상/)
-  assert.match(render([record({ training_type: '동원훈련Ⅰ형', prosecution_trigger: true })]), /무단불참 · 고발 대상/)
+  assert.doesNotMatch(render([record({ training_type: '동원훈련Ⅰ형', training_round: 1 })]), /고발 대상/)
+  assert.match(render([record({ education_year: 2, training_type: '동원훈련Ⅰ형', training_round: 1, prosecution_trigger: true })]), /무단불참 · 고발 대상/)
 })
 
 test('later completion does not hide an existing prosecution cause', () => {
   for (const training_type of ['동원훈련Ⅰ형', '동원훈련Ⅱ형']) {
-    const html = render([record({ training_type, prosecution_trigger: true }),
+    const html = render([record({ training_type, training_round: training_type === '동원훈련Ⅰ형' ? 1 : 3, prosecution_trigger: true }),
       record({ id: 2, training_type, attendance_status: 'completed', training_hours: 32 })])
     assert.match(html, /이수 · 무단불참 고발 사유 있음/)
   }
 })
 
-test('missing prosecution reasons are never relabeled as training incompletion', () => {
-  const Profile = loadComponent('../prosecution/ProsecutionProfile.tsx', '', {
-    './useProsecutionQuery': { useProsecutionQuery: () => ({ data: { progress: [], records: [] }, loading: false, error: '' }) },
-  }).default
-  const html = renderToStaticMarkup(createElement(Profile, {
-    target: { name: '테스트', military_number: 'TEST', service_year: 1, branch: '육군', rank: '병장', prosecution_reason: null },
-    onClose: () => {},
-  }))
-  assert.match(html, /고발 사유 확인 필요/)
-  assert.doesNotMatch(html, /훈련 미이수/)
+test('postponement keeps each current round without creating a higher-round waiting label', () => {
+  for (const training_round of [1, 2, 3]) {
+    const records = [record({ training_round, attendance_status: 'postponed' })]
+    const rounds = buildYearRounds(records, 1)
+    assert.equal(rounds[training_round - 1].label, `연기 (${training_round}차 유지)`)
+    assert.equal(rounds[training_round - 1].kind, 'postponed')
+    assert.doesNotMatch(render(records), /차로 이월|이월분 대기/)
+    if (training_round < 3) assert.equal(rounds[training_round].label, '미처리')
+  }
 })
 
-test('the prosecution roster displays the triggering absence count rather than a historic streak', () => {
-  const Roster = loadComponent('../prosecution/ProsecutionRoster.tsx', '', {
-    './useProsecutionQuery': { useProsecutionQuery: () => ({ data: [], loading: false, error: '' }) },
-    '../../components/PersonnelRosterParts': {
-      RosterHeading: ({ children }) => createElement('h1', null, children),
-      RosterSummary: () => null,
-      RosterPagination: () => null,
-    },
-  }).default
-  const html = renderToStaticMarkup(createElement(Roster, {
-    revision: 0, onWrite: () => {}, writingDisabled: false,
-    targetsQuery: { data: [{ military_number: 'TEST', name: '테스트', branch: '육군', rank: '병장',
-      service_year: 2, squad_id: null, reserve_unit: '', target_years: [2],
-      prosecution_reason: '동원훈련Ⅱ형 무단불참 3회', prosecution_absence_count: 3,
-      consecutive_unexcused_absences: 99 }], loading: false, error: '' },
-  }))
-  assert.match(html, /고발 근거 무단불참/)
-  assert.match(html, /3회/)
-  assert.doesNotMatch(html, /99회|연속 무단불참/)
+test('approved postponement overrides a recorded absence in results without changing the source record', () => {
+  for (const training_type of ['동원훈련Ⅰ형', '동원훈련Ⅱ형', '기본훈련']) {
+    const original = record({ training_type, training_round: 1, effective_attendance_status: 'postponed' })
+    const html = render([original])
+    assert.match(html, /연기/)
+    assert.doesNotMatch(html, /무단불참|이월분 대기/)
+    assert.equal(original.attendance_status, '무단불참')
+    if (training_type !== '동원훈련Ⅰ형') assert.match(html, /연기 \(1차 유지\)/)
+  }
+})
+
+test('an absence advances the waiting display, while postponing that round does not advance it again', () => {
+  for (const training_round of [1, 2]) {
+    const records = [record({ training_round })]
+    assert.equal(buildYearRounds(records, 1)[training_round].label, `${training_round}차 이월분 대기`)
+    records.push(record({ id: 2, training_round: training_round + 1, attendance_status: '연기' }))
+    const rounds = buildYearRounds(records, 1)
+    assert.equal(rounds[training_round].label, `연기 (${training_round + 1}차 유지)`)
+    if (training_round === 1) assert.equal(rounds[2].label, '미처리')
+  }
+})
+
+test('a repeated same-round schedule or completion replaces the postponed display in that round only', () => {
+  for (const training_round of [1, 2, 3]) {
+    for (const attendance_status of ['scheduled', 'completed']) {
+      const records = [record({ training_round, attendance_status: 'postponed' }),
+        record({ id: 2, training_round, attendance_status, training_hours: attendance_status === 'completed' ? 8 : 0 })]
+      const rounds = buildYearRounds(records, 1)
+      assert.equal(rounds[training_round - 1].label, attendance_status === 'completed' ? '이수' : '훈련 예정')
+      assert.equal(rounds[training_round - 1].trainingHours, attendance_status === 'completed' ? 8 : 0)
+      assert.doesNotMatch(render(records), /연기|이월분 대기/)
+      if (training_round < 3) assert.equal(rounds[training_round].label, '미처리')
+    }
+  }
 })

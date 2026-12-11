@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 
 from .digital import build_digital, merge_digital, validate_content
+from user.app.database_setup import SCHEMA_VERSION, mark_prepared, open_store, startup_mode, validate_tables
 
 
 KST = timezone(timedelta(hours=9))
@@ -53,6 +54,37 @@ DAY_COLUMNS = {
     'approved_at': 'TEXT',
     'approved_by': 'TEXT',
 }
+REQUIRED_COLUMNS = {
+    'worklog_day': {'date', 'created_at', 'notes', *DAY_COLUMNS},
+    'worklog_event': {'id', 'date', 'occurred_at', 'category', 'action', 'summary',
+                      'actor', 'people_json', 'details_json', 'dedupe_key'},
+    'worklog_revision': {'date', 'revision', 'confirmed_at', 'confirmed_by',
+                        'event_count', 'last_event_id', 'snapshot_json', 'pdf'},
+}
+
+
+def initialize_schema(db) -> None:
+    """Prepare storage structure without creating a daily record or changing history."""
+    db.executescript(SCHEMA)
+    columns = {row[1] for row in db.execute('PRAGMA table_info(worklog_day)')}
+    if not set(DAY_COLUMNS) <= columns:
+        db.execute('BEGIN IMMEDIATE')
+        columns = {row[1] for row in db.execute('PRAGMA table_info(worklog_day)')}
+        for name, declaration in DAY_COLUMNS.items():
+            if name not in columns:
+                db.execute(f'ALTER TABLE worklog_day ADD COLUMN {name} {declaration}')
+        db.commit()
+    mark_prepared(db)
+
+
+def validate_schema(db) -> None:
+    # Archives created before version stamps are reusable when already complete.
+    if db.execute('PRAGMA user_version').fetchone()[0] not in {0, SCHEMA_VERSION}:
+        raise RuntimeError('업무일지 DB 구조 버전이 실행 파일과 맞지 않습니다.')
+    validate_tables(db, REQUIRED_COLUMNS, check_version=False)
+    indexes = {row[1] for row in db.execute('PRAGMA index_list(worklog_event)')}
+    if 'worklog_event_date' not in indexes:
+        raise RuntimeError('업무일지 DB 구조 준비가 필요합니다: worklog_event_date')
 
 
 def db_path() -> Path:
@@ -97,22 +129,14 @@ def _decoded(value: str | None):
 @contextmanager
 def _connection():
     path = db_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(path, timeout=30)
+    db = open_store(path, timeout=30)
     db.row_factory = sqlite3.Row
     try:
         db.execute('PRAGMA foreign_keys = ON')
-        db.executescript(SCHEMA)
-        # Existing dates and PDF versions remain unchanged; only add draft and
-        # approval metadata. Serialize schema upgrades across simultaneous starts.
-        columns = {row['name'] for row in db.execute('PRAGMA table_info(worklog_day)')}
-        if not set(DAY_COLUMNS) <= columns:
-            db.execute('BEGIN IMMEDIATE')
-            columns = {row['name'] for row in db.execute('PRAGMA table_info(worklog_day)')}
-            for name, declaration in DAY_COLUMNS.items():
-                if name not in columns:
-                    db.execute(f'ALTER TABLE worklog_day ADD COLUMN {name} {declaration}')
-            db.commit()
+        if startup_mode() == 'validate':
+            validate_schema(db)
+        else:
+            initialize_schema(db)
         yield db
         db.commit()
     except Exception:

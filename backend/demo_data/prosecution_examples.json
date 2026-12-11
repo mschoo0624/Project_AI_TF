@@ -1,0 +1,697 @@
+{
+  "source": {
+    "commit": "9369c752230dff3914632d476c51d84763f1c15f",
+    "path": "backend/project_ai_tf.db"
+  },
+  "reference_year": 2026,
+  "people": [
+    {
+      "attributes": {
+        "military_number": "14-DEMO0001",
+        "name": "백진호",
+        "branch": "육군",
+        "rank": "중사",
+        "service_year": 4,
+        "mobilization_status": "동원지정",
+        "unit": "31사단 503여단",
+        "position": "의무병",
+        "specialty": "411106",
+        "origin_type": "부사관",
+        "registration_type": "예비군 전입",
+        "discharge_date": "2022-12-31",
+        "callup_release_date": null,
+        "callup_unit": null,
+        "assembly_time": null,
+        "response_time": null,
+        "address": "광주광역시 북구 홍길동로 101",
+        "status": "active",
+        "squad_id": null,
+        "is_test_data": true
+      },
+      "annual_statuses": [
+        {
+          "service_year": 1,
+          "mobilization_status": "동원지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 2,
+          "mobilization_status": "동원지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 3,
+          "mobilization_status": "동원지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 4,
+          "mobilization_status": "동원지정",
+          "semester_completed": null
+        }
+      ],
+      "trainings": [
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅰ형",
+          "training_round": 1,
+          "start_date": "2023-06-12",
+          "required_hours": 28,
+          "completed_hours": 28,
+          "attendance_status": "completed",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 40,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 2,
+          "training_type": "동원훈련Ⅰ형",
+          "training_round": 1,
+          "start_date": "2024-06-10",
+          "required_hours": 28,
+          "completed_hours": 28,
+          "attendance_status": "completed",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 40,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 3,
+          "training_type": "동원훈련Ⅰ형",
+          "training_round": 1,
+          "start_date": "2025-06-09",
+          "required_hours": 28,
+          "completed_hours": 28,
+          "attendance_status": "completed",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 40,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 4,
+          "training_type": "동원훈련Ⅰ형",
+          "training_round": 1,
+          "start_date": "2026-10-06",
+          "required_hours": 28,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 일정",
+          "notes": null,
+          "receipt_lead_days": 40,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        }
+      ]
+    },
+    {
+      "attributes": {
+        "military_number": "23-DEMO0002",
+        "name": "김동원",
+        "branch": "육군",
+        "rank": "병장",
+        "service_year": 1,
+        "mobilization_status": "동원지정",
+        "unit": null,
+        "position": "",
+        "specialty": null,
+        "origin_type": null,
+        "registration_type": "신규",
+        "discharge_date": "2025-12-31",
+        "callup_release_date": null,
+        "callup_unit": null,
+        "assembly_time": null,
+        "response_time": null,
+        "address": "광주광역시 북구 홍길동로 102",
+        "status": "active",
+        "squad_id": null,
+        "is_test_data": true
+      },
+      "annual_statuses": [
+        {
+          "service_year": 1,
+          "mobilization_status": "동원지정",
+          "semester_completed": null
+        }
+      ],
+      "trainings": [
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅰ형",
+          "training_round": 1,
+          "start_date": "2026-10-06",
+          "required_hours": 28,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 약속",
+          "notes": null,
+          "receipt_lead_days": 40,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        }
+      ]
+    },
+    {
+      "attributes": {
+        "military_number": "23-DEMO0003",
+        "name": "이동미",
+        "branch": "육군",
+        "rank": "병장",
+        "service_year": 1,
+        "mobilization_status": "동원미지정",
+        "unit": null,
+        "position": "",
+        "specialty": null,
+        "origin_type": null,
+        "registration_type": "신규",
+        "discharge_date": "2025-12-31",
+        "callup_release_date": null,
+        "callup_unit": null,
+        "assembly_time": null,
+        "response_time": null,
+        "address": "광주광역시 북구 홍길동로 103",
+        "status": "active",
+        "squad_id": null,
+        "is_test_data": true
+      },
+      "annual_statuses": [
+        {
+          "service_year": 1,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        }
+      ],
+      "trainings": [
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2026-04-13",
+          "required_hours": 32,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 업무 일정",
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 2,
+          "start_date": "2026-07-13",
+          "required_hours": 32,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 업무 일정",
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 3,
+          "start_date": "2026-10-12",
+          "required_hours": 32,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 업무 일정",
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        }
+      ]
+    },
+    {
+      "attributes": {
+        "military_number": "19-DEMO0004",
+        "name": "박기본",
+        "branch": "육군",
+        "rank": "병장",
+        "service_year": 5,
+        "mobilization_status": "동원미지정",
+        "unit": null,
+        "position": "",
+        "specialty": null,
+        "origin_type": null,
+        "registration_type": "신규",
+        "discharge_date": "2021-12-31",
+        "callup_release_date": null,
+        "callup_unit": null,
+        "assembly_time": null,
+        "response_time": null,
+        "address": "광주광역시 북구 홍길동로 104",
+        "status": "active",
+        "squad_id": null,
+        "is_test_data": true
+      },
+      "annual_statuses": [
+        {
+          "service_year": 1,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 2,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 3,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 4,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 5,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        }
+      ],
+      "trainings": [
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2022-06-13",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 2,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2023-06-12",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 3,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2024-06-10",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 4,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2025-06-09",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "작계훈련",
+          "training_round": 1,
+          "start_date": "2026-03-23",
+          "required_hours": 6,
+          "completed_hours": 6,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": "전반기 작계훈련.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "기본훈련",
+          "training_round": 1,
+          "start_date": "2026-04-20",
+          "required_hours": 8,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 일정",
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "기본훈련",
+          "training_round": 2,
+          "start_date": "2026-07-20",
+          "required_hours": 8,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 일정",
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "작계훈련",
+          "training_round": 1,
+          "start_date": "2026-09-21",
+          "required_hours": 6,
+          "completed_hours": 6,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": "후반기 작계훈련.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "기본훈련",
+          "training_round": 3,
+          "start_date": "2026-10-19",
+          "required_hours": 8,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 일정",
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        }
+      ]
+    },
+    {
+      "attributes": {
+        "military_number": "19-DEMO0005",
+        "name": "최작계",
+        "branch": "육군",
+        "rank": "병장",
+        "service_year": 5,
+        "mobilization_status": "동원미지정",
+        "unit": null,
+        "position": "",
+        "specialty": null,
+        "origin_type": null,
+        "registration_type": "신규",
+        "discharge_date": "2021-12-31",
+        "callup_release_date": null,
+        "callup_unit": null,
+        "assembly_time": null,
+        "response_time": null,
+        "address": "광주광역시 북구 홍길동로 105",
+        "status": "active",
+        "squad_id": null,
+        "is_test_data": true
+      },
+      "annual_statuses": [
+        {
+          "service_year": 1,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 2,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 3,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 4,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        },
+        {
+          "service_year": 5,
+          "mobilization_status": "동원미지정",
+          "semester_completed": null
+        }
+      ],
+      "trainings": [
+        {
+          "service_year": 1,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2022-06-13",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 2,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2023-06-12",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 3,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2024-06-10",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 4,
+          "training_type": "동원훈련Ⅱ형",
+          "training_round": 1,
+          "start_date": "2025-06-09",
+          "required_hours": 32,
+          "completed_hours": 32,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "기본훈련",
+          "training_round": 1,
+          "start_date": "2026-03-16",
+          "required_hours": 8,
+          "completed_hours": 8,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": null,
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "작계훈련",
+          "training_round": 1,
+          "start_date": "2026-04-27",
+          "required_hours": 6,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 약속",
+          "notes": "전반기 작계훈련.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "작계훈련",
+          "training_round": 2,
+          "start_date": "2026-07-27",
+          "required_hours": 6,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 약속",
+          "notes": "전반기 작계훈련.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "작계훈련",
+          "training_round": 1,
+          "start_date": "2026-09-28",
+          "required_hours": 6,
+          "completed_hours": 6,
+          "attendance_status": "이수",
+          "completed": true,
+          "absence_reason": null,
+          "notes": "후반기 작계훈련.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 5,
+          "training_type": "작계훈련",
+          "training_round": 3,
+          "start_date": "2026-10-26",
+          "required_hours": 6,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 약속",
+          "notes": "전반기 작계훈련.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        }
+      ]
+    },
+    {
+      "attributes": {
+        "military_number": "23-DEMO0006",
+        "name": "정학생",
+        "branch": "육군",
+        "rank": "병장",
+        "service_year": 1,
+        "mobilization_status": "학생예비군",
+        "unit": null,
+        "position": "",
+        "specialty": null,
+        "origin_type": null,
+        "registration_type": "신규",
+        "discharge_date": "2025-12-31",
+        "callup_release_date": null,
+        "callup_unit": null,
+        "assembly_time": null,
+        "response_time": null,
+        "address": "광주광역시 북구 홍길동로 106",
+        "status": "active",
+        "squad_id": null,
+        "is_test_data": true
+      },
+      "annual_statuses": [
+        {
+          "service_year": 1,
+          "mobilization_status": "학생예비군",
+          "semester_completed": 1
+        }
+      ],
+      "trainings": [
+        {
+          "service_year": 1,
+          "training_type": "기본훈련",
+          "training_round": 1,
+          "start_date": "2026-04-20",
+          "required_hours": 8,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 학업 일정",
+          "notes": "학생 일부보류 대상자의 기본훈련 8시간 의무.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 1,
+          "training_type": "기본훈련",
+          "training_round": 2,
+          "start_date": "2026-07-20",
+          "required_hours": 8,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 학업 일정",
+          "notes": "학생 일부보류 대상자의 기본훈련 8시간 의무.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        },
+        {
+          "service_year": 1,
+          "training_type": "기본훈련",
+          "training_round": 3,
+          "start_date": "2026-10-19",
+          "required_hours": 8,
+          "completed_hours": 0,
+          "attendance_status": "무단불참",
+          "completed": false,
+          "absence_reason": "개인 학업 일정",
+          "notes": "학생 일부보류 대상자의 기본훈련 8시간 의무.",
+          "receipt_lead_days": 20,
+          "confirmed_by": "홍길동",
+          "deliverer": "홍길동"
+        }
+      ]
+    }
+  ]
+}

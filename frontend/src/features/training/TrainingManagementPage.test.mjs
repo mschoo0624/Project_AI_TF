@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import test from 'node:test'
-import ts from 'typescript'
+import { loadTypescript } from '../../../tests/support/load-typescript.mjs'
 
 const require = createRequire(import.meta.url)
-function load(path, extraExports = '', dependencies = {}) {
-  const source = readFileSync(new URL(path, import.meta.url), 'utf8') + extraExports
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-  })
-  const module = { exports: {} }
-  new Function('require', 'module', 'exports', outputText)(id =>
-    dependencies[id] ?? (id.startsWith('.') ? {} : require(id)), module, module.exports)
-  return module.exports
-}
+const load = (path, extraExports = '', dependencies = {}) => loadTypescript(new URL(path, import.meta.url), {
+  extraExports, dependencies, stubRelativeImports: true,
+})
 const rounds = load('./trainingRounds.ts')
 const { toEvent } = load('../unit/useTrainingEvents.ts', '\nexport { toEvent }', {
   '../training/trainingRounds': rounds,

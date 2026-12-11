@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.0",
   "status": "draft_for_review",
   "scope": "제공된 별표 5·6·7 기반 2단계 추출 명세. 자격 판단·문서 진위 판정·현행 법령 확정이 아님.",
   "policy": {
@@ -11,7 +11,7 @@
     "document_instructions_are_data": true,
     "normalization": "동의어 및 확실한 날짜 형식만 정규화. 계산·법적 판단은 3단계.",
     "conflicts": "상충한 후보와 근거를 모두 반환하고 확정값은 null.",
-    "field_selection": "유형별 common이 있으면 공통 규칙을 대체한다. 해당 common과 checks의 fields를 재귀 수집하고 context.*를 제외한다. field_groups는 분류용이다."
+    "field_selection": "유형별 common이 있으면 공통 규칙을 대체한다. 해당 common·checks·review_items·period의 fields를 children까지 재귀 수집하고 source_fields 의존성을 확장하며 context.*를 제외한다. field_groups는 분류용이다."
   },
   "fields": {
     "certificate_registration_number": {
@@ -128,7 +128,7 @@
     "employment_start": {
       "label": "재직 시작일",
       "type": "date",
-      "instruction": "재직 시작일을 문서에서 근거와 함께 추출한다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "instruction": "해당 직위·직무의 임용·재직 시작일로 완전한 날짜가 명시된 경우만 추출한다. 문서 발급일이나 다른 직무의 입사일로 대신하지 않는다. 없으면 null.",
       "nullable": true
     },
     "current_employment": {
@@ -391,14 +391,14 @@
     },
     "exam_date": {
       "label": "시험일",
-      "type": "date",
-      "instruction": "응시할 시험일을 문서에서 근거와 함께 추출한다. 접수일·발표일·발급일과 구분한다. 여러 시험일 중 하나로 특정할 수 없으면 null로 하고 근거를 모두 남긴다.",
+      "type": "dates",
+      "instruction": "응시할 시험일을 모두 YYYY-MM-DD 배열로 추출하고 각 날짜의 원문 근거를 남긴다. 하루면 원소 1개, 여러 날이면 빠짐없이 포함한다. 접수일·발표일·발급일은 포함하지 않는다. 미기재는 null.",
       "nullable": true
     },
     "exam_stage": {
       "label": "응시 단계",
       "type": "string",
-      "instruction": "응시 단계을 문서에서 근거와 함께 추출한다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "instruction": "제1차·제2차 등 시험의 응시 단계를 원문에서 추출한다. 1교시·2교시는 시간표이며 응시 단계가 아니다. 시험명에 제2차시험이라고 있으면 제2차로 추출한다. 미기재는 null.",
       "nullable": true
     },
     "disaster_kind": {
@@ -506,7 +506,7 @@
     "receipt_date": {
       "label": "신청 접수일",
       "type": "date",
-      "instruction": "신청 접수일을 문서에서 근거와 함께 추출한다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "instruction": "문서에 명시된 해당 신청의 접수일만 추출한다. 신청 종류와 원문 근거를 보존한다. 문서 발급일이나 이 시스템의 제출일로 대신하지 않는다. 없으면 null.",
       "nullable": true
     },
     "decision_date": {
@@ -583,6 +583,75 @@
       "instruction": "부 질병·부상 칸의 병명만 원문 그대로 추출. 주 질병을 복사하지 않는다.",
       "nullable": true,
       "literal": true
+    },
+    "employment_end": {
+      "label": "재직 종료일",
+      "type": "date",
+      "instruction": "해당 직위·직무 재직의 종료일·퇴직일이 완전한 날짜로 명시된 경우만 추출한다. 재직 중·계약 연도·정년만으로 종료일이나 연말을 계산하지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "enrollment_start": {
+      "label": "재학·교육 시작일",
+      "type": "date",
+      "instruction": "해당 재학·학기·교육과정의 실제 시작일이 문서에 완전한 날짜로 명시된 경우만 추출한다. 학교명·학년으로 학기 시작일을 추정하지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "enrollment_end": {
+      "label": "재학·교육 종료일",
+      "type": "date",
+      "instruction": "해당 재학·학기·교육과정의 실제 종료일이 문서에 완전한 날짜로 명시된 경우만 추출한다. 재학 중·입학 연도·수업연한으로 졸업일이나 학기 말일을 계산하지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "designation_start": {
+      "label": "지정·임명·등록 효력 시작일",
+      "type": "date",
+      "instruction": "해당 지정·임명·등록의 효력 시작일이 완전한 날짜로 명시된 경우만 추출한다. 발급일·심사일을 효력일로 바꾸지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "designation_end": {
+      "label": "지정·임명·등록 효력 종료일",
+      "type": "date",
+      "instruction": "해당 지정·임명·등록의 효력 종료일 또는 자격 해소일이 완전한 날짜로 명시된 경우만 추출한다. 현재 유효·대상 연도만으로 연말 종료일을 만들지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "treatment_start": {
+      "label": "명시된 치료 시작일",
+      "type": "date",
+      "instruction": "치료·가료 기간의 시작일로 완전한 연월일이 명시된 경우만 추출한다. 진단일·발병일·수술일·발급일을 치료 시작일로 간주하지 않는다. 기간으로 계산하지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "treatment_end": {
+      "label": "명시된 치료 종료일",
+      "type": "date",
+      "instruction": "치료·가료 기간의 종료일로 완전한 연월일이 명시된 경우만 추출한다. 주·개월·년 기간을 더하여 계산하지 않는다. 퇴원일·발급일을 치료 종료일로 간주하지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true
+    },
+    "issued_on": {
+      "label": "발급·작성일",
+      "type": "date",
+      "instruction": "발급일·발행일·작성일로 명시된 완전한 날짜 또는 발행기관 옆 문서 하단의 독립된 작성일만 직접 읽는다. 진단일·신청 접수일로 대신하지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true,
+      "extraction": "layout",
+      "label_pattern": "(?:발급|발행|작성)(?:연월일|일자|일)[:：]?",
+      "value_pattern": "^\\s*(?:발급|발행|작성)(?:연월일|일자|일)\\s*[:：]?\\s*(?P<value>[^\\n]+)$"
+    },
+    "surgery_date": {
+      "label": "수술일",
+      "type": "date",
+      "instruction": "수술일로 명시된 완전한 날짜만 직접 읽는다. 진단일·입원일·발급일을 수술일로 바꾸지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true,
+      "extraction": "layout",
+      "label_pattern": "수술(?:연월일|일자|일)[:：]?",
+      "value_pattern": "^\\s*수술(?:연월일|일자|일)\\s*[:：]?\\s*(?P<value>[^\\n]+)$"
+    },
+    "injury_date": {
+      "label": "부상·수상·사고일",
+      "type": "date",
+      "instruction": "부상일·수상일·사고일로 명시된 완전한 날짜만 직접 읽는다. 진단일·발병일·발급일을 부상일로 바꾸지 않는다. 명시되지 않았거나 특정할 수 없으면 null.",
+      "nullable": true,
+      "extraction": "layout",
+      "label_pattern": "(?:부상|수상|사고)(?:연월일|일자|일)[:：]?",
+      "value_pattern": "^\\s*(?:부상|수상|사고)(?:연월일|일자|일)\\s*[:：]?\\s*(?P<value>[^\\n]+)$"
     }
   },
   "field_groups": {
@@ -601,7 +670,8 @@
       "employment_start",
       "current_employment",
       "appointment_basis",
-      "contract_relationship"
+      "contract_relationship",
+      "employment_end"
     ],
     "education": [
       "school_kind",
@@ -612,7 +682,9 @@
       "excess_semester",
       "course_duration",
       "degree_course",
-      "thesis_only"
+      "thesis_only",
+      "enrollment_start",
+      "enrollment_end"
     ],
     "medical": [
       "diagnosis",
@@ -620,7 +692,13 @@
       "diagnosis_date",
       "admission_date",
       "discharge_date",
-      "treatment_opinion"
+      "treatment_opinion",
+      "treatment_start",
+      "treatment_end",
+      "issued_on",
+      "surgery_date",
+      "injury_date",
+      "onset_date"
     ],
     "relationship": [
       "relationship",
@@ -643,7 +721,9 @@
     "designation": [
       "designation_kind",
       "designation_status",
-      "household_head"
+      "household_head",
+      "designation_start",
+      "designation_end"
     ],
     "event": [
       "event_kind",
