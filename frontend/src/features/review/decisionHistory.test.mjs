@@ -74,6 +74,10 @@ test('completed editing keeps the opened revision during polling; cancel shows t
   props.submission = submission({ review_revision: 8, status: 'declined', note: '다른 담당자 수정' })
   const editor = nodes(render(props)).find(node => node.type === Editor)
   assert.equal(editor.props.submission, original)
+  props.active = false
+  assert.equal(nodes(render(props)).find(node => node.type === Editor).props.active, false)
+  props.active = true
+  assert.equal(nodes(render(props)).find(node => node.type === Editor).props.active, true)
   editor.props.onCancel()
   const result = render(props)
   assert.match(text(result), /다른 담당자 수정/)

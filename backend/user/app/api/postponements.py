@@ -9,6 +9,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from classifier_agent.periods import suggest_period
+
 from user.app.database import get_db
 from user.app.models.person import Person
 from user.app.models.education import Education
@@ -100,7 +102,8 @@ def review_context(submission_id: str, db: Session = Depends(get_db), _viewer: U
         .where(TrainingSession.schedule_id.in_(schedule_ids)).group_by(TrainingSession.schedule_id)
     )} if schedule_ids else {}
     application = db.scalar(select(Postponement).where(Postponement.classifier_submission_id == submission_id))
-    return {'person': {'name': person.name, 'military_number': person.military_number, 'branch': person.branch} if person else None,
+    return {'period_suggestion': suggest_period(item),
+            'person': {'name': person.name, 'military_number': person.military_number, 'branch': person.branch} if person else None,
             'trainings': [{
                 'id': row.id, 'training_type': row.training_type, 'training_round': row.training_round,
                 'training_year': row.training_year, 'scheduled_date': row.scheduled_date,

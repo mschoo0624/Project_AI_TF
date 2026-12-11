@@ -1,33 +1,30 @@
 import { useEffect, useState } from 'react'
 import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request,
-  type FieldDefinitions, type Proof, type Submission } from './classifierApi'
+  type ApprovalScope, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
+import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './approvalScope'
 import ProvisionDialog from './ProvisionDialog'
 
 const labels: Record<string, string> = { subject_name: '성명', subject_birth_date: '생년월일', patient_resident_number: '주민등록번호' }
 const DEMO_TRAINING_DATES = '2026년 5월 11일 ~ 5월 13일'
 const DEMO_TRAINING_START = '2026-05-11'
 const DEMO_TRAINING_END = '2026-05-13'
+const dateLabels = { start_date: '적용 시작일', end_date: '적용 종료일' } as const
+type DateField = keyof typeof dateLabels
 const compact = (value: string) => value.replace(/\s+/g, '')
 function displayValue(item: Submission, key: string) {
   const value = fieldValue(item, key)
   return ['medical_institution', 'doctor_license', 'certificate_registration_number', 'certificate_serial_number'].includes(key) ? compact(value) : value
 }
 
-type Comparison = {
-  person: { name: string; military_number: string; branch: string } | null
-  trainings: { id: number; training_type: string; training_round: number | null; training_year: number | null; scheduled_date: string | null; start_date: string | null; end_date: string | null }[]
-  application?: { id: number; start_date: string | null; end_date: string | null; education_record_id: number | null; status: string } | null
-}
-
-export default function EvidenceReviewPanel({ submission, onHighlight, onDone, onOpenAnalysis, onCorrected, onCancel }: {
-  submission: Submission; onHighlight: (proof: Proof[]) => void; onDone: (label: string, changed: boolean) => void; onOpenAnalysis: (id: string) => void
+export default function EvidenceReviewPanel({ submission, onHighlight, onDone, onOpenAnalysis, onCorrected, onCancel, active = true }: {
+  submission: Submission; onHighlight: (proof: Proof[]) => void; onDone: (label: string, changed: boolean) => void; onOpenAnalysis: (id: string) => void; active?: boolean
   onCorrected?: (saved: Submission) => void; onCancel?: () => void
 }) {
   const correcting = !!onCorrected
   const [item, setItem] = useState(submission)
   const [previousSubmission, setPreviousSubmission] = useState(submission)
   const [definitions, setDefinitions] = useState<FieldDefinitions>({})
-  const [comparison, setComparison] = useState<Comparison | null>(null)
+  const [comparison, setComparison] = useState<ReviewContext | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [note, setNote] = useState(submission.note ?? '')
@@ -35,9 +32,13 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   const [decision, setDecision] = useState<'approved' | 'declined' | ''>(submission.status === 'approved' || submission.status === 'declined' ? submission.status : '')
   const [number, setNumber] = useState('')
   const [showProvisions, setShowProvisions] = useState(false)
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
-  const [educationId, setEducationId] = useState('')
+  const [approvalScope, setApprovalScope] = useState<ApprovalDraft | null>(null)
+  const [hoveredDate, setHoveredDate] = useState<DateField | null>(null)
+  const [focusedDate, setFocusedDate] = useState<DateField | null>(null)
+  const activeDate = hoveredDate ?? focusedDate
+  const startDate = approvalScope?.start_date ?? ''
+  const endDate = approvalScope?.end_date ?? ''
+  const educationId = approvalScope?.education_record_id ?? ''
   const [overlapResult, setOverlapResult] = useState<{ id: string; extraction: Submission['extraction']; overlaps: boolean } | null>(null)
   if (submission !== previousSubmission) {
     setPreviousSubmission(submission)
@@ -49,25 +50,25 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   const trainingOverlap = complete && overlapResult?.id === itemId && overlapResult.extraction === extraction && overlapResult.overlaps
   useEffect(() => {
     const controller = new AbortController()
-    if (complete) {
+    if (active && complete) {
       request<{ overlaps: boolean }>(`${CLASSIFIER_BASE}/submissions/${itemId}/training-overlap?start=${DEMO_TRAINING_START}&end=${DEMO_TRAINING_END}`, { signal: controller.signal })
         .then(result => { if (!controller.signal.aborted) setOverlapResult({ id: itemId, extraction, overlaps: result.overlaps }) })
         .catch(() => { /* Missing or unavailable date evidence remains 확인 필요. */ })
     }
     return () => controller.abort()
-  }, [itemId, extraction, complete])
+  }, [itemId, extraction, complete, active])
   const trainingDates = <div className="review-db-comparison"><strong>확인된 훈련 날짜</strong><p>{DEMO_TRAINING_DATES} <span className={trainingOverlap ? 'review-match' : 'review-institution-unverified'}>{trainingOverlap ? '날짜 겹침' : '확인 필요'}</span></p></div>
   useEffect(() => {
+    if (!active || !complete) return
     const controller = new AbortController()
-    Promise.all([loadCatalog<FieldDefinitions>('field-definitions'), request<Comparison>(`${API_BASE}/postponements/submissions/${item.id}/review-context`, { signal: controller.signal })])
+    Promise.all([loadCatalog<FieldDefinitions>('field-definitions'), request<ReviewContext>(`${API_BASE}/postponements/submissions/${item.id}/review-context`, { signal: controller.signal })])
       .then(([fields, profile]) => { if (!controller.signal.aborted) {
         setDefinitions(fields); setComparison(profile)
-        setStartDate(profile.application?.start_date ?? ''); setEndDate(profile.application?.end_date ?? '')
-        setEducationId(profile.application?.education_record_id == null ? '' : String(profile.application.education_record_id))
+        setApprovalScope(current => applyApprovalContext(current, profile))
       } })
       .catch(e => { if (!controller.signal.aborted) setError(String(e)) })
     return () => controller.abort()
-  }, [item.id, item.military_number])
+  }, [item.id, item.military_number, item.application_type, item.analysis_completed_at, complete, active])
   const run = async (action: () => Promise<void>) => {
     setBusy(true); setError('')
     try { await action() } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
@@ -87,10 +88,12 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   }
   const allChecked = item.review_items.length > 0 && item.review_items.every(entry => item.review_checks[entry.id])
   const validScope = !!startDate && !!endDate && startDate <= endDate
+  const selectedTraining = comparison?.trainings.find(training => training.id === educationId)
+  const suggestion = approvalScope?.initialSuggestion
+  const highlightDate = (field: DateField | null) => onHighlight(field ? suggestion?.date_evidence?.[field]?.evidence ?? [] : [])
+  const updateScope = (changes: Partial<ApprovalScope>) => setApprovalScope(current => editApprovalScope(current, changes))
   const chooseTraining = (value: string) => {
-    setEducationId(value)
-    const training = comparison?.trainings.find(training => String(training.id) === value)
-    if (training) { setStartDate(training.start_date ?? ''); setEndDate(training.end_date ?? '') }
+    updateScope({ education_record_id: value ? Number(value) : null })
   }
   const finalDecision = (decision: 'approved' | 'declined') => {
     if (decision === 'approved' && !validScope) { setError('실제 적용 시작일과 종료일을 확인하세요.'); return }
@@ -178,9 +181,39 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
           {training.training_year ? `${training.training_year}년 · ` : ''}{training.training_type}{training.training_round ? ` ${training.training_round}차` : ''} · {training.start_date ?? training.scheduled_date ?? '일정 미등록'}{training.end_date && training.end_date !== training.start_date ? ` ~ ${training.end_date}` : ''}
         </option>)}
       </select></label>
-      <div><label>적용 시작일<input aria-label="적용 시작일" type="date" required value={startDate} max={endDate || undefined} onChange={event => setStartDate(event.target.value)} /></label>
-        <label>적용 종료일<input aria-label="적용 종료일" type="date" required value={endDate} min={startDate || undefined} onChange={event => setEndDate(event.target.value)} /></label></div>
-      <small>실제 적용 기간을 입력하세요. 위 시연용 날짜와 별도로 저장됩니다.</small>
+      {selectedTraining && <button type="button" className="review-scope-link" disabled={!selectedTraining.start_date && !selectedTraining.end_date} onClick={() => updateScope({
+        start_date: selectedTraining.start_date ?? '', end_date: selectedTraining.end_date ?? '',
+      })}>선택한 훈련 일정으로 입력</button>}
+      <div>{(['start_date', 'end_date'] as const).map(field => {
+        const evidence = suggestion?.date_evidence?.[field]
+        const originalValue = evidence?.value ?? suggestion?.[field] ?? ''
+        const currentValue = field === 'start_date' ? startDate : endDate
+        const tooltipId = `approval-${item.id}-${field}-evidence`
+        return <label key={field} className="review-scope-date"
+          onMouseEnter={() => { setHoveredDate(field); highlightDate(field) }}
+          onMouseLeave={() => { setHoveredDate(null); highlightDate(focusedDate) }}
+          onFocus={() => { setFocusedDate(field); if (!hoveredDate) highlightDate(field) }}
+          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setFocusedDate(null); highlightDate(hoveredDate) } }}
+          onKeyDown={event => { if (event.key === 'Escape') { setHoveredDate(null); setFocusedDate(null); onHighlight([]) } }}>
+          {dateLabels[field]}<input aria-label={dateLabels[field]} aria-describedby={tooltipId} type="date" required value={currentValue}
+            max={field === 'start_date' ? endDate || undefined : undefined} min={field === 'end_date' ? startDate || undefined : undefined}
+            onChange={event => updateScope({ [field]: event.target.value })} />
+          <span id={tooltipId} className="review-date-tooltip" role="tooltip" hidden={activeDate !== field}>
+            <strong>최초 추천 {field === 'start_date' ? '시작일' : '종료일'}: {originalValue || '확인 필요'}</strong>
+            <span>{evidence?.basis || suggestion?.basis || '문서에서 추천한 날짜가 없습니다. 적용 날짜를 직접 확인하세요.'}</span>
+            {currentValue !== originalValue && <span>현재 입력: {currentValue || '미입력'} · 최초 추천과 다릅니다.</span>}
+          </span>
+        </label>
+      })}</div>
+      {suggestion && <section aria-label="적용 기간 추천 근거">
+        <small><strong>{suggestion.status === 'suggested' ? '문서 기반 추천' : suggestion.status === 'partial' ? '일부 날짜 추천' : '기간 확인 필요'}</strong> · {suggestion.basis}</small>
+        {suggestion.provision && <small>관련 조항: {suggestion.provision}</small>}
+        {suggestion.warnings.map((warning, index) => <small key={index}><span className="review-evidence-warning">{warning}</span></small>)}
+        {suggestion.sources.filter(source => source.evidence.length > 0).map(source => <button key={source.field} type="button" className="review-scope-link"
+          onMouseEnter={() => onHighlight(source.evidence)} onMouseLeave={() => onHighlight([])} onFocus={() => onHighlight(source.evidence)} onBlur={() => onHighlight([])}
+          onClick={() => onHighlight(source.evidence)}>{source.label} 근거</button>)}
+      </section>}
+      <small>추천 날짜는 처음 한 번만 입력됩니다. 날짜에 마우스를 올리거나 초점을 두면 최초 계산 근거를 확인할 수 있으며, 담당자가 직접 수정할 수 있습니다.</small>
       {startDate && endDate && startDate > endDate && <small role="alert" className="review-evidence-warning">종료일은 시작일 이후여야 합니다.</small>}
     </fieldset>
     <label className="review-decision-note">비고<textarea value={note} disabled={busy} maxLength={2000} onChange={e => setNote(e.target.value)} /></label>

@@ -22,13 +22,46 @@ def test_evidence_and_date():
     assert invalid['status'] == 'invalid'
 
 
+@pytest.mark.parametrize('quote', ['입원일: 년 월 일부터', '입원일: ___년 __월 __일부터'])
+def test_empty_date_template_is_missing_with_its_location_preserved(quote):
+    field = ex.validate_field({'value': None, 'evidence': [quote]},
+                              {'type': 'date', 'label': '입원일'},
+                              {'number': 1, 'text': quote}, 'id')
+    assert field['status'] == 'missing'
+    assert field['evidence'][0]['quote'] == quote
+
+
+@pytest.mark.parametrize('quote', ['입원일: 2026년 월 일부터', '입원일: 다음 주', '입원일: 추후 결정'])
+def test_partial_or_relative_date_is_still_unresolved(quote):
+    field = ex.validate_field({'value': None, 'evidence': [quote]},
+                              {'type': 'date', 'label': '입원일'},
+                              {'number': 1, 'text': quote}, 'id')
+    assert field['status'] == 'unresolved'
+
+
+def test_empty_date_template_stays_missing_after_extraction_merge(tmp_path, monkeypatch):
+    path = tmp_path / 'form.pdf'
+    path.write_bytes(b'pdf')
+    text = '입원일: 년 월 일부터'
+    monkeypatch.setattr(ex, 'extract_pdf', lambda _: {'status': 'extracted', 'pages': [
+        {'number': 1, 'text': text, 'sources': [{'id': 'p1s1', 'text': text}]}]})
+    def client(messages):
+        fields = json.loads(messages[-1]['content'])['requested_fields']
+        return json.dumps({key: {'value': None, 'evidence_ids': ['p1s1'] if key == 'admission_date' else []} for key in fields})
+    field = ex.extract_application(path, 'postponement.illness', client=client)['fields']['admission_date']
+    assert field['status'] == 'missing'
+    assert field['evidence'][0]['source_id'] == 'p1s1'
+
+
 def test_every_type_extracts_exactly_rule_references():
     from backend.classifier_agent.verification import rules_catalog
     rules = rules_catalog()
     common, types = ex.catalog()
     used = set()
     for kind in types:
-        required = ex.rule_fields(rules['types'][kind].get('common', rules['common'])) | ex.rule_fields(rules['types'][kind]['checks']) | ex.rule_fields(rules['types'][kind].get('review_items', []))
+        entry = rules['types'][kind]
+        required = (ex.rule_fields(entry.get('common', rules['common'])) | ex.rule_fields(entry['checks'])
+                    | ex.rule_fields(entry.get('review_items', [])) | ex.rule_fields(entry.get('period', {})))
         required = ex.extraction_dependencies(required, common)
         selected = ex.selected_fields(kind)[1]
         assert set(selected) == required, kind

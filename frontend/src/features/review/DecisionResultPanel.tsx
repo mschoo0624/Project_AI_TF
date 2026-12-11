@@ -3,9 +3,9 @@ import { analysisComplete, formatApprovalTime, type Proof, type Submission } fro
 import { decisionActionLabels, decisionHistoryRows, decisionLabels } from './decisionHistory'
 import EvidenceReviewPanel from './EvidenceReviewPanel'
 
-export default function DecisionResultPanel({ submission, loading, error, onRefresh, onHighlight, onOpenAnalysis }: {
+export default function DecisionResultPanel({ submission, loading, error, onRefresh, onHighlight, onOpenAnalysis, active = true }: {
   submission: Submission; loading: boolean; error?: string; onRefresh: () => void;
-  onHighlight: (proofs: Proof[]) => void; onOpenAnalysis: (id: string) => void
+  onHighlight: (proofs: Proof[]) => void; onOpenAnalysis: (id: string) => void; active?: boolean
 }) {
   const [editing, setEditing] = useState<Submission | null>(null)
   const [saved, setSaved] = useState<Submission | null>(null)
@@ -14,7 +14,7 @@ export default function DecisionResultPanel({ submission, loading, error, onRefr
   if (editing) return <>
     {(loading || current.review_revision !== editing.review_revision || current.analysis_state !== editing.analysis_state) &&
       <p className="review-evidence-warning" role="status">최신 처리 상태를 확인하고 있습니다. 다른 변경이 있었다면 수정 취소 후 다시 열어 주세요.</p>}
-    <EvidenceReviewPanel submission={editing} onHighlight={onHighlight} onDone={() => {}} onOpenAnalysis={onOpenAnalysis}
+    <EvidenceReviewPanel submission={editing} active={active} onHighlight={onHighlight} onDone={() => {}} onOpenAnalysis={onOpenAnalysis}
       onCancel={cancel} onCorrected={result => { setSaved(result); setEditing(null); onRefresh() }} />
   </>
   return <div className="review-decision-result">

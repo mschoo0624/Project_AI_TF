@@ -33,6 +33,7 @@ export type Submission = {
   context: Record<string, Fact>; status: 'pending' | 'approved' | 'declined' | 'revoked'; note: string | null;
   confirmation_requested: boolean; created_at: string; decided_at: string | null; projectPostponementId?: number
   analysis_state?: 'queued' | 'analyzing' | 'completed' | 'failed' | 'cancelled'; analysis_error?: string | null;
+  analysis_completed_at?: string | null
   review_items: ReviewItem[]; review_checks: Record<string, boolean>; review_revision: number
   reanalysis?: boolean
   approved_at?: string | null
@@ -44,6 +45,19 @@ export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' |
   document_title?: string | null; issued_on?: string | null; document_number?: string | null; occupation?: string | null
 }
 export type ApprovalScope = { start_date: string; end_date: string; education_record_id: number | null }
+export type PeriodDateEvidence = { value: string | null; basis: string; evidence: Proof[]; fields: string[] }
+export type PeriodSuggestion = {
+  start_date: string | null; end_date: string | null; status: 'suggested' | 'partial' | 'needs_review'
+  basis: string; warnings: string[]; sources: { field: string; label: string; evidence: Proof[] }[]; provision: string
+  source_url?: string | null; effective_date?: string | null
+  date_evidence?: { start_date: PeriodDateEvidence; end_date: PeriodDateEvidence }
+}
+export type ReviewContext = {
+  person: { name: string; military_number: string; branch: string } | null
+  trainings: { id: number; training_type: string; training_round: number | null; training_year: number | null; scheduled_date: string | null; start_date: string | null; end_date: string | null }[]
+  application?: { id: number; start_date: string | null; end_date: string | null; education_record_id: number | null; status: string } | null
+  period_suggestion?: PeriodSuggestion
+}
 export type MatchedPerson = { military_number: string; name: string; branch: string; status: string; service_year: number; position?: string; mobilization_status?: string }
 export type Postponement = { id: number; person_id: string; classifier_submission_id: string | null; status: string; type: string; category: string | null; reason: string; approved_at?: string | null; start_date?: string | null; end_date?: string | null; training_year?: number | null }
 export type ApplicationType = { id: string; label: string }

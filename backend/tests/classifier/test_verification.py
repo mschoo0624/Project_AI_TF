@@ -71,6 +71,113 @@ def test_tampered_evidence_cannot_pass():
     assert verify_application([doc], context())['result'] == 'review_required'
 
 
+def split_evidence_document(field='diagnosis_date', value='2026-04-16', label='진단 연월일', text='2026 년 4월 16일'):
+    doc = document('postponement.illness', {field: value})
+    doc['pdf']['pages'][0].update(text=f'{label}\n{text}', sources=[
+        {'id': 'p1s1', 'text': label}, {'id': 'p1s2', 'text': text},
+    ])
+    doc['fields'][field]['evidence'] = [
+        {'document_id': doc['document_id'], 'page': 1, 'source_id': source['id'], 'quote': source['text']}
+        for source in doc['pdf']['pages'][0]['sources']
+    ]
+    return doc
+
+
+@pytest.mark.parametrize(('field', 'value', 'label', 'text'), [
+    ('diagnosis_date', '2026-04-16', '진단 연월일', '2026 년 4월 16일'),
+    ('subject_name', '테스트', '환자의 성명', '테스트'),
+])
+def test_field_value_uses_label_and_value_evidence_collectively(field, value, label, text):
+    doc = split_evidence_document(field, value, label, text)
+
+    actual, state, proof = Evaluation([doc], {}).read_raw(field)
+
+    assert (actual, state) == (value, 'pass')
+    assert proof == doc['fields'][field]['evidence']
+
+
+def test_evidence_on_multiple_pages_keeps_each_quotes_original_page():
+    doc = split_evidence_document()
+    page = doc['pdf']['pages'][0]
+    label_source, value_source = page['sources']
+    page.update(text=label_source['text'], sources=[label_source])
+    doc['pdf']['pages'].append({'number': 2, 'text': value_source['text'], 'sources': [value_source]})
+    doc['fields']['diagnosis_date']['evidence'][1]['page'] = 2
+
+    value, state, proof = Evaluation([doc], {}).read_raw('diagnosis_date')
+
+    assert (value, state) == ('2026-04-16', 'pass')
+    assert [entry['page'] for entry in proof] == [1, 2]
+
+
+def test_evidence_supports_line_ids_for_legacy_pages_without_sources():
+    doc = split_evidence_document()
+    doc['pdf']['pages'][0].pop('sources')
+    for number, proof in enumerate(doc['fields']['diagnosis_date']['evidence'], 1):
+        proof['source_id'] = f'p1l{number}'
+
+    assert Evaluation([doc], {}).read_raw('diagnosis_date')[:2] == ('2026-04-16', 'pass')
+
+
+@pytest.mark.parametrize('tamper', ['quote', 'document_id', 'page', 'source_id', 'source_quote', 'unsupported_value'])
+def test_valid_value_quote_does_not_hide_forged_or_unsupported_evidence(tamper):
+    doc = split_evidence_document()
+    label = doc['fields']['diagnosis_date']['evidence'][0]
+    if tamper == 'quote':
+        label['quote'] = '원문에 없는 라벨'
+    elif tamper == 'document_id':
+        label['document_id'] = 'different-document'
+    elif tamper == 'page':
+        doc['pdf']['pages'].append({'number': 2, 'text': '다른 페이지'})
+        label['page'] = 2
+        label.pop('source_id')
+    elif tamper == 'source_id':
+        label['source_id'] = 'missing-source'
+    elif tamper == 'source_quote':
+        label['source_id'] = 'p1s2'
+    else:
+        doc['fields']['diagnosis_date']['value'] = '2026-04-17'
+
+    value, state, _ = Evaluation([doc], {}).read_raw('diagnosis_date')
+
+    assert value is None and state == 'review'
+
+
+@pytest.mark.parametrize('text', ['년 월 일', '____년 __월 __일'])
+def test_legacy_unresolved_blank_date_form_is_missing_with_verified_evidence(text):
+    doc = split_evidence_document('onset_date', None, '발병 연월일', text)
+    doc['fields']['onset_date']['status'] = 'unresolved'
+
+    value, state, proof = Evaluation([doc], {}).read_raw('onset_date')
+
+    assert value is None and state == 'missing'
+    assert proof == doc['fields']['onset_date']['evidence']
+    assert doc['fields']['onset_date']['status'] == 'unresolved'
+
+
+@pytest.mark.parametrize('text', ['2026년 월 일', '2026년 4월', '미상', '진단일로부터 8주'])
+def test_partial_or_relative_date_evidence_stays_unresolved(text):
+    doc = split_evidence_document('onset_date', None, '발병 연월일', text)
+    doc['fields']['onset_date']['status'] = 'unresolved'
+
+    assert Evaluation([doc], {}).read_raw('onset_date')[:2] == (None, 'review')
+
+
+@pytest.mark.parametrize('problem', ['fabricated_quote', 'wrong_document', 'invalid', 'conflicting'])
+def test_untrusted_or_invalid_blank_date_form_is_not_treated_as_missing(problem):
+    doc = split_evidence_document('onset_date', None, '발병 연월일', '년 월 일')
+    field = doc['fields']['onset_date']
+    field['status'] = 'unresolved'
+    if problem == 'fabricated_quote':
+        doc['pdf']['pages'][0]['sources'][1]['text'] = '다른 원문'
+    elif problem == 'wrong_document':
+        field['evidence'][1]['document_id'] = 'different-document'
+    else:
+        field['status'] = problem
+
+    assert Evaluation([doc], {}).read_raw('onset_date')[:2] == (None, 'review')
+
+
 def test_name_mismatch_and_wrong_number_not_masked_by_birthday():
     assert verify_application([illness(subject_name='김철수')], context())['result'] == 'not_met'
     doc = illness(subject_service_number='wrong', subject_birth_date='1990-01-01')

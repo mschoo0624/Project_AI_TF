@@ -439,6 +439,63 @@ def test_illness_hold_requires_evidence_and_minimum_duration() -> None:
     assert _hold_is_eligible(hold) is False
 
 
+@pytest.mark.parametrize("category", ["policy.long_illness", "statutory.overseas"])
+@pytest.mark.parametrize(("linked", "status", "credited", "carry_type"), [
+    (True, "approved", 8, "동원훈련Ⅰ형"),
+    (False, "approved", 0, "동원훈련Ⅱ형"),
+    (True, "pending", 0, "동원훈련Ⅰ형"),
+])
+def test_reviewed_hold_keeps_decided_type_with_short_application_period(
+    db: Session, category: str, linked: bool, status: str, credited: int, carry_type: str,
+) -> None:
+    person = make_person(db, 2, "동원지정")
+    record = Education(
+        person_id=person.military_number,
+        education_year=1,
+        training_year=2026,
+        scheduled_date=date(2026, 6, 1),
+        training_type="동원훈련Ⅰ형",
+        training_round=1,
+        attendance_status="scheduled",
+        training_hours=0,
+    )
+    db.add(record)
+    db.flush()
+    hold = Postponement(
+        person_id=person.military_number,
+        type="hold",
+        reason="담당자가 확인한 보류 사유",
+        category=category,
+        status=status,
+        training_year=2026,
+        education_record_id=record.id,
+        start_date=date(2026, 5, 20),
+        end_date=date(2026, 6, 30),
+        credited_hours=8,
+        source_file="supporting-document.pdf",
+        classifier_submission_id="qwen_" + "a" * 32 if linked else None,
+    )
+    db.add(hold)
+
+    recalculate_person(db, person.military_number, today=date(2027, 1, 2))
+
+    result = db.scalars(select(TrainingYearResult).where(
+        TrainingYearResult.person_id == person.military_number,
+        TrainingYearResult.service_year == 1,
+        TrainingYearResult.training_type == "동원훈련Ⅰ형",
+    )).one()
+    assert result.credited_hours == credited
+    assert result.unmet_hours == 28 - credited
+    carryover = db.scalars(select(TrainingCarryover).where(
+        TrainingCarryover.person_id == person.military_number,
+        TrainingCarryover.origin_year == 1,
+    )).one()
+    assert carryover.training_type == carry_type
+    assert carryover.remaining_hours == 28 - credited
+    assert hold.type == "hold"
+    assert hold.status == status
+
+
 @pytest.mark.parametrize(("convert", "expected_type"), [
     (True, "동원훈련Ⅱ형"),
     (False, "동원훈련Ⅰ형"),

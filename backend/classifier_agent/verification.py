@@ -4,7 +4,8 @@ import hashlib
 from pathlib import Path
 import re
 
-from .extraction import BASE, catalog, validate_field
+from .extraction import BASE, blank_date_form, catalog, validate_field
+from .layout import sources_for
 from .specification_cache import load_json
 
 RULES = BASE / 'verification_rules.json'
@@ -78,6 +79,35 @@ def _aggregate(states, mode='all'):
     return 'pass'
 
 
+def _valid_field_evidence(value, quotes, spec, doc):
+    """Check every citation's origin, then check the value using its evidence set."""
+    if not isinstance(quotes, list) or not quotes:
+        return False
+    groups = {}
+    for quote in quotes:
+        if not isinstance(quote, dict) or quote.get('document_id') != doc.get('document_id'):
+            return False
+        page = next((p for p in doc.get('pdf', {}).get('pages', []) if p['number'] == quote.get('page')), None)
+        if page is None:
+            return False
+        origin = page
+        if quote.get('source_id') is not None:
+            source = next((s for s in sources_for(page) if s.get('id') == quote['source_id']), None)
+            if source is None:
+                return False
+            origin = {'number': page['number'], 'text': source['text']}
+        # A label need not contain the value, but it must really exist at the
+        # cited location. A second valid quote cannot excuse a forged citation.
+        checked = validate_field({'value': None, 'evidence': [quote.get('quote')]}, spec, origin, doc['document_id'])
+        if checked['errors']:
+            return False
+        groups.setdefault(page['number'], (page, []))[1].append(quote['quote'])
+    # Keep pages separate while allowing contextual labels without repeating
+    # the value. Type, literal-value and exact-date checks remain unchanged.
+    return any(not validate_field({'value': value, 'evidence': texts}, spec, page, doc['document_id'])['errors']
+               for page, texts in groups.values())
+
+
 class Evaluation:
     def __init__(self, documents, context):
         self.documents, self.context = documents, context
@@ -122,6 +152,14 @@ class Evaluation:
             field = doc.get('fields', {}).get(key)
             if not field:
                 continue
+            quotes = field.get('evidence', [])
+            if (field.get('status') == 'unresolved' and field.get('value') is None and not field.get('errors')
+                    and _valid_field_evidence(None, quotes, spec, doc)
+                    and blank_date_form([quote['quote'] for quote in quotes], spec)):
+                # Older extraction results kept blank date forms as unresolved.
+                # Read verified empty forms as missing without rewriting storage.
+                evidence.extend(quotes)
+                continue
             if field.get('status') in ('invalid', 'conflicting', 'unresolved') or field.get('errors'):
                 invalid = True
                 evidence.extend(field.get('evidence', []))
@@ -129,17 +167,7 @@ class Evaluation:
             value = field.get('value')
             if value is None:
                 continue
-            quotes = field.get('evidence', [])
-            valid = bool(quotes)
-            for quote in quotes:
-                if not isinstance(quote, dict):
-                    valid = False; continue
-                page = next((p for p in doc.get('pdf', {}).get('pages', []) if p['number'] == quote.get('page')), None)
-                if page is None or quote.get('document_id') != doc.get('document_id'):
-                    valid = False; continue
-                checked = validate_field({'value': value, 'evidence': [quote.get('quote')]}, spec, page, doc['document_id'])
-                if checked['errors']: valid = False
-            if not valid:
+            if not _valid_field_evidence(value, quotes, spec, doc):
                 invalid = True
             else:
                 if not any(_same(value, v) for v in values): values.append(value)

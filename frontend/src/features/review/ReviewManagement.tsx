@@ -149,7 +149,7 @@ function RosterView({ people, onSelect }: { people: Person[]; onSelect: (person:
   </section>
 }
 
-function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; completed: QueueItem[]; onOpenAnalysis: (id: string) => void }) {
+function InboxView({ queue, completed, onOpenAnalysis, active = true }: { queue: QueueItem[]; completed: QueueItem[]; onOpenAnalysis: (id: string) => void; active?: boolean }) {
   const [view, setView] = useState<'pending' | 'completed'>('pending')
   const source = view === 'pending' ? queue : completed
   const listTitle = view === 'pending' ? '검토 대상자 목록' : '처리 완료 문서'
@@ -165,7 +165,7 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
   const pageSize = 20
   const selected = items.find(item => item.id === selectedId) ?? null
   const [detailRevision, setDetailRevision] = useState(0)
-  const detail = useSubmissionDetail(selected?.submission, detailRevision)
+  const detail = useSubmissionDetail(selected?.submission, detailRevision, active)
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     return term ? items.filter(item => item.person_name.toLowerCase().includes(term) || item.person_id.toLowerCase().includes(term)) : items
@@ -231,15 +231,15 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
         <div className="review-pdf-empty">{selected ? '이 서류에는 PDF 경로가 등록되어 있지 않습니다.' : '왼쪽에서 서류를 선택하세요.'}</div>}
     </section>
     <aside className="review-confirm-panel" aria-label={view === 'pending' ? '검토 대상자 확인' : '검토결과'}>
-      <button type="button" className="review-confirm-title" aria-expanded={showReview} onClick={() => setShowReview(current => !current)}>
+      <button type="button" className="review-confirm-title" aria-expanded={showReview} onClick={() => { setShowReview(current => !current); setHighlights([]) }}>
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M6 2.5h8l5 5V21H6z"/><path d="M14 2.5V8h5M9 14l2 2 4-5"/></svg>
         <span>{view === 'pending' ? '검토대상자확인' : '검토결과'}</span><small>{showReview ? '접기 ▲' : '펼치기 ▼'}</small>
       </button>
-      {showReview && (selected ? detail.item ? view === 'completed' ?
-        <DecisionResultPanel key={selected.id} submission={detail.item} loading={detail.loading} error={detail.error} onRefresh={() => setDetailRevision(value => value + 1)} onHighlight={setHighlights} onOpenAnalysis={onOpenAnalysis} /> :
-        <EvidenceReviewPanel key={selected.id} submission={detail.item} onHighlight={setHighlights} onDone={onDone} onOpenAnalysis={onOpenAnalysis} /> :
+      <div hidden={!showReview}>{selected ? detail.item ? view === 'completed' ?
+        <DecisionResultPanel key={selected.id} submission={detail.item} active={active} loading={detail.loading} error={detail.error} onRefresh={() => setDetailRevision(value => value + 1)} onHighlight={setHighlights} onOpenAnalysis={onOpenAnalysis} /> :
+        <EvidenceReviewPanel key={selected.id} submission={detail.item} active={active} onHighlight={setHighlights} onDone={onDone} onOpenAnalysis={onOpenAnalysis} /> :
         <p className="review-empty-state">{detail.error || '검토 정보를 불러오는 중…'}</p> :
-        <p className="review-empty-state">서류를 선택하세요.</p>)}
+        <p className="review-empty-state">서류를 선택하세요.</p>}</div>
     </aside>
     <span className="review-visually-hidden" aria-live="polite">{listTitle} {view === 'pending' ? left : items.length}건</span>
   </div>
@@ -284,7 +284,11 @@ export default function ReviewManagement({ active = true }: { active?: boolean }
   return <div className="review-management">
     <Tabs tab={tab} setTab={setTab} />
     <main className={`review-main-content${tab === 'roster' ? ' review-roster-content' : ''}`}>
-      {tab === 'ai' ? <PostponementModule active={active} initialSelectedId={analysisId} /> : error ? <div role="alert" className="review-load-error"><strong>데이터를 불러오지 못했습니다</strong><p>{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 불러오기</button></div> : !data ? <div className="review-loading">불러오는 중…</div> : tab === 'roster' ? <RosterView people={data.people} onSelect={setSelectedPerson} /> : <InboxView queue={data.queue} completed={data.completed} onOpenAnalysis={id => { setAnalysisId(id); setTab('ai') }} />}
+      {tab === 'ai' && <PostponementModule active={active} initialSelectedId={analysisId} />}
+      {tab !== 'ai' && (error ? <div role="alert" className="review-load-error"><strong>데이터를 불러오지 못했습니다</strong><p>{error}</p><button type="button" onClick={() => setRevision(value => value + 1)}>다시 불러오기</button></div> : !data ? <div className="review-loading">불러오는 중…</div> : tab === 'roster' ? <RosterView people={data.people} onSelect={setSelectedPerson} /> : null)}
+      {data && <div className="review-inbox-pane" hidden={tab !== 'inbox' || !!error}>
+        <InboxView active={active && tab === 'inbox' && !error} queue={data.queue} completed={data.completed} onOpenAnalysis={id => { setAnalysisId(id); setTab('ai') }} />
+      </div>}
     </main>
     {selectedPerson && <PersonDetail person={selectedPerson} onClose={() => setSelectedPerson(null)} />}
   </div>

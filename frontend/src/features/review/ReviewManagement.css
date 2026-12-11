@@ -18,6 +18,8 @@
   outline: 2px solid var(--review-blue); outline-offset: -2px;
 }
 .review-main-content { min-width: 0; padding: 9px 28px 14px 12px; }
+.review-inbox-pane { height: 100%; min-height: 0; min-width: 0; }
+.review-inbox-pane[hidden] { display: none; }
 .review-inbox-grid {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1.05fr);
   gap: 26px; min-width: 0;
@@ -46,6 +48,11 @@
 .review-approval-scope > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .review-approval-scope input, .review-approval-scope select { width: 100%; min-width: 0; padding: 6px; border: 1px solid #ccd7e7; border-radius: 4px; background: #fff; font: inherit; }
 .review-approval-scope small { display: block; color: #60718b; line-height: 1.5; }
+.review-scope-date { position: relative; }
+.review-date-tooltip { position: absolute; z-index: 2; top: 100%; width: calc(200% + 8px); max-width: 280px; padding: 9px 11px; border: 1px solid #b8cbe4; border-radius: 6px; background: #f3f7ff; box-shadow: 0 3px 10px #18314f20; color: #233d60; font-size: 12px; line-height: 1.5; }
+.review-scope-date:last-child .review-date-tooltip { right: 0; }
+.review-date-tooltip:not([hidden]) { display: flex; flex-direction: column; gap: 4px; }
+.review-scope-link { margin: 4px 8px 10px 0; padding: 0; border: 0; background: transparent; color: #087af4; font-size: 12px; text-decoration: underline; }
 .review-decision-result p { font-size: 13px; white-space: pre-wrap; }
 .review-decision-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .review-decision-history { margin-top: 20px; font-size: 12px; }
