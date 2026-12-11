@@ -35,6 +35,12 @@ export type PlanPerson = {
   reason?: string
   review_warning?: string | null
   unplaced_reason?: string | null
+  /** Pool rows only: an open seat is available for this person in the focused squad. */
+  vacancy_ok?: boolean
+  /** Pool rows only: members of the focused squad this person may legally replace. */
+  substitutes_for?: string[]
+  /** Pool rows only: a saved member swapped out in this edited plan. */
+  released?: boolean
 }
 
 export type PlanSquad = {
@@ -50,6 +56,8 @@ export type PlanSquad = {
   remaining_seats: number
   members: PlanPerson[]
   proposed: PlanPerson[]
+  driver_count?: number
+  driver_candidates?: number
 }
 
 export type OverviewPerson = PlanPerson & {
@@ -79,6 +87,8 @@ export type FormationPlan = {
   excluded_by_reason: Record<string, number>
   unplaced_by_reason: Record<string, number>
   squads: PlanSquad[]
+  /** Report only (no rule): squads whose preview seats no 운전병, with their pool candidates. */
+  squads_without_driver?: { squad_id: number; name: string; path: string; driver_candidates: number }[]
   available: { priority: number; label: string; people: PlanPerson[] }[]
   assignments: { military_number: string; name: string; squad_id: number; squad_name: string }[]
   people: OverviewPerson[]
@@ -107,8 +117,13 @@ export type SquadPool = {
   capacity: number
   seated: number
   remaining_seats: number
+  seated_members?: string[]
+  cadre_priority?: string[]
+  cadre_priority_source?: string
   assignable: PlanPerson[]
   blocked_by_reason: Record<string, number>
+  driver_count?: number
+  driver_candidates?: number
 }
 
 export type PlanValidation = {
@@ -132,6 +147,7 @@ export type ConfirmResult = {
   vacancies: number
   total_shortfall: number
   assigned: { military_number: string; name: string; squad_id: number; squad_name: string }[]
+  released?: { military_number: string; name: string; squad_id: number }[]
   review_warnings: string[]
   remaining_eligible: number
   excluded_candidates: number
@@ -205,18 +221,23 @@ export const previewFormation = (nodeId: number, cadrePriority: readonly string[
 export const validateFormation = (
   nodeId: number, placements: RequestPlacement[], focusPerson: string | null,
   focusSquad?: number | null, signal?: AbortSignal,
+  options: { releases?: readonly string[]; cadrePriority?: readonly string[] | null } = {},
 ) => {
   const body: Record<string, unknown> = { placements }
   if (focusPerson) body.focus_person = focusPerson
   if (focusSquad != null) body.focus_squad = focusSquad
+  if (options.releases?.length) body.releases = options.releases
+  if (options.cadrePriority) body.cadre_priority = options.cadrePriority
   return request<PlanValidation>(`/organization/${nodeId}/auto-fill/validate`,
     json('POST', body, signal), '편성안을 검증하지 못했습니다.')
 }
 
 export const confirmFormation = (
   nodeId: number, snapshotId: string, placements: RequestPlacement[], cadrePriority: readonly string[],
+  releases: readonly string[] = [],
 ) => request<ConfirmResult>(`/organization/${nodeId}/auto-fill/confirm`,
-  json('POST', { snapshot_id: snapshotId, placements, cadre_priority: cadrePriority }), '자동편성을 확정하지 못했습니다.')
+  json('POST', { snapshot_id: snapshotId, placements, cadre_priority: cadrePriority, releases }),
+  '자동편성을 확정하지 못했습니다.')
 
 export const saveCadrePriority = (nodeId: number, order: readonly string[]) =>
   request<{ root_id: number; cadre_priority: string[]; source: string }>(`/organization/${nodeId}/cadre-priority`,

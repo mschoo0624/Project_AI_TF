@@ -25,6 +25,8 @@ from user.app.services.training_recalculation import recalculate_person
 
 KOREA = ZoneInfo("Asia/Seoul")
 TASK_ORDER = {"release": 0, "hold": 1, "hold_apply": 2, "defer": 3, "recheck": 4, "reboard": 5, "review": 6}
+# 화면의 '처리할 일' 구역: 보류로 바꾸는 일 / 연기로 바꾸는 일 / 그 밖의 일(해소·재검토·재승선·직접 확인)
+TASK_GROUPS = {"hold": "hold", "hold_apply": "hold", "defer": "defer"}
 
 
 def today_korea() -> date:
@@ -135,7 +137,8 @@ def _task(task_type: str, state: State, chain: rules.Chain, *, title: str, reaso
     trainings = trainings or []
     key = f"{task_type}:{state.person.military_number}:{chain.anchor_id}:{extra}"
     return {
-        "key": key, "type": task_type, "kind": chain.kind, "title": title, "reason": reason,
+        "key": key, "type": task_type, "group": TASK_GROUPS.get(task_type, "other"), "kind": chain.kind,
+        "title": title, "reason": reason,
         "person_id": state.person.military_number, "name": state.person.name,
         "record_id": chain.records[-1].id, "anchor_id": chain.anchor_id, "due": due, "action": action,
         "blocked": blocked, "warning": warning, "decision_id": decision_id,
@@ -475,6 +478,29 @@ def confirm_task(db: Session, key: str, signature: str, note: str, actor: str, a
     recalculate_person(db, person_id, 1, f"travel_{task['type']}", actor, actor_user_id=actor_id)
     records.audit(db, person_id, chain.records[-1].id, actor, actor_id, "travel.confirm", before,
                   f"{state.person.name} 출입국 {task['title']} 확정")
+
+
+def preview_confirm(db: Session, key: str, signature: str, actor: str, actor_id: int | None,
+                    today: date | None = None) -> dict[str, object]:
+    """확정하면 소속 분대에서 해제되는지 미리 봅니다. 실제 확정을 실행해 보고, 호출한 쪽에서 반드시 rollback합니다.
+
+    편성 해제 판단은 확정 경로와 같은 recalculate_person → reconcile_assignment_eligibility를 그대로 씁니다.
+    """
+    from user.app.services.organization_labels import squad_labels
+    from user.app.services.person_status import assignment_blockers
+
+    parts = key.split(":")
+    person = db.get(Person, parts[1]) if len(parts) == 4 else None
+    if person is None:
+        raise TravelConflict("화면을 불러온 뒤 내용이 바뀌었습니다. 새로고침 후 다시 확인하세요.")
+    squad_id = person.squad_id
+    squad_label = squad_labels(db, [squad_id], full_path=True).get(squad_id) if squad_id is not None else None
+    confirm_task(db, key, signature, "", actor, actor_id, today)
+    db.flush()
+    released = squad_id is not None and person.squad_id is None
+    reason = assignment_blockers(db, [person], today=today).get(person.military_number, "") if released else ""
+    return {"person_id": person.military_number, "name": person.name, "squad_id": squad_id,
+            "squad_label": squad_label, "will_release": released, "release_reason": reason}
 
 
 def _release(db: Session, state: State, chain: rules.Chain, decision: TravelDecision, actor: str) -> None:

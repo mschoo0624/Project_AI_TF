@@ -26,11 +26,27 @@ export type TravelRecord = RecordInput & {
 export type TaskTraining = {
   education_id: number; training_type: string; round: number; start: string; end: string; status: string
 }
+export type TaskGroup = 'hold' | 'defer' | 'other'
 export type Task = {
   key: string; type: 'release' | 'hold' | 'hold_apply' | 'defer' | 'recheck' | 'reboard' | 'review'; kind: Kind
+  /** 서버가 분류한 처리할 일 묶음 (보류 전환 / 연기 전환 / 그 밖) */
+  group: TaskGroup
   title: string; reason: string; person_id: string; name: string; record_id: number; due: string | null
   action: string | null; blocked: string; warning: string; trainings: TaskTraining[]; signature: string
+  squad_id: number | null; squad_label: string | null
 }
+/** 확정 전 미리보기: 확정하면 현재 분대에서 해제되는지 서버가 계산합니다. */
+export type TaskPreview = {
+  person_id: string; name: string; squad_id: number | null; squad_label: string | null
+  will_release: boolean; release_reason: string
+}
+
+/** 서버의 group 값으로만 나눕니다(보류·연기 판단을 화면에서 다시 하지 않습니다). */
+export const groupTasks = (tasks: Task[]) => ({
+  hold: tasks.filter(task => task.group === 'hold'),
+  defer: tasks.filter(task => task.group === 'defer'),
+  other: tasks.filter(task => task.group !== 'hold' && task.group !== 'defer'),
+})
 export type Overview = {
   today: string; tasks: Task[]; records: TravelRecord[]
   rules: { hold_days: number; merge_days: number; count_domestic: boolean; reboard_days: number }

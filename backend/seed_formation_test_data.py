@@ -122,6 +122,20 @@ SPECS = (
     # 대조군: 다른 소속 (소속 불일치로 제외되어야 함).
     Spec("대조군: 평창동대", 6, "소총수", (1, 2, 3, 4), unit=CONTROL_UNITS[0], exclusion="소속 불일치"),
     Spec("대조군: '삼각 동대'", 2, "소총수", (2, 3), unit=CONTROL_UNITS[1], exclusion="소속 불일치"),
+    # 예비 운전병 (좌석 수를 넘는 교체 후보): 연차 × 대형/중형/소형 조합을 고르게 채운다.
+    # Appended last so the names and 군번 generated for the blocks above stay unchanged.
+    Spec("예비 운전병 지정", 36, "운전병", (1, 2, 3, 4), mobilization="동원지정", licenses=LICENSES),
+    Spec("예비 운전병 미지정", 36, "운전병", (1, 2, 3, 4), licenses=LICENSES),
+    Spec("예비 운전병 5~6", 6, "운전병", (5, 6), licenses=LICENSES),
+    Spec("예비 운전병 7~8", 6, "운전병", (7, 8), licenses=LICENSES),
+    Spec("예비 운전병 부사관 지정", 3, "운전병", (1, 3, 5), rank="중사", mobilization="동원지정",
+         licenses=LICENSES),
+    Spec("예비 운전병 부사관 미지정", 3, "운전병", (2, 4, 6), rank="중사", licenses=LICENSES),
+    Spec("예비 운전병 부사관 7~8", 3, "운전병", (7, 8, 7), rank="중사", licenses=LICENSES),
+    Spec("예비 운전병 장교 지정", 3, "운전병", (2, 4, 6), rank="대위", mobilization="동원지정",
+         licenses=LICENSES),
+    Spec("예비 운전병 장교 미지정", 3, "운전병", (1, 3, 5), rank="대위", licenses=LICENSES),
+    Spec("예비 운전병 장교 7~8", 3, "운전병", (8, 7, 8), rank="대위", licenses=LICENSES),
 )
 
 
@@ -509,6 +523,35 @@ def distribution_table(rows: list[dict[str, object]]) -> str:
     return "\n".join(lines)
 
 
+def driver_report(db) -> list[dict[str, object]]:
+    """Per squad: 운전병 seated (saved + preview) and 운전병 left in its legal pool.
+
+    Report only; no squad is required to contain a 운전병. The pool comes from the shared
+    `focus_squad` validation of the current preview, so it uses the same placement rules.
+    """
+    from user.app.services.organization import formation_overview, root_node_id, validate_formation_plan
+
+    root_id = root_node_id(db)
+    preview = formation_overview(db, root_id)
+    placements = [(row["military_number"], row["squad_id"]) for row in preview["assignments"]]
+    report = []
+    for squad in preview["squads"]:
+        pool = validate_formation_plan(db, root_id, placements, focus_squad=squad["squad_id"])["squad_pool"]
+        report.append({"squad_id": squad["squad_id"], "path": squad["path"], "category": squad["category"],
+                       "seated_drivers": pool["driver_count"], "pool_drivers": pool["driver_candidates"]})
+    return report
+
+
+def driver_table(report: list[dict[str, object]]) -> str:
+    header = ("분대", "분대 구분", "배치 운전병", "배치 가능 운전병 후보")
+    lines = [" | ".join(header), " | ".join("---" for _ in header)]
+    for row in report:
+        lines.append(" | ".join(str(row[key]) for key in ("path", "category", "seated_drivers", "pool_drivers")))
+    missing = [str(row["path"]) for row in report if not row["seated_drivers"]]
+    lines.append(f"운전병 없는 분대: {', '.join(missing) if missing else '없음'}")
+    return "\n".join(lines)
+
+
 def run_auto_fill(db) -> dict[str, object]:
     """Preview and confirm 자동편성 for the root through the shared service."""
     from sqlalchemy import select
@@ -584,10 +627,15 @@ def main() -> None:
     print(json.dumps({"counts": result["counts"],
                       "excluded_by_reason": result["excluded_by_reason"]},
                      ensure_ascii=False, indent=1))
+    with Session(engine) as db:
+        print("운전병 (미리보기 기준)")
+        print(driver_table(driver_report(db)))
     if args.auto_fill:
         with Session(engine) as db:
             report = run_auto_fill(db)
-        print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
+            print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
+            print("운전병 (자동편성 확정 후)")
+            print(driver_table(driver_report(db)))
     engine.dispose()
 
 

@@ -47,14 +47,18 @@ class FormationPreviewRequest(BaseModel):
 
 class FormationPlanValidation(BaseModel):
     placements: list[Placement] = Field(default_factory=list, max_length=5000)
+    # 교체로 빠지는 기존 편성 인원 (확정 전까지는 가상으로만 제외).
+    releases: list[str] = Field(default_factory=list, max_length=5000)
     focus_person: str | None = Field(default=None, min_length=1, max_length=50)
-    # 이 분대에 배치 가능한 남은 인원 목록을 함께 반환 (한 분대씩 보는 미리보기용).
+    # 이 분대에 배치·교체 가능한 인원 목록을 함께 반환 (정원이 찬 분대도 포함).
     focus_squad: int | None = Field(default=None, ge=1)
+    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
 
 
 class FormationPlanConfirmation(BaseModel):
     snapshot_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     placements: list[Placement] | None = Field(default=None, max_length=5000)
+    releases: list[str] = Field(default_factory=list, max_length=5000)
     cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
 
 
@@ -149,6 +153,7 @@ def validate_auto_fill(
         return validate_formation_plan(
             db, node_id, [(item.military_number, item.squad_id) for item in payload.placements],
             payload.focus_person, payload.focus_squad,
+            releases=payload.releases, cadre_priority=payload.cadre_priority,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -168,6 +173,7 @@ def confirm_auto_fill(
                 (item.military_number, item.squad_id) for item in payload.placements
             ],
             cadre_priority=payload.cadre_priority,
+            releases=payload.releases,
         )
     except FormationPreviewChanged as error:
         raise HTTPException(status_code=409, detail=str(error)) from error

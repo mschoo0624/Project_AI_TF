@@ -23,7 +23,7 @@ from user.app.services.assignment import (
 )
 from user.app.services.audit import record_change
 from user.app.services.formation_rules import (
-    CATEGORY_LABELS, CATEGORY_ORDER, SQUAD_CATEGORIES, PlacementContext, RankedCandidate,
+    CATEGORY_LABELS, CATEGORY_ORDER, DRIVER_POSITION, SQUAD_CATEGORIES, PlacementContext, RankedCandidate,
     _normalized_unit, group_order, person_categories, rank_people, resolve_cadre_priority,
     saved_cadre_priority, training_info, validate_cadre_priority,
 )
@@ -474,6 +474,49 @@ def _person_row(
     return row
 
 
+def _seat_options(
+    context: PlacementContext, person: Person, squad_id: int, members: dict[int, list[Person]],
+) -> tuple[str | None, list[str]]:
+    """(open-seat error, members person may replace) for one squad under an edited plan.
+
+    Substitution is the shared placement_error on a virtual copy with that member removed,
+    so a full squad still lists everyone who could legally take one of its seats.
+    """
+    error = context.placement_error(person, squad_id, members)
+    seated = [member for member in members.get(squad_id, [])
+              if member.military_number != person.military_number]
+    replaceable = [
+        member.military_number for member in seated
+        if context.placement_error(person, squad_id, {
+            **members, squad_id: [other for other in seated if other is not member],
+        }) is None
+    ]
+    return error, replaceable
+
+
+def _is_driver(person: Person) -> bool:
+    return (person.position or "").strip() == DRIVER_POSITION
+
+
+def _driver_report(
+    context: PlacementContext, squad_ids: Iterable[int], members: dict[int, list[Person]],
+    spare: list[Person],
+) -> dict[int, dict[str, int]]:
+    """Per squad: seated 운전병 and spare 운전병 who could take a seat (report only, never a rule)."""
+    drivers = [person for person in spare if _is_driver(person)]
+    report: dict[int, dict[str, int]] = {}
+    for squad_id in squad_ids:
+        candidates = 0
+        for person in drivers:
+            error, replaceable = _seat_options(context, person, squad_id, members)
+            candidates += error is None or bool(replaceable)
+        report[squad_id] = {
+            "driver_count": sum(_is_driver(member) for member in members.get(squad_id, [])),
+            "driver_candidates": candidates,
+        }
+    return report
+
+
 def _formation_plan_data(
     db: Session, selected_id: int, cadre_priority: Iterable[str] | None = None,
 ) -> dict[str, object]:
@@ -499,6 +542,12 @@ def _formation_plan_data(
     planned_by_squad: dict[int, list[Person]] = defaultdict(list)
     for person, squad_id in plan["planned"]:
         planned_by_squad[squad_id].append(person)
+    planned_ids = {person.military_number for person in planned_people}
+    leftover = [ranking[person.military_number] for person in available_people
+                if person.military_number not in planned_ids]
+    leftover.sort(key=lambda item: item.key)
+    drivers = _driver_report(context, [info.squad_id for info in context.ordered if info.squad_id in scope_ids],
+                             plan["members"], [item.person for item in leftover])
     squads = []
     for info in context.ordered:
         if info.squad_id not in scope_ids:
@@ -512,11 +561,13 @@ def _formation_plan_data(
             "remaining_seats": max(0, info.capacity - len(current) - len(proposed)),
             "members": [_person_row(person, context, training) for person in current],
             "proposed": [row(person) for person in proposed],
+            **drivers[info.squad_id],
         })
-    planned_ids = {person.military_number for person in planned_people}
-    leftover = [ranking[person.military_number] for person in available_people
-                if person.military_number not in planned_ids]
-    leftover.sort(key=lambda item: item.key)
+    squads_without_driver = [
+        {"squad_id": squad["squad_id"], "name": squad["name"], "path": squad["path"],
+         "driver_candidates": squad["driver_candidates"]}
+        for squad in squads if squad["driver_count"] == 0
+    ]
     available = [
         {"priority": priority, "label": f"{priority}순위",
          "people": [{**row(item.person), "unplaced_reason": plan["unplaced"].get(item.person.military_number)}
@@ -558,6 +609,7 @@ def _formation_plan_data(
         "excluded_by_reason": plan["excluded_by_reason"],
         "unplaced_by_reason": plan["unplaced_by_reason"],
         "squads": squads,
+        "squads_without_driver": squads_without_driver,
         "available": available,
         "assignments": assignments,
         "people": rows,
@@ -574,11 +626,38 @@ def formation_overview(
 
 def _validate_plan(
     context: PlacementContext, placements: list[tuple[str, int]], scope_ids: set[int],
-    people: dict[str, Person],
+    people: dict[str, Person], releases: Iterable[str] = (),
 ) -> tuple[list[dict[str, object]], dict[int, list[Person]]]:
-    """Check an edited plan with the shared placement rules on a virtual copy (no writes)."""
+    """Check an edited plan with the shared placement rules on a virtual copy (no writes).
+
+    releases are current members the plan swaps out; they leave their squad first and may
+    be placed again elsewhere in the same plan. A person may appear only once.
+    """
     errors: list[dict[str, object]] = []
     members = _copy_members(context)
+    released: set[str] = set()
+    for person_id in releases:
+        person = people.get(person_id)
+        if person is None:
+            errors.append({"military_number": person_id, "squad_id": None, "reason": "인원 정보가 없습니다."})
+            continue
+        if person_id in released:
+            errors.append({"military_number": person_id, "name": person.name, "squad_id": person.squad_id,
+                           "reason": "같은 인원이 두 번 교체되었습니다."})
+            continue
+        if person.squad_id is None:
+            reason = "편성되지 않은 인원은 교체할 수 없습니다."
+        elif person.squad_id not in scope_ids:
+            reason = "선택한 편제 범위 밖의 분대 인원입니다."
+        else:
+            reason = None
+        if reason is not None:
+            errors.append({"military_number": person_id, "name": person.name,
+                           "squad_id": person.squad_id, "reason": reason})
+            continue
+        released.add(person_id)
+        members[person.squad_id] = [member for member in members.get(person.squad_id, [])
+                                    if member.military_number != person_id]
     seen: set[str] = set()
     for person_id, squad_id in placements:
         person = people.get(person_id)
@@ -586,10 +665,11 @@ def _validate_plan(
             errors.append({"military_number": person_id, "squad_id": squad_id, "reason": "인원 정보가 없습니다."})
             continue
         if person_id in seen:
-            errors.append({"military_number": person_id, "squad_id": squad_id, "reason": "같은 인원이 두 번 배치되었습니다."})
+            errors.append({"military_number": person_id, "name": person.name, "squad_id": squad_id,
+                           "reason": "같은 인원이 두 분대에 배치되었습니다."})
             continue
         seen.add(person_id)
-        if person.squad_id is not None:
+        if person.squad_id is not None and person_id not in released:
             reason = "이미 편성된 인원입니다."
         elif squad_id not in scope_ids:
             reason = "선택한 편제 범위 밖의 분대입니다."
@@ -606,19 +686,21 @@ def _validate_plan(
 def validate_formation_plan(
     db: Session, selected_id: int, placements: list[tuple[str, int]],
     focus_person: str | None = None, focus_squad: int | None = None,
+    releases: Iterable[str] = (), cadre_priority: Iterable[str] | None = None,
 ) -> dict[str, object]:
-    """Validate an edited (drag-swapped) plan and, for focus_person, list valid targets.
+    """Validate an edited (swapped) plan and, for focus_person, list valid targets.
 
     The UI never decides eligibility: highlighted targets, the top-3 recommendations and
     every per-squad rejection reason come from the shared placement rules here.
-    With focus_squad, also list the unplaced people who may join that squad under the
-    edited plan (ranked with the shared 1/2/3순위 rule), so the preview can show one
-    squad at a time with only its assignable people.
+    With focus_squad, also list every person who may take a seat in that squad under the
+    edited plan, even when it is full: each row says whether an open seat accepts them
+    and which seated members they may replace (ranked with the shared 1/2/3순위 rule).
     """
     _, root, scope_ids, _ = _scope(db, selected_id)
+    releases = list(releases)
     people = {person.military_number: person for person in db.scalars(select(Person))}
     context = PlacementContext.load(db, [person for person in people.values() if person.squad_id is None])
-    errors, members = _validate_plan(context, placements, scope_ids, people)
+    errors, members = _validate_plan(context, placements, scope_ids, people, releases)
     result: dict[str, object] = {"valid": not errors, "errors": errors}
     if focus_person is not None:
         person = people.get(focus_person)
@@ -644,24 +726,41 @@ def validate_formation_plan(
         if focus_squad not in scope_ids or focus_squad not in context.squads:
             raise ValueError("선택한 편제 범위에 없는 분대입니다.")
         placed = {person_id for person_id, _ in placements}
+        released = set(releases)
         candidates = [
             person for person in people.values()
-            if person.squad_id is None and person.military_number not in placed
+            if (person.squad_id is None or person.military_number in released)
+            and person.military_number not in placed
             and context.exclusion(person) is None
         ]
         blocked: Counter[str] = Counter()
         assignable: list[Person] = []
+        options: dict[str, tuple[bool, list[str]]] = {}
         for person in candidates:
-            reason = context.placement_error(person, focus_squad, members)
-            if reason is None:
+            error, replaceable = _seat_options(context, person, focus_squad, members)
+            if error is None or replaceable:
                 assignable.append(person)
+                options[person.military_number] = (error is None, replaceable)
             else:
-                blocked[reason.split(" (")[0]] += 1
-        order, _ = cadre_priority_for_root(db, root.name, None)
+                blocked[error.split(" (")[0]] += 1
+        order, source = cadre_priority_for_root(db, root.name, cadre_priority)
         ranked = sorted(rank_people(assignable, order), key=lambda item: item.key)
         training = training_info(db, [item.person for item in ranked])
+        from user.app.services.person_status import prosecution_review_people
+
+        flagged = prosecution_review_people(db, assignable) if assignable else set()
         info = context.squads[focus_squad]
-        seated = len(members.get(focus_squad, []))
+        seated_members = members.get(focus_squad, [])
+        seated = len(seated_members)
+        rows = []
+        for item in ranked:
+            vacancy_ok, replaceable = options[item.person.military_number]
+            rows.append({
+                **_person_row(item.person, context, training, item),
+                "vacancy_ok": vacancy_ok, "substitutes_for": replaceable,
+                "released": item.person.military_number in released,
+                "review_warning": "고발 검토 대상" if item.person.military_number in flagged else None,
+            })
         result["squad_pool"] = {
             "squad_id": focus_squad,
             "category": info.category,
@@ -669,8 +768,13 @@ def validate_formation_plan(
             "capacity": info.capacity,
             "seated": seated,
             "remaining_seats": max(0, info.capacity - seated),
-            "assignable": [_person_row(item.person, context, training, item) for item in ranked],
+            "seated_members": [member.military_number for member in seated_members],
+            "cadre_priority": list(order),
+            "cadre_priority_source": source,
+            "assignable": rows,
             "blocked_by_reason": dict(blocked),
+            "driver_count": sum(_is_driver(member) for member in seated_members),
+            "driver_candidates": sum(_is_driver(item.person) for item in ranked),
         }
     return result
 
@@ -680,11 +784,13 @@ def confirm_formation_preview(
     actor_user_id: int, actor_label: str,
     placements: list[tuple[str, int]] | None = None,
     cadre_priority: Iterable[str] | None = None,
+    releases: Iterable[str] | None = None,
 ) -> dict[str, object]:
     """Apply the reviewed (possibly edited) plan in one write transaction.
 
     Takes the same write lock as manual assign and release, rejects a stale preview,
-    re-validates every placement with the shared rules and audits each person.
+    re-validates the whole edited plan (swapped-out members and every placement) with the
+    shared rules and audits each person. Training, carryover and annual rows are untouched.
     """
     try:
         begin_assignment_write_lock(db)
@@ -693,14 +799,16 @@ def confirm_formation_preview(
             raise FormationPreviewChanged(
                 "미리보기 후 인원·자격·분대 정보가 변경되었습니다. 다시 미리보기해 주세요."
             )
+        default_plan = [(row["military_number"], row["squad_id"]) for row in current["assignments"]]
         if placements is None:
-            placements = [(row["military_number"], row["squad_id"]) for row in current["assignments"]]
-        if not placements:
+            placements = default_plan
+        releases = list(releases or [])
+        if not placements and not releases:
             raise ValueError("편성할 호환 후보가 없습니다.")
         _, _, scope_ids, _ = _scope(db, selected_id)
         people = {person.military_number: person for person in db.scalars(select(Person))}
         context = PlacementContext.load(db, [person for person in people.values() if person.squad_id is None])
-        errors, _ = _validate_plan(context, placements, scope_ids, people)
+        errors, _ = _validate_plan(context, placements, scope_ids, people, releases)
         if errors:
             first = errors[0]
             raise ValueError(f"{first.get('name', first['military_number'])}: {first['reason']}")
@@ -708,22 +816,51 @@ def confirm_formation_preview(
         from user.app.services.person_status import prosecution_review_people
 
         members = _copy_members(context)
-        selected_people = [people[person_id] for person_id, _ in placements]
-        flagged = prosecution_review_people(db, selected_people)
         trace_id = uuid4().hex
+        released = []
+        for person_id in releases:
+            person = people[person_id]
+            from_squad = person.squad_id
+            db.execute(delete(Assignment).where(
+                Assignment.person_id == person_id, Assignment.squad_id == from_squad,
+            ))
+            members[from_squad] = [member for member in members.get(from_squad, [])
+                                   if member.military_number != person_id]
+            person.squad_id = None
+            detail = [{"military_number": person_id, "name": person.name,
+                       "squad_id": None, "from_squad_id": from_squad}]
+            db.add(AuditLog(
+                user_id=actor_user_id, action="release", table_name="assignment",
+                entity_key=person_id, actor_label=actor_label,
+                before_data=json.dumps({"squad_id": from_squad}, ensure_ascii=False),
+                after_data=json.dumps({"squad_id": None, "scope_id": selected_id,
+                                       "reason": "자동편성 미리보기 교체"}, ensure_ascii=False),
+                created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+                source="화면", trace_id=trace_id,
+                summary=f"전투편성 자동편성 교체 해제 {person.name} ← {context.squads[from_squad].path}",
+                detail=json.dumps(detail, ensure_ascii=False),
+            ))
+            released.append({"military_number": person_id, "name": person.name,
+                             "squad_id": from_squad, "squad_name": context.squads[from_squad].path})
+        if released:
+            record_change(db, "release", f"전투편성 자동편성 교체 해제 {len(released)}명", released)
+        selected_people = [people[person_id] for person_id, _ in placements]
+        flagged = prosecution_review_people(db, selected_people) if selected_people else set()
         assigned = []
+        released_from = {row["military_number"]: row["squad_id"] for row in released}
         for person, (_, squad_id) in zip(selected_people, placements):
             place_person(db, context, person, squad_id, members)
             after: dict[str, object] = {"squad_id": squad_id, "scope_id": selected_id,
                                         "category": context.squads[squad_id].category}
             if person.military_number in flagged:
                 after["review_warning"] = "고발 검토 대상"
+            from_squad = released_from.get(person.military_number)
             detail = [{"military_number": person.military_number, "name": person.name,
-                       "squad_id": squad_id, "from_squad_id": None}]
+                       "squad_id": squad_id, "from_squad_id": from_squad}]
             db.add(AuditLog(
                 user_id=actor_user_id, action="assign", table_name="assignment",
                 entity_key=person.military_number, actor_label=actor_label,
-                before_data=json.dumps({"squad_id": None}, ensure_ascii=False),
+                before_data=json.dumps({"squad_id": from_squad}, ensure_ascii=False),
                 after_data=json.dumps(after, ensure_ascii=False),
                 created_at=datetime.now(timezone.utc).replace(tzinfo=None),
                 source="화면", trace_id=trace_id,
@@ -737,16 +874,20 @@ def confirm_formation_preview(
             entity_key=str(selected_id), actor_label=actor_label,
             before_data=json.dumps({"snapshot_id": snapshot_id}, ensure_ascii=False),
             after_data=json.dumps({
-                "assigned": len(assigned), "cadre_priority": current["cadre_priority"],
+                "assigned": len(assigned), "released": len(released),
+                "released_people": [row["military_number"] for row in released],
+                "cadre_priority": current["cadre_priority"],
                 "cadre_priority_source": current["cadre_priority_source"],
-                "edited": placements != [(row["military_number"], row["squad_id"]) for row in current["assignments"]],
+                "edited": placements != default_plan or bool(released),
                 "review_warnings": sorted(flagged),
             }, ensure_ascii=False),
             created_at=datetime.now(timezone.utc).replace(tzinfo=None),
             source="화면", trace_id=trace_id,
-            summary=f"전투편성 자동편성 확정 {len(assigned)}명",
+            summary=f"전투편성 자동편성 확정 {len(assigned)}명"
+                    + (f" · 교체 해제 {len(released)}명" if released else ""),
         ))
-        record_change(db, "assign", f"전투편성 자동편성 {len(assigned)}명", assigned)
+        if assigned:
+            record_change(db, "assign", f"전투편성 자동편성 {len(assigned)}명", assigned)
         db.commit()
         vacancies = sum(max(0, context.squads[squad_id].capacity - len(members.get(squad_id, [])))
                         for squad_id in scope_ids if squad_id in context.squads)
@@ -755,6 +896,7 @@ def confirm_formation_preview(
             "scope_id": selected_id,
             "total_assigned": len(assigned),
             "new_assignments": len(assigned),
+            "released": released,
             "vacancies": vacancies,
             "total_shortfall": vacancies,
             "assigned": assigned,
@@ -908,6 +1050,39 @@ def undo_formation_auto_fill(
                 "squad_id": item["squad_id"],
             })
 
+        restored = []
+        release_logs = list(db.scalars(select(AuditLog).where(
+            AuditLog.action == "release", AuditLog.table_name == "assignment",
+            AuditLog.trace_id == trace_id,
+        ).order_by(AuditLog.id)))
+        if release_logs:
+            # Members swapped out by this confirm go back to their squad when the shared rules allow it.
+            db.flush()
+            context = PlacementContext.load(db)
+            context.add_people(db, [person for person in people.values() if person.squad_id is None])
+            members = _copy_members(context)
+            for row in release_logs:
+                try:
+                    item = json.loads(row.detail or "[]")[0]
+                except (json.JSONDecodeError, IndexError) as error:
+                    raise ValueError("자동편성 감사 기록을 읽을 수 없습니다.") from error
+                person = people.get(item["military_number"])
+                from_squad = item.get("from_squad_id")
+                if person is None or from_squad is None:
+                    skipped.append({"military_number": item["military_number"], "reason": "인원 정보가 없습니다."})
+                    continue
+                if person.squad_id is not None:
+                    skipped.append({"military_number": person.military_number, "name": person.name,
+                                    "reason": "교체 후 다른 분대에 편성되어 원래 분대로 되돌리지 않았습니다."})
+                    continue
+                error = context.placement_error(person, from_squad, members)
+                if error is not None:
+                    skipped.append({"military_number": person.military_number, "name": person.name,
+                                    "reason": error})
+                    continue
+                place_person(db, context, person, from_squad, members)
+                restored.append({"military_number": person.military_number, "name": person.name,
+                                 "squad_id": from_squad})
         db.add(AuditLog(
             user_id=actor_user_id,
             action="organization.auto_fill_undo",
@@ -915,7 +1090,8 @@ def undo_formation_auto_fill(
             entity_key=trace_id,
             actor_label=actor_label,
             before_data=json.dumps({"trace_id": trace_id}, ensure_ascii=False),
-            after_data=json.dumps({"undone": len(undone), "skipped": skipped}, ensure_ascii=False),
+            after_data=json.dumps({"undone": len(undone), "restored": len(restored), "skipped": skipped},
+                                  ensure_ascii=False),
             created_at=datetime.now(timezone.utc).replace(tzinfo=None),
             source="화면",
             trace_id=trace_id,
@@ -923,7 +1099,7 @@ def undo_formation_auto_fill(
             detail=json.dumps(undone, ensure_ascii=False),
         ))
         db.commit()
-        return {"trace_id": trace_id, "undone": undone, "skipped": skipped,
+        return {"trace_id": trace_id, "undone": undone, "skipped": skipped, "restored": restored,
                 "undone_count": len(undone), "skipped_count": len(skipped)}
     except Exception:
         db.rollback()

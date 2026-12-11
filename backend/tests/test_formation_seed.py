@@ -61,7 +61,7 @@ def test_regenerate_replaces_only_synthetic_people_and_rebuilds_the_tree(engine)
         assert db.get(Person, "REAL-1").is_test_data is False
         assert db.get(Person, "TEST-0001") is None
         people = list(db.scalars(select(Person).where(Person.is_test_data.is_(True))))
-        assert len(people) == sum(spec.count for spec in seed.SPECS) == 288
+        assert len(people) == sum(spec.count for spec in seed.SPECS) == 390
         assert len({person.name for person in people}) == len(people)
         for person in people:
             pattern = (seed.CADRE_NUMBER if person.rank in {"중사", "대위"} else seed.SOLDIER_NUMBER)
@@ -84,15 +84,35 @@ def test_regenerate_replaces_only_synthetic_people_and_rebuilds_the_tree(engine)
         assert all(by_number[number]["expected"] == "편성 대상" for number in flagged)
 
         table = seed.distribution_table(result["rows"])
-        assert table.splitlines()[-1].endswith("288")
+        assert table.splitlines()[-1].endswith("390")
+
+        # Spare 운전병 cover every 연차 group × 면허 in each 인원 구분, beyond the seats.
+        spares = [row for row in result["rows"] if str(row["group"]).startswith("예비 운전병")]
+        combos = Counter((row["category"], row["squad_category"], row["license"]) for row in spares)
+        for category in ("병사", "부사관", "장교"):
+            for squad_category in ("동원지정", "동원미지정", "7~8년차"):
+                assert {license for (c, s, license) in combos if (c, s) == (category, squad_category)} \
+                    == set(seed.LICENSES), (category, squad_category)
+        assert {license for (c, s, license) in combos if (c, s) == ("병사", "5~6년차")} == set(seed.LICENSES)
+        soldier_years = Counter((row["squad_category"], row["service_year"], row["license"])
+                                for row in spares if row["category"] == "병사")
+        assert all(soldier_years[("동원지정", year, license)] == 3
+                   for year in (1, 2, 3, 4) for license in seed.LICENSES)
+
+        # Every squad's legal pool offers at least one 운전병, before and after 자동편성.
+        before = seed.driver_report(db)
+        assert len(before) == 12 and all(row["pool_drivers"] >= 1 for row in before), before
 
         report = seed.run_auto_fill(db)
         placed = {row["military_number"] for row in report["result"]["assigned"]}
         controls = {person.military_number for person in people if person.unit != "삼각동대"}
         assert len(controls) == 8 and not placed & controls
         assert report["result"]["excluded_by_reason"]["소속 불일치"] == len(controls)
-        assert report["result"]["total_assigned"] == 132  # every seat fills from the 288-person pool
+        assert report["result"]["total_assigned"] == 132  # every seat fills from the 390-person pool
         assert all(row["count"] <= row["capacity"] for row in report["squads"])
+        after = seed.driver_report(db)
+        assert all(row["pool_drivers"] >= 1 for row in after), after
+        assert "운전병 없는 분대" in seed.driver_table(after)
 
 
 def test_restructure_fails_closed_when_a_real_person_is_assigned(engine):

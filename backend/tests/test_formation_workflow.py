@@ -310,6 +310,16 @@ def test_scheduler_permissions_cover_preview_confirm_manual_and_undo(tmp_path):
     assert client.post(
         f"/organization/{node_id}/auto-fill/confirm", json=payload, headers=viewer_headers,
     ).status_code == 403
+    swap = {**payload, "placements": [{"military_number": "candidate", "squad_id": node.squad_id}],
+            "releases": ["candidate"]}
+    assert client.post(
+        f"/organization/{node_id}/auto-fill/confirm", json=swap, headers=viewer_headers,
+    ).status_code == 403
+    rejected = client.post(
+        f"/organization/{node_id}/auto-fill/confirm", json=swap, headers=scheduler_headers,
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["detail"] == "candidate: 편성되지 않은 인원은 교체할 수 없습니다."
     assert client.post(
         "/squads/assignments/confirm",
         json={"assignments": [{"person_id": "candidate", "squad_id": node.squad_id}]},

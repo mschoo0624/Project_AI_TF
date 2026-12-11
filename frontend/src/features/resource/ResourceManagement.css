@@ -490,6 +490,18 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-person-table .training-hours-copy small { font-size:10px; }
 .rm-person-table .training-hours-status { padding:2px 6px; font-size:10px; }
 .rm-training-summary-missing { color:#4b5563; font-size:12px; }
+/* 열 너비 조절 */
+.rm-person-table--resizable th { position:relative; }
+.rm-person-table--resizable .rm-training-hours-cell { overflow:hidden; }
+.rm-col-resizer { position:absolute; top:0; right:-4px; z-index:3; width:9px; height:100%; cursor:col-resize; touch-action:none; }
+.rm-col-resizer::after { content:''; position:absolute; top:20%; bottom:20%; left:4px; width:1px; background:#d4dbe6; }
+.rm-col-resizer:hover::after,.rm-col-resizer:focus-visible::after { left:3px; width:3px; background:#2670ed; }
+.rm-col-resizer:focus-visible { outline:none; }
+.rm-name-cell { display:inline-flex; align-items:center; max-width:100%; min-width:0; vertical-align:middle; }
+.rm-name-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rm-name-cell .rm-roster-warning-icon { flex:0 0 auto; }
+.rm-person-table--resizable .rm-status-cell .rm-cell-fit { display:block; max-width:100%; overflow:hidden; }
+.rm-person-table--resizable .rm-status-cell .rm-status-list { min-width:0; }
 .rm-status { display:inline-block; padding:3px 8px; border-radius:12px; font-size:13px; font-weight:650; }
 .rm-status.active { background:#eaf2ff; color:#2062d7; }
 .rm-status.other { background:#f1f3f7; color:#637087; }
@@ -1604,6 +1616,40 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-org-plan-summary-link { padding:0; border:0; background:none; color:#2a4d86; font-size:13px; text-decoration:underline; cursor:pointer; }
 .rm-org-plan-summary-confirm { display:flex; justify-content:flex-end; }
 .rm-org-plan-summary-confirm button.rm-org-primary-action { min-height:38px; padding:0 18px; border:1px solid #2463e3; border-radius:6px; background:#2463e3; color:#fff; font-size:13px; font-weight:650; }
+.rm-org-plan-edit-bar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:#3c4c64; font-size:12px; }
+.rm-org-plan-edit-bar button { min-height:30px; padding:0 12px; border:1px solid #d5dfed; border-radius:5px; background:#fff; color:#2a4d86; font-size:12px; }
+.rm-org-plan-edit-bar button:disabled { color:#9aa7ba; }
+.rm-org-plan-person { position:relative; }
+.rm-org-plan-person.is-selected,.rm-org-plan-pool-table tr.is-selected { outline:2px solid #2463e3; outline-offset:-2px; background:var(--org-blue-soft); }
+.rm-org-plan-person.is-valid-target,.rm-org-plan-pool-table tr.is-valid-target,.rm-org-plan-empty-seat.is-valid-target { border-color:#2f9e62; box-shadow:inset 0 0 0 2px #2f9e6255; background:#f3fbf6; }
+.rm-org-plan-person.is-dimmed,.rm-org-plan-pool-table tr.is-dimmed { opacity:.5; }
+.rm-org-plan-pool-table tr.is-dragging { opacity:.45; }
+.rm-org-plan-person-pick { display:grid; gap:3px; width:100%; padding:0; border:0; background:none; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.rm-org-plan-person-pick:focus-visible { outline:2px solid #2463e3; outline-offset:2px; }
+.rm-org-plan-badge { margin-left:6px; padding:1px 6px; border:1px solid #d5dfed; border-radius:999px; color:#55657e; font-size:10px; font-weight:600; }
+.rm-org-plan-badge.is-saved { border-color:#c9dafa; background:var(--org-blue-soft); color:#1d4fa8; }
+.rm-org-plan-driver-note { margin:0; padding:6px 9px; border:1px solid #efd9a5; border-radius:6px; background:var(--org-amber-soft); color:#694b0a; font-size:11px; }
+.rm-org-plan-pool-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:8px; }
+.rm-org-plan-pool-tools input,.rm-org-plan-pool-tools select { min-height:30px; padding:0 8px; border:1px solid #d5dfed; border-radius:5px; background:#fff; font-size:12px; }
+.rm-org-plan-pool-tools input { flex:1 1 160px; }
+.rm-org-plan-pool-drivers { color:#5c6c85; font-size:11px; }
+.rm-org-plan-pool-scroll { overflow-x:auto; }
+.rm-org-plan-pool-table { width:100%; border-collapse:collapse; font-size:12px; }
+.rm-org-plan-pool-table th,.rm-org-plan-pool-table td { padding:6px 8px; border-bottom:1px solid #e6ecf4; color:#32435c; text-align:left; vertical-align:top; white-space:nowrap; }
+.rm-org-plan-pool-table thead th { position:sticky; top:0; z-index:1; background:#f1f5fb; color:#69788f; font-weight:650; }
+.rm-org-plan-pool-table tbody tr:not(.rm-org-plan-pool-group-row) { cursor:grab; background:#fff; }
+.rm-org-plan-pool-group-row th { background:#eef3fa; color:#39506e; }
+.rm-org-plan-pool-table .rm-org-plan-person-warning { display:block; }
+.rm-org-plan-pool-reason { display:grid; gap:2px; white-space:normal; min-width:180px; }
+.rm-org-plan-pool-reason span { color:#2a6fbd; }
+.rm-org-plan-pool-reason small { color:#5c6c85; font-size:11px; }
+.rm-org-plan-pool-reason .rm-org-plan-seat-btn { justify-self:start; margin:2px 0 0; min-height:24px; padding:0 8px; font-size:11px; }
+.rm-org-plan-pool-reason .rm-org-plan-seat-btn:disabled { border-color:#c6d2e4; background:#eef2f8; color:#93a2b8; }
+.rm-org-plan-driver-report { padding:10px 12px; border:1px solid #e3e9f2; border-radius:8px; background:#f9fbfe; font-size:12px; }
+.rm-org-plan-driver-report h3 { margin:0 0 6px; color:#2a3a54; font-size:13px; }
+.rm-org-plan-driver-report h3 small { color:#7b8996; font-weight:400; font-size:11px; }
+.rm-org-plan-driver-report ul { display:grid; gap:4px; margin:0; padding:0; list-style:none; }
+.rm-org-plan-driver-report p { margin:0; color:#4b5b74; }
 .rm-org-candidate-note { margin:12px 14px 0; padding:9px 11px; border:1px solid #efd9a5; border-radius:7px; background:var(--org-amber-soft); color:#694b0a; font-size:12px; }
 .rm-org-candidate-groups .rm-org-candidate-note { margin:0 0 10px; }
 .rm-org-candidate-groups li .rm-org-candidate-assign { margin-left:auto; flex:none; min-height:30px; padding:0 12px; border:1px solid #2463e3; border-radius:5px; background:#2463e3; color:#fff; font-size:12px; }

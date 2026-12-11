@@ -257,9 +257,13 @@ def test_focus_squad_lists_only_people_assignable_under_the_edited_plan(db):
     result = validate_formation_plan(db, root, [("seated", designated)], focus_squad=designated)
     pool = result["squad_pool"]
     assert pool["squad_id"] == designated and pool["remaining_seats"] == 1
-    # seated is already placed, 해군 clashes with the 육군 plan member, 미지정/비활성 never qualify.
-    assert [row["military_number"] for row in pool["assignable"]] == ["fits"]
-    assert pool["blocked_by_reason"] == {"군별 불일치": 1, "분대 구분 불일치": 1}
+    # seated is already placed; 해군 clashes with the 육군 member so it may only replace them;
+    # 미지정/비활성 never qualify.
+    rows = {row["military_number"]: row for row in pool["assignable"]}
+    assert list(rows) == ["fits", "navy"]
+    assert (rows["fits"]["vacancy_ok"], rows["fits"]["substitutes_for"]) == (True, ["seated"])
+    assert (rows["navy"]["vacancy_ok"], rows["navy"]["substitutes_for"]) == (False, ["seated"])
+    assert pool["blocked_by_reason"] == {"분대 구분 불일치": 1}
 
     empty = validate_formation_plan(db, root, [], focus_squad=designated)["squad_pool"]
     assert {row["military_number"] for row in empty["assignable"]} == {"seated", "fits", "navy"}

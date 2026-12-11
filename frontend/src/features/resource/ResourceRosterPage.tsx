@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { RosterHeading, RosterSummary, RosterPagination } from '../../components/PersonnelRosterParts'
 import type { FormEvent } from 'react'
 import { authenticatedFetch, readAuth } from '../auth/auth'
@@ -9,9 +9,11 @@ import { operationalStatusKeys, operationalStatusLabel, operationalStatusLabels,
 import OperationalStatusBadges from './OperationalStatusBadges'
 import FormationCardDownloadButton from './FormationCardDownloadButton'
 import {
-  DEFAULT_ROSTER_COLUMNS, OPTIONAL_ROSTER_COLUMNS, ROSTER_COLUMN_LABELS, hasFormationMismatch, isRequiredRosterColumn,
-  moveRosterColumn, readRosterColumns, resetRosterColumns, toggleRosterColumn, writeRosterColumns, type RosterColumn,
+  OPTIONAL_ROSTER_COLUMNS, ROSTER_COLUMN_LABELS, autoFitRosterColumnWidth, defaultRosterLayout, hasFormationMismatch,
+  isRequiredRosterColumn, moveRosterColumn, readRosterLayout, resetRosterLayout, rosterColumnWidth, toggleRosterColumn,
+  writeRosterLayout, type RosterColumn, type RosterTableLayout,
 } from './rosterColumns'
+import ColumnResizeHandle from './ColumnResizeHandle'
 import { readFormationError, reviewWarningNames } from './formationReview'
 import ReviewWarningDialog from './ReviewWarningDialog'
 import './formationReview.css'
@@ -144,6 +146,8 @@ const UNKNOWN_FILTER_VALUE = '__none__'
 const matchesOptionalFilter = (value: string | null | undefined, filter: string) => !filter
   || (filter === UNKNOWN_FILTER_VALUE ? !value : value === filter)
 const formatHours = (value: number | null | undefined) => value === null || value === undefined ? '—' : `${value}`
+const trainingHoursTitle = (summary: TrainingHoursSummary) =>
+  `이수 ${formatHours(summary.credited_hours)}시간 / 필요 ${formatHours(summary.required_hours)}시간 / 잔여 ${formatHours(summary.remaining_hours)}시간`
 const mismatchTitle = (person: { formation_category_label?: string | null; squad_category_label?: string | null }) =>
   `편성 확인 필요: 개인 구분 ${person.formation_category_label ?? '미확인'} · 분대 구분 ${person.squad_category_label ?? '미확인'}`
 const warningStatusKeys = new Set(['7년차 이상', '편성 확인 필요'])
@@ -283,20 +287,60 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [createPersonError, setCreatePersonError] = useState('')
   const [reviewPrompt, setReviewPrompt] = useState<{ names: string[]; message: string; squadId: number } | null>(null)
   const columnOwner = readAuth()?.user.id ?? null
-  const [visibleColumns, setVisibleColumns] = useState<RosterColumn[]>(() => {
-    if (typeof window === 'undefined') return [...DEFAULT_ROSTER_COLUMNS]
-    return readRosterColumns(columnOwner, window.localStorage)
-  })
+  const columnStorage = typeof window === 'undefined' ? null : window.localStorage
+  const [layout, setLayout] = useState<RosterTableLayout>(() =>
+    columnStorage ? readRosterLayout(columnOwner, columnStorage) : defaultRosterLayout())
+  const visibleColumns = layout.columns
+  const [dragWidth, setDragWidth] = useState<{ key: RosterColumn; width: number } | null>(null)
   const [columnOptionsOpen, setColumnOptionsOpen] = useState(false)
+  const tableRef = useRef<HTMLTableElement>(null)
 
-  const saveColumns = (next: RosterColumn[]) => {
-    setVisibleColumns(next)
-    writeRosterColumns(columnOwner, next, typeof window === 'undefined' ? null : window.localStorage)
+  const saveLayout = (next: RosterTableLayout) => {
+    setLayout(next)
+    writeRosterLayout(columnOwner, next, columnStorage)
   }
+  const saveColumns = (next: RosterColumn[]) => saveLayout({ ...layout, columns: next })
   const toggleColumn = (key: RosterColumn, checked: boolean) => saveColumns(toggleRosterColumn(visibleColumns, key, checked))
   const moveColumn = (key: RosterColumn, offset: -1 | 1) => saveColumns(moveRosterColumn(visibleColumns, key, offset))
   const resetColumns = () => {
-    setVisibleColumns(resetRosterColumns(columnOwner, typeof window === 'undefined' ? null : window.localStorage))
+    setDragWidth(null)
+    setLayout(resetRosterLayout(columnOwner, columnStorage))
+  }
+  const columnWidth = (key: RosterColumn) => dragWidth?.key === key ? dragWidth.width : rosterColumnWidth(layout.widths, key)
+  const commitColumnWidth = (key: RosterColumn, width: number) => {
+    setDragWidth(null)
+    saveLayout({ ...layout, widths: { ...layout.widths, [key]: width } })
+  }
+  const resetColumnWidth = (key: RosterColumn) => {
+    setDragWidth(null)
+    const widths = { ...layout.widths }
+    delete widths[key]
+    saveLayout({ ...layout, widths })
+  }
+  const autoFitColumn = (key: RosterColumn) => {
+    const index = visibleColumns.indexOf(key)
+    const table = tableRef.current
+    if (index < 0 || !table) return
+    // Column 1 is the checkbox column; nth-child is 1-based.
+    const cells = table.querySelectorAll<HTMLElement>(`tr > :nth-child(${index + 2})`)
+    // scrollWidth grows with the column itself, so measure each cell's content off-screen at max-content width.
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;width:max-content'
+    document.body.appendChild(probe)
+    let content = 0
+    cells.forEach(cell => {
+      const style = window.getComputedStyle(cell)
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      const source = cell.querySelector<HTMLElement>('.rm-sort-button, .rm-cell-fit') ?? cell
+      const sourceStyle = window.getComputedStyle(source)
+      probe.style.font = sourceStyle.font
+      probe.style.letterSpacing = sourceStyle.letterSpacing
+      probe.innerHTML = source.innerHTML
+      probe.querySelectorAll<HTMLElement>('*').forEach(node => { node.style.maxWidth = 'none'; node.style.flex = 'none' })
+      content = Math.max(content, Math.ceil(probe.getBoundingClientRect().width) + padding + 8)
+    })
+    probe.remove()
+    commitColumnWidth(key, autoFitRosterColumnWidth(key, columnWidth(key), content))
   }
 
   useEffect(() => {
@@ -449,12 +493,14 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       case 'name': {
         const warnings = operationalStatusKeys(person.operational_statuses).filter(label => warningStatusKeys.has(label))
         const mismatch = hasFormationMismatch(person) && !warnings.includes('편성 확인 필요')
-        return <td key={key} className="rm-table-name">
-          <span>{person.name}</span>
-          {warnings.map(label => <span key={label} className="rm-roster-warning-icon" role="img"
-            aria-label={operationalStatusLabel(label)} title={operationalStatusLabel(label)}>!</span>)}
-          {mismatch && <span className="rm-roster-warning-icon" role="img"
-            aria-label="편성 확인 필요" title={mismatchTitle(person)}>!</span>}
+        return <td key={key} className="rm-table-name" title={person.name}>
+          <span className="rm-name-cell rm-cell-fit">
+            <span className="rm-name-text">{person.name}</span>
+            {warnings.map(label => <span key={label} className="rm-roster-warning-icon" role="img"
+              aria-label={operationalStatusLabel(label)} title={operationalStatusLabel(label)}>!</span>)}
+            {mismatch && <span className="rm-roster-warning-icon" role="img"
+              aria-label="편성 확인 필요" title={mismatchTitle(person)}>!</span>}
+          </span>
         </td>
       }
       case 'squad_category': return <td key={key} className="fr-cell-text">{person.squad_category_label ?? '—'}</td>
@@ -469,7 +515,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       case 'formation_check': return <td key={key}>{hasFormationMismatch(person)
         ? <span className="fr-mismatch-icon" role="img" aria-label="편성 확인 필요" title={mismatchTitle(person)}>!</span>
         : <span className="fr-cell-muted" aria-label="해당 없음">—</span>}</td>
-      case 'military_number': return <td key={key} className="rm-num">{person.military_number}</td>
+      case 'military_number': return <td key={key} className="rm-num" title={person.military_number}>{person.military_number}</td>
       case 'branch': return <td key={key}>{person.branch}</td>
       case 'rank': return <td key={key}>{person.rank ?? '—'}</td>
       case 'position': return <td key={key} title={person.position ?? undefined}>{person.position ?? '—'}</td>
@@ -478,10 +524,16 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         {person.specialty_category && <small>{person.specialty_category}</small>}
       </td>
       case 'squad_id': return <td key={key} title={squadLabel(person)}>{squadLabel(person)}</td>
-      case 'status': return <td key={key}><OperationalStatusBadges statuses={person.operational_statuses} /></td>
+      case 'status': {
+        const labels = operationalStatusLabels(person.operational_statuses)
+        return <td key={key} className="rm-status-cell" title={labels.length > 0 ? labels.join(', ') : undefined}>
+          <span className="rm-cell-fit"><OperationalStatusBadges statuses={person.operational_statuses} /></span>
+        </td>
+      }
       case 'mobilization_status': return <td key={key}>{person.mobilization_status ?? '—'}</td>
       case 'service_year': return <td key={key}>{person.service_year === null ? '—' : `${person.service_year}년차`}</td>
-      case 'training_remaining': return <td key={key} className="rm-training-hours-cell">{person.training_hours_summary
+      case 'training_remaining': return <td key={key} className="rm-training-hours-cell"
+        title={person.training_hours_summary ? trainingHoursTitle(person.training_hours_summary) : '연차 미등록'}>{person.training_hours_summary
         ? <TrainingHoursBar
             summary={person.training_hours_summary}
             size="compact"
@@ -838,17 +890,23 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         </div>
         {loading ? <p className="rm-list-message">인원 목록을 불러오는 중입니다.</p>
           : error ? <p className="rm-list-message rm-error">{error}</p>
-          : <div className="rm-list-scroll"><table className="rm-person-table">
+          : <div className="rm-list-scroll"><table className="rm-person-table rm-person-table--resizable" ref={tableRef}
+            style={{ width: 40 + visibleRosterColumns.reduce((sum, column) => sum + columnWidth(column.key), 0) }}>
             <colgroup><col style={{ width: '40px' }} />{visibleRosterColumns.map(column =>
-              <col key={column.key} style={{ width: `${100 / visibleRosterColumns.length}%` }} />)}</colgroup>
+              <col key={column.key} style={{ width: `${columnWidth(column.key)}px` }} />)}</colgroup>
             <thead><tr><th scope="col" aria-label="선택" />
               {visibleRosterColumns.map(column => <th key={column.key} scope="col"
               aria-sort={sort.key === column.key ? sort.direction : 'none'}>
-              <button type="button" className="rm-sort-button" onClick={() => changeSort(column.key)}
+              <button type="button" className="rm-sort-button" onClick={() => changeSort(column.key)} title={column.label}
                 aria-label={`${column.label}, ${sort.key === column.key && sort.direction === 'ascending' ? '내림차순' : '오름차순'} 정렬`}>
                 <span>{column.label}</span>
                 <span className="rm-sort-indicator" aria-hidden="true">{sort.key === column.key ? (sort.direction === 'ascending' ? '▼' : '▲') : ''}</span>
               </button>
+              <ColumnResizeHandle label={column.label} width={columnWidth(column.key)}
+                onPreview={width => setDragWidth({ key: column.key, width })}
+                onCommit={width => commitColumnWidth(column.key, width)}
+                onAutoFit={() => autoFitColumn(column.key)}
+                onReset={() => resetColumnWidth(column.key)} />
             </th>)}</tr></thead>
             <tbody>{pageRows.map(renderPersonRow)}</tbody>
           </table>{filtered.length === 0 && <p className="rm-list-message">검색 결과가 없습니다.</p>}</div>}

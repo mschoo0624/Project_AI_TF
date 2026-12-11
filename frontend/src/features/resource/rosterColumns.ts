@@ -28,17 +28,126 @@ export const ROSTER_COLUMN_LABELS: Record<RosterColumn, string> = {
   ...Object.fromEntries(OPTIONAL_ROSTER_COLUMNS.map(column => [column.key, column.label])) as Record<OptionalRosterColumn, string>,
 }
 
-const STORAGE_PREFIX = 'rosterTable.columns.v1.'
+const STORAGE_PREFIX = 'orgTable.columns.v1.'
+const LEGACY_STORAGE_PREFIX = 'rosterTable.columns.v1.'
 const REQUIRED = new Set<string>(DEFAULT_ROSTER_COLUMNS)
 const KNOWN = new Set<string>([...DEFAULT_ROSTER_COLUMNS, ...OPTIONAL_ROSTER_COLUMNS.map(column => column.key)])
+
+export const ROSTER_COLUMN_MIN_WIDTH = 64
+export const ROSTER_COLUMN_MAX_WIDTH = 480
+const DEFAULT_WIDTHS: Partial<Record<RosterColumn, number>> = {
+  name: 150,
+  military_number: 130,
+  training_remaining: 220,
+  status: 200,
+  training_hours: 170,
+  specialty: 160,
+  squad_id: 160,
+}
+const FALLBACK_WIDTH = 120
+
+export type RosterColumnWidths = Partial<Record<RosterColumn, number>>
+export interface RosterTableLayout { columns: RosterColumn[]; widths: RosterColumnWidths }
+export type RosterTableScreen = 'roster'
 
 export function isRequiredRosterColumn(key: RosterColumn): key is RequiredRosterColumn {
   return REQUIRED.has(key)
 }
 
+function ownerId(userId: string | number | null | undefined): string {
+  return userId === null || userId === undefined || String(userId).trim() === '' ? 'anonymous' : String(userId)
+}
+
 export function rosterColumnsStorageKey(userId: string | number | null | undefined): string {
-  const id = userId === null || userId === undefined || String(userId).trim() === '' ? 'anonymous' : String(userId)
-  return `${STORAGE_PREFIX}${id}`
+  return `${STORAGE_PREFIX}${ownerId(userId)}`
+}
+
+export function defaultRosterColumnWidth(key: RosterColumn): number {
+  return DEFAULT_WIDTHS[key] ?? FALLBACK_WIDTH
+}
+
+export function clampRosterColumnWidth(width: number): number {
+  if (!Number.isFinite(width)) return FALLBACK_WIDTH
+  return Math.round(Math.min(ROSTER_COLUMN_MAX_WIDTH, Math.max(ROSTER_COLUMN_MIN_WIDTH, width)))
+}
+
+export function rosterColumnWidth(widths: RosterColumnWidths, key: RosterColumn): number {
+  return widths[key] ?? defaultRosterColumnWidth(key)
+}
+
+/** Keeps only known column ids with finite numeric widths, clamped to the allowed range. */
+export function normalizeRosterWidths(value: unknown): RosterColumnWidths {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const widths: RosterColumnWidths = {}
+  for (const [key, width] of Object.entries(value as Record<string, unknown>)) {
+    if (KNOWN.has(key) && typeof width === 'number' && Number.isFinite(width)) {
+      widths[key as RosterColumn] = clampRosterColumnWidth(width)
+    }
+  }
+  return widths
+}
+
+/** Double-click behaviour: fit to the measured content; when already fitted, return to the default width. */
+export function autoFitRosterColumnWidth(key: RosterColumn, current: number, contentWidth: number): number {
+  const fitted = clampRosterColumnWidth(contentWidth)
+  return Math.abs(fitted - current) <= 2 ? defaultRosterColumnWidth(key) : fitted
+}
+
+export function defaultRosterLayout(): RosterTableLayout {
+  return { columns: [...DEFAULT_ROSTER_COLUMNS], widths: {} }
+}
+
+function readStore(userId: string | number | null | undefined, storage: StorageLike | null | undefined): Record<string, unknown> {
+  const stored = storage?.getItem(rosterColumnsStorageKey(userId)) ?? null
+  if (stored === null) return {}
+  const parsed: unknown = JSON.parse(stored)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {}
+}
+
+export function readRosterLayout(
+  userId: string | number | null | undefined, storage: StorageLike | null | undefined, screen: RosterTableScreen = 'roster',
+): RosterTableLayout {
+  try {
+    const entry = readStore(userId, storage)[screen]
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const { columns, widths } = entry as { columns?: unknown; widths?: unknown }
+      return { columns: normalizeRosterColumns(columns), widths: normalizeRosterWidths(widths) }
+    }
+    const legacy = storage?.getItem(`${LEGACY_STORAGE_PREFIX}${ownerId(userId)}`) ?? null
+    return legacy === null ? defaultRosterLayout() : { columns: normalizeRosterColumns(JSON.parse(legacy)), widths: {} }
+  } catch {
+    return defaultRosterLayout()
+  }
+}
+
+export function writeRosterLayout(
+  userId: string | number | null | undefined, layout: RosterTableLayout, storage: StorageLike | null | undefined,
+  screen: RosterTableScreen = 'roster',
+): void {
+  try {
+    let store: Record<string, unknown>
+    try { store = readStore(userId, storage) } catch { store = {} }
+    store[screen] = { columns: normalizeRosterColumns(layout.columns), widths: normalizeRosterWidths(layout.widths) }
+    storage?.setItem(rosterColumnsStorageKey(userId), JSON.stringify(store))
+  } catch {
+    // Storage may be full or blocked; the choice still applies for this session.
+  }
+}
+
+export function resetRosterLayout(
+  userId: string | number | null | undefined, storage: StorageLike | null | undefined, screen: RosterTableScreen = 'roster',
+): RosterTableLayout {
+  try {
+    let store: Record<string, unknown>
+    try { store = readStore(userId, storage) } catch { store = {} }
+    delete store[screen]
+    if (Object.keys(store).length === 0) storage?.removeItem(rosterColumnsStorageKey(userId))
+    else storage?.setItem(rosterColumnsStorageKey(userId), JSON.stringify(store))
+    storage?.removeItem(`${LEGACY_STORAGE_PREFIX}${ownerId(userId)}`)
+  } catch {
+    // Ignore blocked storage; defaults are returned regardless.
+  }
+  return defaultRosterLayout()
 }
 
 /** Keeps known ids in their saved order; required columns are always present. Invalid data gives the defaults. */
@@ -52,34 +161,6 @@ export function normalizeRosterColumns(value: unknown): RosterColumn[] {
   })
   const missingRequired = DEFAULT_ROSTER_COLUMNS.filter(key => !seen.has(key))
   return [...missingRequired, ...known]
-}
-
-export function readRosterColumns(userId: string | number | null | undefined, storage: StorageLike | null | undefined): RosterColumn[] {
-  try {
-    const stored = storage?.getItem(rosterColumnsStorageKey(userId)) ?? null
-    return stored === null ? [...DEFAULT_ROSTER_COLUMNS] : normalizeRosterColumns(JSON.parse(stored))
-  } catch {
-    return [...DEFAULT_ROSTER_COLUMNS]
-  }
-}
-
-export function writeRosterColumns(
-  userId: string | number | null | undefined, columns: readonly RosterColumn[], storage: StorageLike | null | undefined,
-): void {
-  try {
-    storage?.setItem(rosterColumnsStorageKey(userId), JSON.stringify(normalizeRosterColumns(columns)))
-  } catch {
-    // Storage may be full or blocked; the choice still applies for this session.
-  }
-}
-
-export function resetRosterColumns(userId: string | number | null | undefined, storage: StorageLike | null | undefined): RosterColumn[] {
-  try {
-    storage?.removeItem(rosterColumnsStorageKey(userId))
-  } catch {
-    // Ignore blocked storage; defaults are returned regardless.
-  }
-  return [...DEFAULT_ROSTER_COLUMNS]
 }
 
 export function toggleRosterColumn(columns: readonly RosterColumn[], key: RosterColumn, visible: boolean): RosterColumn[] {

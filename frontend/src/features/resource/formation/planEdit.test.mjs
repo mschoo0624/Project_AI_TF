@@ -64,3 +64,56 @@ test('blocked-reason line and seated squad ids for the stepper', () => {
   assert.deepEqual([...plan.seatedSquadIds(placements)].sort(), [1, 2])
   assert.deepEqual([...plan.seatedSquadIds(plan.movePerson(placements, 'C', null))], [1])
 })
+
+const fullSquad = {
+  squads: [{
+    squad_id: 1, capacity: 2, current_count: 1,
+    members: [{ military_number: 'S' }], proposed: [{ military_number: 'P' }],
+  }],
+  available: [{ people: [{ military_number: 'X' }] }],
+}
+
+test('substitute keeps a full squad at capacity and returns the swapped-out person to the pool', () => {
+  const initial = plan.initialPlacements(fullSquad.squads, fullSquad.available)
+  assert.deepEqual(initial, [
+    { military_number: 'S', squad_id: 1, origin: 1 }, { military_number: 'P', squad_id: 1 },
+    { military_number: 'X', squad_id: null },
+  ])
+  assert.deepEqual(plan.requestPlacements(initial), [{ military_number: 'P', squad_id: 1 }])
+  assert.deepEqual(plan.releasedMembers(initial), [])
+  assert.equal(plan.planVacancies(fullSquad.squads, initial), 0)
+
+  const swapped = plan.substitute(initial, 'X', 'S')
+  assert.equal(plan.squadOccupancy(fullSquad.squads[0], swapped), 2)
+  assert.equal(plan.planVacancies(fullSquad.squads, swapped), 0)
+  assert.deepEqual(plan.requestPlacements(swapped).map(item => item.military_number).sort(), ['P', 'X'])
+  assert.deepEqual(plan.releasedMembers(swapped), ['S'])
+  assert.equal(plan.changedSeats(initial, swapped), 1)
+
+  // The released member can take the proposed seat back (a second swap), and an unknown
+  // candidate listed only by the backend pool is added to the plan.
+  const back = plan.substitute(swapped, 'S', 'P')
+  assert.deepEqual(plan.releasedMembers(back), [])
+  assert.deepEqual(plan.requestPlacements(back), [{ military_number: 'X', squad_id: 1 }])
+  const added = plan.substitute(initial, 'NEW', 'P')
+  assert.deepEqual(added.at(-1), { military_number: 'NEW', squad_id: 1 })
+  assert.equal(plan.squadOccupancy(fullSquad.squads[0], added), 2)
+
+  // No-ops: unseated member, same squad, self swap.
+  assert.ok(plan.samePlacements(plan.substitute(initial, 'P', 'X'), initial))
+  assert.ok(plan.samePlacements(plan.substitute(initial, 'P', 'S'), initial))
+  assert.ok(plan.samePlacements(plan.substitute(initial, 'S', 'S'), initial))
+})
+
+test('pool search and 주특기 filter are display-only', () => {
+  const rows = [
+    { name: '김철수', military_number: '23-12345678', specialty: '111101' },
+    { name: '이영희', military_number: '22-87654321', specialty: '311101' },
+    { name: '박민수', military_number: '21-11112222', specialty: null },
+  ]
+  assert.deepEqual(plan.filterPool(rows, '영희', '').map(row => row.name), ['이영희'])
+  assert.deepEqual(plan.filterPool(rows, '23-', '').map(row => row.name), ['김철수'])
+  assert.deepEqual(plan.filterPool(rows, '', '311101').map(row => row.name), ['이영희'])
+  assert.equal(plan.filterPool(rows, '  ', '').length, 3)
+  assert.deepEqual(plan.specialtyOptions(rows), ['', '111101', '311101'])
+})

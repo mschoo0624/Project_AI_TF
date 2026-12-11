@@ -3,7 +3,7 @@ import './TravelManagementPage.css'
 import { AttachmentCell } from './TravelAttachments'
 import { ConfirmDialog, PersonHistory, RecordForm } from './TravelDialogs'
 import {
-  DATE_LABELS, KIND_LABELS, KIND_SHORT, daysBetween, draftFrom, dueText, emptyDraft, messageOf, travelPermissions, travelRequest,
+  DATE_LABELS, KIND_LABELS, KIND_SHORT, daysBetween, draftFrom, dueText, emptyDraft, groupTasks, messageOf, travelPermissions, travelRequest,
 } from './travelApi'
 import type { Draft, Kind, Overview, Task, TravelRecord } from './travelApi'
 
@@ -36,6 +36,52 @@ function Period({ record, today }: { record: TravelRecord; today: string }) {
     return <small>재승선 기한 {formatDate(record.reboard_deadline)} ({left >= 0 ? `D-${left}` : '지남'})</small>
   }
   return <small>{record.end_date ? '종료' : '진행 중'}</small>
+}
+
+type Permissions = ReturnType<typeof travelPermissions>
+
+function TaskSection({ id, title, actionLabel, tasks, empty, note, today, permissions, onPerson, onConfirm, onRecord, onReboard }: {
+  id: string; title: string; actionLabel?: string; tasks: Task[]; empty: string; note: string; today: string
+  permissions: Permissions
+  onPerson: (personId: string) => void; onConfirm: (task: Task) => void
+  onRecord: (task: Task) => void; onReboard: (task: Task) => void
+}) {
+  const headingId = `trv-task-${id}`
+  return <section className={`rm-travel-table-card trv-task-card trv-task-card--${id}`} aria-labelledby={headingId}>
+    <div className="rm-travel-table-heading">
+      <h2 id={headingId}>{title} <span className="trv-task-count">{tasks.length}명</span></h2>
+      <span>{note}</span>
+    </div>
+    {!tasks.length ? <p className="trv-note trv-task-empty">{empty}</p> : <ul className="trv-tasks">
+      {tasks.map(task => <li key={task.key} className={`is-${task.type}`}>
+        <span className="trv-badge">{task.title}</span>
+        <button type="button" className="trv-name" onClick={() => onPerson(task.person_id)}>
+          <strong>{task.name}</strong><small>{KIND_SHORT[task.kind]}</small>
+        </button>
+        <div>
+          <p>{task.reason}{task.trainings.length > 0 && ` (훈련 ${task.trainings.length}건)`}</p>
+          <p className="trv-squad">{task.squad_label ? `현재 분대: ${task.squad_label}` : '현재 분대 없음'}</p>
+          {task.blocked && <p className="trv-blocked">{task.blocked}</p>}
+          {task.warning && <p className="trv-blocked">{task.warning}</p>}
+        </div>
+        <span className={`trv-due${task.due && task.due < today ? ' is-late' : ''}`}>
+          {task.due ? `${task.due} (${dueText(today, task.due)})` : ''}
+        </span>
+        <div className="trv-task-action">
+          {task.type === 'review'
+            ? <button type="button" className="trv-button" onClick={() => onPerson(task.person_id)}>내용 확인</button>
+            : task.type === 'reboard'
+              ? permissions.edit && <button type="button" className="trv-button" onClick={() => onReboard(task)}>재승선 입력</button>
+              : task.blocked
+                ? permissions.edit && <button type="button" className="trv-button" onClick={() => onRecord(task)}>기록 수정</button>
+                : permissions.confirm
+                  ? <button type="button" className="trv-button is-primary" onClick={() => onConfirm(task)}>
+                    {task.type === 'hold' || task.type === 'defer' ? actionLabel ?? task.action : task.action}</button>
+                  : <small className="trv-note">승인권자 확정 필요</small>}
+        </div>
+      </li>)}
+    </ul>}
+  </section>
 }
 
 export default memo(function TravelManagementPage({ active = true, revision = 0, onDataChanged }: {
@@ -81,6 +127,7 @@ export default memo(function TravelManagementPage({ active = true, revision = 0,
 
   // 표에는 이어서 계산하는 묶음마다 최신 기록 한 줄만 보여줍니다.
   const latest = data.records.filter(record => record.is_latest)
+  const groups = groupTasks(data.tasks)
   const countries = ['전체', ...new Set(latest.map(record => record.country).filter(Boolean))]
   const rows = latest.filter(record =>
     (!query || `${record.name} ${record.person_id}`.toLowerCase().includes(query.trim().toLowerCase()))
@@ -144,39 +191,15 @@ export default memo(function TravelManagementPage({ active = true, revision = 0,
       {stats.map(([label, value]) => <article key={label}><span>{label}</span><strong>{value}<small>명</small></strong></article>)}
     </section>
 
-    <section className="rm-travel-table-card trv-task-card" aria-label="처리할 일">
-      <div className="rm-travel-table-heading">
-        <h2>처리할 일 {data.tasks.length}</h2>
-        <span>승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다</span>
-      </div>
-      {!data.tasks.length ? <p className="trv-note trv-task-empty">지금 처리할 일이 없습니다.</p> : <ul className="trv-tasks">
-        {data.tasks.map(task => <li key={task.key} className={`is-${task.type}`}>
-          <span className="trv-badge">{task.title}</span>
-          <button type="button" className="trv-name" onClick={() => setHistoryOf(task.person_id)}>
-            <strong>{task.name}</strong><small>{KIND_SHORT[task.kind]}</small>
-          </button>
-          <div>
-            <p>{task.reason}{task.trainings.length > 0 && ` (훈련 ${task.trainings.length}건)`}</p>
-            {task.blocked && <p className="trv-blocked">{task.blocked}</p>}
-            {task.warning && <p className="trv-blocked">{task.warning}</p>}
-          </div>
-          <span className={`trv-due${task.due && task.due < data.today ? ' is-late' : ''}`}>
-            {task.due ? `${task.due} (${dueText(data.today, task.due)})` : ''}
-          </span>
-          <div className="trv-task-action">
-            {task.type === 'review'
-              ? <button type="button" className="trv-button" onClick={() => setHistoryOf(task.person_id)}>내용 확인</button>
-              : task.type === 'reboard'
-                ? permissions.edit && <button type="button" className="trv-button" onClick={() => reboard(task)}>재승선 입력</button>
-                : task.blocked
-                  ? permissions.edit && <button type="button" className="trv-button" onClick={() => openRecord(task)}>기록 수정</button>
-                  : permissions.confirm
-                    ? <button type="button" className="trv-button is-primary" onClick={() => setConfirming(task)}>{task.action}</button>
-                    : <small className="trv-note">승인권자 확정 필요</small>}
-          </div>
-        </li>)}
-      </ul>}
-    </section>
+    <TaskSection id="hold" title="처리할 일 1 · 보류 전환" actionLabel="보류 전환" tasks={groups.hold}
+      empty="보류 전환할 사람이 없습니다." note="승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다"
+      today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />
+    <TaskSection id="defer" title="처리할 일 2 · 연기 전환" actionLabel="연기 전환" tasks={groups.defer}
+      empty="연기 전환할 사람이 없습니다." note="승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다"
+      today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />
+    {groups.other.length > 0 && <TaskSection id="other" title="그 밖의 처리할 일" tasks={groups.other}
+      empty="" note="보류 해소·재검토·재승선·직접 확인"
+      today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />}
 
     <section className="rm-travel-filter" aria-label="출입국 기록 검색">
       <label className="rm-travel-search">
