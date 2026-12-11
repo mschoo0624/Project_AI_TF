@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test src/features/training/TrainingManagementPage.test.mjs src/features/training/trainingHours.test.mjs src/features/resource/TrainingHoursBar.test.mjs src/features/resource/trainingResults.test.mjs src/features/resource/personStatus.test.mjs src/features/resource/rosterColumns.test.mjs src/features/prosecution/draft.test.mjs src/features/prosecution/useProsecutionDraft.test.mjs src/features/prosecution/api.test.mjs src/features/prosecution/attachments.test.mjs src/features/worklog/digital.test.mjs src/features/worklog/useWorkLogEditor.test.mjs tests/review-api.test.mjs src/features/review/api.test.mjs src/shared/http.test.mjs src/features/resource/organizationTree.test.mjs",
+    "test": "node --test src/features/training/TrainingManagementPage.test.mjs src/features/training/trainingHours.test.mjs src/features/resource/TrainingHoursBar.test.mjs src/features/resource/trainingResults.test.mjs src/features/resource/personStatus.test.mjs src/features/resource/rosterColumns.test.mjs src/features/prosecution/draft.test.mjs src/features/prosecution/useProsecutionDraft.test.mjs src/features/prosecution/api.test.mjs src/features/prosecution/attachments.test.mjs src/features/worklog/digital.test.mjs src/features/worklog/useWorkLogEditor.test.mjs tests/review-api.test.mjs src/features/review/api.test.mjs src/features/review/approvalScope.test.mjs src/features/review/EvidenceReviewPanel.test.mjs src/features/review/ReviewManagement.test.mjs src/shared/http.test.mjs src/features/resource/organizationTree.test.mjs",
     "lint": "eslint .",
     "preview": "vite preview"
   },

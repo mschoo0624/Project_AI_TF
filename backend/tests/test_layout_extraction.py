@@ -16,7 +16,9 @@ def test_review_only_fields_are_read_from_layout_not_sent_to_model():
     result = ex.extract_application(path, 'postponement.illness', client=client)
     direct = {'onset_date', 'medical_institution', 'doctor_name', 'doctor_license', 'doctor_kind', 'certificate_registration_number', 'certificate_serial_number'}
     assert not (direct & requested)
-    assert len(requested) == 9  # The explicit document title is resolved without a model call.
+    assert len(requested) == 11  # The explicit title and labeled dates bypass the model.
+    assert {'treatment_start', 'treatment_end'} <= requested
+    assert not {'issued_on', 'surgery_date', 'injury_date'} & requested
     assert result['fields']['document_title']['value'] == '진단서'
     assert ''.join(result['fields']['certificate_registration_number']['value'].split()) == '2026-000184'
     assert ''.join(result['fields']['certificate_serial_number']['value'].split()) == 'D-2026-0416-003'
@@ -60,6 +62,36 @@ def test_cancellation_stops_followup_model_calls():
     with pytest.raises(CancelledError):
         ex.extract_application(path, 'postponement.illness', client=client, cancelled=lambda: stopped)
     assert len(calls) == 1
+
+
+def test_medical_pdf_period_uses_split_date_cells_and_ignores_blank_hospital_dates():
+    from backend.classifier_agent.periods import suggest_period
+
+    path = Path(__file__).resolve().parents[2] / 'frontend/public/pdfs/홍길동.pdf'
+
+    def client(messages):
+        payload = json.loads(messages[-1]['content'])
+        sources = payload['sources']
+        result = {key: {'value': None, 'evidence_ids': []} for key in payload['requested_fields']}
+        date_sources = [s['id'] for s in sources if '진단 연월일' in (s['text'] + s['label'])]
+        opinion = next(s for s in sources if '진단일로부터 약 8주' in s['text'])
+        result['diagnosis_date'] = {'value': '2026-04-16', 'evidence_ids': date_sources}
+        result['treatment_opinion'] = {'value': ' '.join(opinion['text'].split()), 'evidence_ids': [opinion['id']]}
+        for key, label in [('admission_date', '입원일'), ('discharge_date', '퇴원일')]:
+            result[key]['evidence_ids'] = [s['id'] for s in sources if label in s['text']]
+        return json.dumps(result, ensure_ascii=False)
+
+    extraction = ex.extract_application(path, 'postponement.illness', client=client)
+    assert extraction['fields']['admission_date']['status'] == 'missing'
+    assert extraction['fields']['discharge_date']['status'] == 'missing'
+    period = suggest_period({'application_type': 'postponement.illness',
+                             'analysis_state': 'completed', 'extraction': extraction})
+    assert (period['start_date'], period['end_date']) == ('2026-04-16', '2026-06-10')
+    for endpoint in period['date_evidence'].values():
+        quotes = [proof['quote'] for proof in endpoint['evidence']]
+        assert any('진단 연월일' in text for text in quotes)
+        assert any('진단일로부터 약 8주' in text for text in quotes)
+        assert all(proof['bbox'] for proof in endpoint['evidence'])
 
 
 def test_spaced_date_validation_and_no_invented_day():
@@ -170,4 +202,7 @@ def test_compact_full_page_has_no_missing_sources():
         assert len(requests) == 1
         assert {s['id'] for s in requests[0]['sources']} == {s['id'] for s in result['pdf']['pages'][0]['sources']}
         assert 'issued_on' not in requests[0]['requested_fields']
-        assert 'issued_on' not in result['fields']
+        if kind == 'postponement.illness':
+            assert result['fields']['issued_on']['value'] == '2026-04-16'
+        else:
+            assert 'issued_on' not in result['fields']

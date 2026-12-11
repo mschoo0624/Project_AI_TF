@@ -54,7 +54,8 @@ def selected_fields(application_type):
     item = types[application_type]
     rules = load_json(BASE / 'verification_rules.json')
     entry = rules['types'][application_type]
-    needed = rule_fields(entry.get('common', rules['common'])) | rule_fields(entry['checks']) | rule_fields(entry.get('review_items', []))
+    needed = (rule_fields(entry.get('common', rules['common'])) | rule_fields(entry['checks'])
+              | rule_fields(entry.get('review_items', [])) | rule_fields(entry.get('period', {})))
     needed = extraction_dependencies(needed, common)
     unknown = needed - common['fields'].keys()
     if unknown:
@@ -117,6 +118,24 @@ def ask_qwen(messages):
         raise ModelError('잘못된 Ollama 응답입니다.') from exc
 
 
+def blank_date_form(quotes, spec):
+    """Recognize an unfilled year/month/day form, not a partial or relative date."""
+    if spec.get('type') != 'date' or not quotes:
+        return False
+    label = compact(spec.get('label', ''))
+    blank_found = False
+    for quote in quotes:
+        text = compact(quote)
+        if label and text.startswith(label):
+            text = text[len(label):].lstrip(':：')
+        if not text:
+            continue
+        if not re.fullmatch(r'[_＿.·—-]*년[_＿.·—-]*월[_＿.·—-]*일(?:부터|까지)?', text):
+            return False
+        blank_found = True
+    return blank_found
+
+
 def validate_field(item, spec, page, document_id):
     errors = []
     value, quotes = None, []
@@ -163,7 +182,8 @@ def validate_field(item, spec, page, document_id):
                  'bbox': None, 'table': None, 'row': None, 'column': None}
                 for q in quotes if q in page['text'] or any(q in s['text'] for s in sources_for(page))]
     status = ('invalid' if errors else 'explicit_negative' if value is False else
-              'observed' if value is not None else 'unresolved' if evidence else 'missing')
+              'observed' if value is not None else 'missing' if blank_date_form(quotes, spec) else
+              'unresolved' if evidence else 'missing')
     return {'value': None if errors else value, 'status': status, 'evidence': evidence,
             'candidates': [], 'errors': errors, 'raw': item}
 
@@ -328,6 +348,8 @@ def extract_application(path, application_type, *, applicant_name=None, client=a
             spec = fields[key]
             if spec.get('extraction') != 'layout': continue
             keys.remove(key)
+            if key == 'issued_on':
+                results[key].extend(explicit_issue_dates(page, spec, digest))
             for source in sources_for(page):
                 text = source['text']
                 label = compact(source.get('label') or '')
@@ -389,7 +411,7 @@ def extract_application(path, application_type, *, applicant_name=None, client=a
         value = candidates[0]['value'] if len(candidates) == 1 and not errors else None
         status = ('invalid' if errors else 'conflicting' if len(candidates) > 1 else
                   'explicit_negative' if value is False else 'observed' if value is not None else
-                  'unresolved' if evidence else 'missing')
+                  'unresolved' if any(item['status'] == 'unresolved' for item in items) else 'missing')
         merged[key] = {'value': value, 'status': status, 'evidence': evidence,
                        'candidates': candidates, 'errors': errors}
     issues = consistency_issues(pdf, merged)

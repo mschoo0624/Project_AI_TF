@@ -53,7 +53,10 @@ def test_medical_fields_do_not_request_inferred_states():
     for kind in ('postponement.illness', 'policy.long_illness', 'policy.medical_service_change'):
         fields = selected_fields(kind)[1]
         assert {'subject_name', 'patient_resident_number', 'diagnosis', 'secondary_diagnosis', 'treatment_opinion'} <= fields.keys()
-        assert not ({'reference_date', 'issued_on', 'treatment_start', 'treatment_end', 'inpatient_status', 'subject_service_number', 'mobility_restriction'} & fields.keys())
+        assert not ({'reference_date', 'treatment_duration', 'inpatient_status', 'subject_service_number', 'mobility_restriction'} & fields.keys())
+        if kind != 'policy.medical_service_change':
+            assert {'treatment_start', 'treatment_end', 'issued_on'} <= fields.keys()
+            assert fields['issued_on']['extraction'] == 'layout'
 
 
 def test_supporting_fields_are_presented_for_document_confirmation():

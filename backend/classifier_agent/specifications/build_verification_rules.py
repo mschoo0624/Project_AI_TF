@@ -32,6 +32,138 @@ def references(rules):
     return used
 
 
+def period_catalog(types):
+    """Date suggestions share the type catalog; they never establish eligibility."""
+    source = dict(
+        basis='예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)',
+        source_url='https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712',
+        effective_date='2026-10-14', order_number='국방부훈령 제3216호')
+
+    def condition_fields(value):
+        if not value:
+            return []
+        if 'field' in value:
+            return [value['field']]
+        return [field for name in ('all', 'any') for child in value.get(name, [])
+                for field in condition_fields(child)]
+
+    def candidate(id, label, op, fields, **kwargs):
+        fields = list(dict.fromkeys([*fields, *condition_fields(kwargs.get('when'))]))
+        return leaf(id, label, op, fields, **kwargs)
+
+    def date_range(id, label, start, end, **kwargs):
+        return candidate(id, label, 'range', [key for key in (start, end) if key],
+                         start_field=start, end_field=end, **kwargs)
+
+    def date_window(id, label, field, before, after, **kwargs):
+        return candidate(id, label, 'window', [field], field=field, before=before,
+                         after=after, **kwargs)
+
+    def setperiod(key, *children, warnings=(), provision=None):
+        postponement = key.startswith('postponement.')
+        types[key]['period'] = dict(
+            **source,
+            provision=provision or ('제24조 및 별표 7의 해당 연기사유 기간' if postponement
+                                   else '제23조: 보류사유 발생일부터 해소일까지'),
+            warnings=list(warnings), children=list(children))
+
+    # Normal employment lasts only for the documented qualifying appointment/job.
+    for key in types:
+        if not key.startswith('postponement.'):
+            setperiod(key, date_range('employment', '해당 직위·직무 재직 기간',
+                                     'employment_start', 'employment_end'))
+
+    for key in ('statutory.international_ship', 'statutory.fishery_guidance', 'policy.ship_crew'):
+        setperiod(key, date_range('onboard', '승선부터 하선까지', 'onboard_start', 'onboard_end'))
+    for key in ('statutory.overseas', 'postponement.overseas'):
+        setperiod(key, date_range('travel', '출국부터 귀국까지', 'departure_date', 'return_date'),
+                  warnings=['실제 출입국 여부와 보류의 계속 365일 이상 체류 요건을 확인하세요.']
+                  if key.startswith('statutory.') else
+                  ['예정 출국·귀국은 사후 실제 출입국 확인이 필요합니다.'])
+    for key in ('policy.police_student', 'policy.school_student', 'policy.fire_candidate', 'policy.vocational_student'):
+        setperiod(key, date_range('enrollment', '확인된 재학·교육 기간', 'enrollment_start', 'enrollment_end'),
+                  warnings=['학교 규칙과 학적 증명에 따른 재학·교육 기간을 확인하세요.'])
+    for key in ('statutory.civil_defense_head', 'policy.veteran', 'policy.essential_worker',
+                'policy.customs', 'policy.petition_police', 'policy.special_guard'):
+        setperiod(key, date_range('designation', '지정·임명·등록 효력 기간', 'designation_start', 'designation_end'))
+    setperiod('policy.custody', date_range('custody', '구속·수감·사회봉사·가석방 해당 처분 기간',
+                                         'custody_start', 'custody_end'),
+              warnings=['사회봉사 6개월 요건과 처분 종류를 별도로 확인합니다. 모든 수감에 6개월을 일괄 적용하지 않습니다.'])
+    for key in ('policy.basic_livelihood', 'policy.single_parent_low_income'):
+        setperiod(key, date_range('registration_submission', '보류 신청 접수일부터 자격 해소일까지',
+                                 None, 'designation_end', start_source='submitted'),
+                  provision='제23조: 기초생활수급자·차상위계층 한부모가족 가장은 보류원서 제출일부터 보류사유 해소일까지')
+    setperiod('policy.older_cadre', manual('cadre_period', '만 41세가 되는 해의 1월 1일 및 간부 신분 해소일 확인',
+                                         ['context.applicant_birth_date', 'context.rank_group']),
+              warnings=['공적으로 확인된 생년월일·간부 신분으로 적용 연도를 확인합니다. 세기가 불명확한 생년월일이나 임의 종료일을 사용하지 않습니다.'])
+    setperiod('policy.female_reservist', manual('female_period', '임신·출산·유산·자녀·배우자·난임치료별 기간 확인',
+                                              ['pregnancy_status', 'birth_date', 'pregnancy_loss_date', 'gestation_weeks',
+                                               'child_birth_date', 'spouse_service_category', 'infertility_treatment']),
+              warnings=['분기별 법정 기간과 사유 해소일을 담당자가 확인합니다. 다른 분기의 날짜를 합치거나 임의 종료일을 만들지 않습니다.'])
+    setperiod('policy.medical_service_change', manual('service_change_period', '공적 병역 변경 이력과 해당 지시의 적용 기간 확인',
+                                                    ['context.medical_service_history_confirmed']),
+              warnings=['진단서 발급일·진단일만으로 병역 변경 효력일이나 보류 종료일을 확정하지 않습니다. 관련 공적 이력·공문 확인이 필요합니다.'])
+
+    anchors = {'진단일': 'diagnosis_date', '발급일': 'issued_on', '발행일': 'issued_on',
+               '작성일': 'issued_on', '입원일': 'admission_date', '퇴원일': 'discharge_date', '수술일': 'surgery_date',
+               '부상일': 'injury_date', '수상일': 'injury_date', '발병일': 'onset_date',
+               '사고일': 'injury_date', '수술한날': 'surgery_date', '진단한날': 'diagnosis_date',
+               '치료시작일': 'treatment_start'}
+    duration_settings = dict(
+        text_field='treatment_opinion', anchor_field='diagnosis_date', anchor_fields=anchors,
+        duration_pattern=r'(?<![\d.,])(?P<count>\d+)\s*(?P<unit>일|주|개월|년)(?:간)?(?:의)?\s*(?:(?:안정|입원|통원)\s*(?:및\s*)?)?(?:치료|가료|요양|안정)(?:가|를|이)?\s*(?:필요|요함|요한다|하여야|해야)',
+        exclude_pattern=r'(?:치료|가료|요양|안정).{0,30}(?:필요하지|불필요|종료|완료|않|경우|필요\s*없)|(?:경우|만약|가정|예정이라면)|\d+\s*(?:일|주|개월|년)(?:간)?\s*(?:이상|이하|이내|내외|정도)|(?<![\d.,/년월-])\d{1,3}\s*(?:일|주|개월|년)?\s*[~～–-]\s*\d{1,3}\s*(?:일|주|개월|년)',
+        split_pattern=r'(?<=[.!?])\s+|\n')
+    duration_fields = list(dict.fromkeys(['treatment_opinion', *anchors.values()]))
+    for key in ('postponement.illness', 'policy.long_illness'):
+        submitted = {'start_source': 'submitted'} if key == 'policy.long_illness' else {}
+        children = [date_range('treatment_dates', '문서에 명시된 치료 기간',
+                               None if submitted else 'treatment_start', 'treatment_end', **submitted),
+                    candidate('treatment_duration', '치료 소견에 명시된 기간', 'duration', duration_fields,
+                              **duration_settings, **submitted)]
+        if not submitted:
+            children.insert(0, date_range('admission', '입원부터 퇴원까지', 'admission_date', 'discharge_date'))
+        setperiod(key, *children,
+                  provision='제23조 제1항 제3호 라목 2) 라): 치료기간의 기준일 및 보류원서 제출일부터 치료 종료일까지'
+                  if submitted else '제24조 및 별표 7 제1호: 입원·질병·심신장애 사유 기간')
+
+    setperiod('postponement.family',
+              date_window('death', '사망일을 포함한 7일', 'death_date', 0, 6),
+              date_range('care', '위독 가족 간호 필요 기간', 'care_start', 'care_end'))
+    setperiod('postponement.disaster', date_range('recovery', '재난·재해 수습 기간', 'recovery_start', 'recovery_end'))
+    setperiod('postponement.exam', date_range('exam', '일반 시험 접수일부터 시험일까지', 'registration_date', 'exam_date'),
+              manual('multistage_exam', '다단계 시험의 발표 대기·다음 시험 기간은 원본으로 확인', ['exam_stage']),
+              warnings=['시험 단계가 확인되지 않거나 다단계 합격·발표 대기인 경우 최초 부과일·다음 단계 및 6개월 제한을 별도로 확인합니다.'])
+    setperiod('postponement.distance_attendance', date_range('attendance', '출석수업·시험 일정', 'event_start', 'event_end'))
+    spouse = {'any': [{'field': 'relationship', 'accepted': ['배우자', '처', '아내', '남편']},
+                      {'field': 'event_kind', 'accepted': ['배우자 출산', '배우자 출산 예정', '배우자 출산예정']} ]}
+    family_day = {'any': [
+        {'field': 'event_kind', 'accepted': ['형제자매 결혼', '형제자매 결혼식', '배우자 형제자매 결혼', '배우자 형제자매 결혼식', '부모 회갑', '부모 회갑연', '처부모 회갑', '처부모 회갑연']},
+        {'all': [{'field': 'event_kind', 'accepted': ['결혼', '결혼식']},
+                 {'field': 'relationship', 'accepted': ['형제자매', '형', '동생', '누나', '오빠', '언니', '남동생', '여동생', '배우자의 형제자매', '배우자 형제자매', '처남', '처제', '처형', '시동생', '시누이', '시아주버니']} ]},
+        {'all': [{'field': 'event_kind', 'accepted': ['회갑', '회갑연']},
+                 {'field': 'relationship', 'accepted': ['부', '모', '부친', '모친', '아버지', '어머니', '부모', '처부모', '장인', '장모']} ]}]}
+    setperiod('postponement.family_event',
+              date_window('own_wedding', '본인 결혼일 전후 14일', 'event_date', 14, 14,
+                          when={'field': 'event_kind', 'accepted': ['본인 결혼', '본인 결혼식']}),
+              date_window('spouse_birth', '배우자 출산일 전후 30일', 'birth_date', 30, 30, when=spouse),
+              date_window('spouse_expected_birth', '배우자 출산예정일 전후 30일', 'expected_birth_date', 30, 30, when=spouse, fallback_for='birth_date'),
+              date_range('parental_leave', '육아휴직 기간', 'parental_leave_start', 'parental_leave_end'),
+              date_window('family_event_day', '본인·배우자 형제자매 결혼 및 부모·처부모 회갑 해당일', 'event_date', 0, 0, when=family_day))
+    setperiod('postponement.work',
+              date_range('work', '확인된 주요 업무 수행 기간', 'work_start', 'work_end'),
+              date_range('event', '확인된 회의·행사·대회 기간', 'event_start', 'event_end'),
+              manual('training_camp', '5일 이상 합숙교육 전후 1일 및 대회 합숙훈련 특례는 원본 확인', ['work_description', 'event_kind']),
+              warnings=['합숙교육 5일 이상 여부와 해당 분기를 확인하지 않고 전후 1일을 추가하지 않습니다. 별도 대회·합숙 특례는 담당자가 확인합니다.'])
+    setperiod('postponement.agriculture', date_range('busy', '농번기·성어기 기간', 'busy_start', 'busy_end'))
+    setperiod('postponement.other',
+              date_range('alternative_service', '대체역 편입 신청 접수부터 결정까지', 'receipt_date', 'decision_date',
+                         when={'any': [{'field': 'application_status', 'accepted': ['대체역 신청', '대체역 편입 신청', '대체역 신청 접수', '대체역 편입 심사 중', '대체역 심사 중', '대체역 편입 결정']},
+                                       {'field': 'designation_kind', 'accepted': ['대체역', '대체역 편입', '대체역 편입 신청']}]}),
+              manual('other_period', '군동원업체 필수요원 심사 등 기타 사유는 관련 업무지시로 확인', ['application_status', 'designation_status']),
+              warnings=['대체역 편입 신청 이외의 사유는 해당 업무지시로 기간을 확인하세요.'])
+
+
 def build():
     common = json.loads((BASE/'common_fields.json').read_text(encoding='utf-8'))
     sources = json.loads((BASE/'sources.json').read_text(encoding='utf-8'))['sources']
@@ -244,7 +376,9 @@ def build():
         eq('context.medical_service_history_confirmed', True,
            '공적 병역 이력 확인: 현역→보충역 복무 후 예비군, 간부 심신장애 1~9급 전역, 정신과 4급 이력 중 해당 요건 및 관련 공문 확인'), coverage='partial')
 
-    result = {'version': '1.4.3', 'basis': 'provided_pdf', 'common': [
+    period_catalog(types)
+
+    result = {'version': '1.5.0', 'basis': 'provided_pdf', 'common': [
         group('identity', '신청자와 증빙 대상자 일치', 'all',
               leaf('name_match', '성명 대조', 'equal_fields', ['subject_name', 'context.applicant_name']),
               group('identity_number', '군번 또는 생년월일 대조', 'any',
@@ -276,12 +410,12 @@ def build():
         ]
     used = set()
     for entry in types.values():
-        used.update(references(entry.get('common', result['common']) + entry['checks'] + entry['review_items']))
+        used.update(references(entry.get('common', result['common']) + entry['checks'] + entry['review_items'] + [entry['period']]))
     used = extraction_dependencies(used, common)
     assert used <= common['fields'].keys(), used - common['fields'].keys()
     common['fields'] = {k: v for k, v in common['fields'].items() if k in used}
     common['field_groups'] = {k: [f for f in v if f in used] for k, v in common['field_groups'].items()}
-    common['version'] = '0.3.0'
+    common['version'] = '0.4.0'
     (BASE/'common_fields.json').write_text(json.dumps(common, ensure_ascii=False, indent=2), encoding='utf-8')
     (BASE/'verification_rules.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
 

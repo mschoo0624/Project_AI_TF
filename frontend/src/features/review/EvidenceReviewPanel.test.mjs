@@ -1,0 +1,269 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import test from 'node:test'
+import ts from 'typescript'
+
+const require = createRequire(import.meta.url)
+const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+}).outputText
+function load(code, dependencies) {
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', 'window', code)(name => dependencies[name] ?? require(name), module, module.exports, { confirm: () => true })
+  return module.exports
+}
+const helpers = load(compile('./approvalScope.ts'), {})
+const panelCode = compile('./EvidenceReviewPanel.tsx')
+const source = (overrides = {}) => ({
+  id: 'one', applicant_name: '검토 대상자', military_number: '22-1', application_type: 'policy.school_student',
+  reason_category: '학생', status: 'pending', analysis_state: 'completed', analysis_completed_at: '2026-12-10T01:00:00Z',
+  extraction: { fields: {} }, review_revision: 1, review_items: [{ id: 'identity', label: '본인확인', fields: [] }], review_checks: {}, ...overrides,
+})
+const profile = (overrides = {}) => ({
+  person: null, application: null,
+  trainings: [{ id: 7, training_type: '기본훈련', start_date: '2026-05-04', end_date: '2026-05-06' }],
+  period_suggestion: { start_date: '2026-03-02', end_date: '2026-08-31', status: 'suggested', basis: '문서 기간', warnings: [], sources: [], provision: '' }, ...overrides,
+})
+function nodes(node) {
+  if (Array.isArray(node)) return node.flatMap(nodes)
+  return node && typeof node === 'object' ? [node, ...nodes(node.props?.children)] : []
+}
+function label(node) {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(label).join('')
+  return label(node?.props?.children ?? '')
+}
+function harness(submission = source(), context = profile(), handleContext) {
+  let cursor = 0, changed = false, disposed = false, active = true
+  const slots = [], effects = [], requests = [], highlights = []
+  const react = {
+    useState(initial) {
+      const index = cursor++
+      if (!(index in slots)) slots[index] = typeof initial === 'function' ? initial() : initial
+      return [slots[index], value => {
+        if (disposed) return
+        const next = typeof value === 'function' ? value(slots[index]) : value
+        if (!Object.is(next, slots[index])) { slots[index] = next; changed = true }
+      }]
+    },
+    useEffect(effect, deps) {
+      const index = cursor++, previous = slots[index]
+      if (previous && deps.every((value, offset) => Object.is(value, previous.deps[offset]))) return
+      const next = { deps, cleanup: null }; slots[index] = next
+      effects.push(() => { previous?.cleanup?.(); next.cleanup = effect() })
+    },
+  }
+  const Panel = load(panelCode, {
+    react, './approvalScope': helpers, './ProvisionDialog': { default: () => null },
+    './classifierApi': {
+      API_BASE: '/api', CLASSIFIER_BASE: '/classifier-api', analysisComplete: item => item.analysis_state === 'completed',
+      loadCatalog: async () => ({}), fieldValue: () => '—', jsonRequest: (method, body) => ({ method, body: JSON.stringify(body) }),
+      request: async (url, init = {}) => {
+        requests.push({ url, ...init })
+        if (url.endsWith('/review-context')) return handleContext ? handleContext(url, init, context) : context
+        if (url.includes('/training-overlap?')) return { overlaps: false }
+        if (url.endsWith('/review-checks')) return { ...submission, extraction: { ...submission.extraction }, review_checks: JSON.parse(init.body).checks, review_revision: submission.review_revision + 1 }
+        throw new Error(`Unexpected request ${url}`)
+      },
+    },
+  }).default
+  function render() {
+    for (let i = 0; i < 50; i += 1) {
+      cursor = 0; changed = false
+      const tree = Panel({ submission, active, onHighlight(proofs) { highlights.push(proofs) }, onDone() {}, onOpenAnalysis() {} })
+      effects.splice(0).forEach(effect => effect())
+      if (!changed) return tree
+    }
+    throw new Error('Render did not settle')
+  }
+  return {
+    render, requests, highlights, setSubmission(value) { submission = value }, setContext(value) { context = value }, setActive(value) { active = value },
+    field(name) { return nodes(render()).find(node => node.props?.['aria-label'] === name) },
+    dateLabel(name) { return nodes(render()).find(node => node.type === 'label' && nodes(node).some(child => child.type === 'input' && child.props['aria-label'] === name)) },
+    tooltip(name) { return nodes(render()).find(node => node.props?.id === this.field(name).props['aria-describedby']) },
+    button(name) { return nodes(render()).find(node => node.type === 'button' && label(node) === name) },
+    async flush() { for (let i = 0; i < 12; i += 1) { render(); await Promise.resolve() } return render() },
+    dispose() { disposed = true; slots.forEach(slot => slot?.cleanup?.()) },
+  }
+}
+
+test('panel preserves document dates on training selection and only copies dates after the explicit action', async t => {
+  const h = harness(); t.after(() => h.dispose()); await h.flush()
+  h.field('대상 훈련').props.onChange({ target: { value: '7' } })
+  assert.equal(h.field('적용 시작일').props.value, '2026-03-02')
+  assert.equal(h.field('적용 종료일').props.value, '2026-08-31')
+  h.button('선택한 훈련 일정으로 입력').props.onClick()
+  assert.equal(h.field('적용 시작일').props.value, '2026-05-04')
+  assert.equal(h.field('적용 종료일').props.value, '2026-05-06')
+})
+
+test('completed reanalysis refreshes comparison data while leaving the initial dates unchanged', async t => {
+  const h = harness(); t.after(() => h.dispose()); await h.flush()
+  const next = profile(); next.period_suggestion.end_date = '2026-06-30'; h.setContext(next)
+  h.setSubmission(source({ review_revision: 3, analysis_completed_at: '2026-12-11T01:00:00Z' }))
+  await h.flush()
+  assert.equal(h.requests.filter(request => request.url.endsWith('/review-context')).length, 2)
+  assert.equal(h.field('적용 종료일').props.value, '2026-08-31')
+})
+
+test('manual dates and empty endpoints survive checkbox changes, applicant linking and reanalysis', async t => {
+  const h = harness(source({ military_number: '' })); t.after(() => h.dispose()); await h.flush()
+  h.field('적용 시작일').props.onChange({ target: { value: '2026-04-01' } })
+  h.field('적용 종료일').props.onChange({ target: { value: '' } })
+  nodes(h.render()).find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } })
+  await h.flush()
+  assert.equal(h.requests.filter(request => request.url.endsWith('/review-context')).length, 1)
+  h.setSubmission(source({ review_revision: 3 })); await h.flush()
+  h.setSubmission(source({ review_revision: 4, analysis_state: 'analyzing', reanalysis: true })); await h.flush()
+  const next = profile(); next.period_suggestion.end_date = '2026-06-30'; h.setContext(next)
+  h.setSubmission(source({ review_revision: 5, analysis_completed_at: '2026-12-11T02:00:00Z', reanalysis: true })); await h.flush()
+  assert.equal(h.field('적용 시작일').props.value, '2026-04-01')
+  assert.equal(h.field('적용 종료일').props.value, '')
+  assert.equal(h.requests.filter(request => request.url.endsWith('/review-context')).length, 3)
+})
+
+test('reanalysis cancels an older context request and ignores its late response', async t => {
+  let resolveOld, calls = 0
+  const old = new Promise(resolve => { resolveOld = resolve })
+  const h = harness(source(), profile(), () => ++calls === 1 ? old : profile({ period_suggestion: { ...profile().period_suggestion, start_date: '2026-04-01' } }))
+  t.after(() => h.dispose()); await h.flush()
+  const request = h.requests.find(request => request.url.endsWith('/review-context'))
+  h.setSubmission(source({ review_revision: 2, analysis_state: 'analyzing', reanalysis: true })); await h.flush()
+  assert.equal(request.signal.aborted, true)
+  h.setSubmission(source({ review_revision: 3, analysis_completed_at: '2026-12-11T01:00:00Z' })); await h.flush()
+  resolveOld(profile()); await h.flush()
+  assert.equal(h.field('적용 시작일').props.value, '2026-04-01')
+})
+
+test('switching keyed document panels aborts the old request and initializes a separate period', async t => {
+  let resolveOld
+  const old = harness(source(), profile(), () => new Promise(resolve => { resolveOld = resolve }))
+  await old.flush(); const request = old.requests.find(request => request.url.endsWith('/review-context')); old.dispose()
+  assert.equal(request.signal.aborted, true)
+  const next = profile(); next.period_suggestion.start_date = '2027-03-02'; next.period_suggestion.end_date = null
+  const h = harness(source({ id: 'two' }), next); t.after(() => h.dispose()); await h.flush()
+  resolveOld(profile()); await h.flush()
+  assert.equal(h.field('적용 시작일').props.value, '2027-03-02')
+  assert.equal(h.field('적용 종료일').props.value, '')
+})
+
+test('submission timestamps without PDF evidence do not create empty highlight buttons', async t => {
+  const context = profile(); context.period_suggestion.sources = [
+    { field: 'created_at', label: '문서 제출일 (한국시간)', evidence: [] },
+    { field: 'enrolled_on', label: '입학일', evidence: [{ page: 1, bbox: [10, 10, 20, 20] }] },
+  ]
+  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  assert.equal(h.button('문서 제출일 (한국시간) 근거'), undefined)
+  assert.ok(h.button('입학일 근거'))
+})
+
+test('each date shows its own original calculation on hover and focus and highlights only its PDF evidence', async t => {
+  const diagnosis = { page: 1, bbox: [10, 10, 100, 30], quote: '진단일 2026-03-02' }
+  const opinion = { page: 1, bbox: [10, 40, 100, 80], quote: '진단일부터 2주간 안정' }
+  const context = profile()
+  context.period_suggestion.end_date = '2026-03-15'
+  context.period_suggestion.date_evidence = {
+    start_date: { value: '2026-03-02', basis: '진단일부터 안정이 필요하므로 진단일을 시작일로 계산', fields: ['diagnosed_on', 'doctor_opinion'], evidence: [diagnosis, opinion] },
+    end_date: { value: '2026-03-15', basis: '진단일 + 2주 - 1일', fields: ['diagnosed_on', 'doctor_opinion'], evidence: [diagnosis, opinion] },
+  }
+  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  for (const name of ['적용 시작일', '적용 종료일']) {
+    assert.equal(h.tooltip(name).props.hidden, true)
+    h.dateLabel(name).props.onMouseEnter()
+    assert.equal(h.tooltip(name).props.hidden, false)
+    assert.deepEqual(h.highlights.at(-1), [diagnosis, opinion])
+    const text = label(h.tooltip(name))
+    assert.ok(text.includes(name === '적용 시작일' ? '진단일부터 안정이 필요하므로 진단일을 시작일로 계산' : '진단일 + 2주 - 1일'))
+    h.dateLabel(name).props.onFocus()
+    h.dateLabel(name).props.onMouseLeave()
+    assert.equal(h.tooltip(name).props.hidden, false)
+    assert.deepEqual(h.highlights.at(-1), [diagnosis, opinion])
+    h.dateLabel(name).props.onBlur({ currentTarget: { contains: () => false }, relatedTarget: null })
+    assert.equal(h.tooltip(name).props.hidden, true)
+    assert.deepEqual(h.highlights.at(-1), [])
+  }
+  h.dateLabel('적용 종료일').props.onFocus()
+  h.dateLabel('적용 종료일').props.onKeyDown({ key: 'Escape' })
+  assert.equal(h.tooltip('적용 종료일').props.hidden, true)
+  assert.deepEqual(h.highlights.at(-1), [])
+})
+
+test('date tooltips retain initial evidence after manual editing and completed reanalysis', async t => {
+  const context = profile()
+  const originalProof = { page: 1, bbox: [10, 20, 30, 40] }
+  context.period_suggestion.date_evidence = {
+    start_date: { value: '2026-03-02', basis: '최초 입학일 기준', fields: ['enrolled_on'], evidence: [originalProof] },
+    end_date: { value: '2026-08-31', basis: '최초 학기 종료일 기준', fields: ['semester_end'], evidence: [] },
+  }
+  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  h.field('적용 시작일').props.onChange({ target: { value: '2026-04-01' } })
+  h.field('적용 종료일').props.onChange({ target: { value: '' } })
+  h.field('대상 훈련').props.onChange({ target: { value: '7' } })
+  const next = profile()
+  next.period_suggestion.date_evidence = { ...context.period_suggestion.date_evidence, start_date: { value: '2026-04-10', basis: '새 분석 근거', fields: ['enrolled_on'], evidence: [{ page: 2 }] } }
+  h.setContext(next); h.setSubmission(source({ review_revision: 4, analysis_completed_at: '2026-12-11T02:00:00Z' })); await h.flush()
+  h.dateLabel('적용 시작일').props.onFocus()
+  const text = label(h.tooltip('적용 시작일'))
+  assert.ok(text.includes('최초 추천 시작일: 2026-03-02'))
+  assert.ok(text.includes('최초 입학일 기준'))
+  assert.ok(text.includes('현재 입력: 2026-04-01 · 최초 추천과 다릅니다.'))
+  assert.ok(!text.includes('새 분석 근거'))
+  assert.deepEqual(h.highlights.at(-1), [originalProof])
+  assert.equal(h.field('적용 종료일').props.value, '')
+  assert.ok(label(h.tooltip('적용 종료일')).includes('현재 입력: 미입력'))
+  assert.equal(h.field('대상 훈련').props.value, 7)
+})
+
+test('a system submission date has a readable date tooltip and never invents PDF highlights', async t => {
+  const context = profile()
+  context.period_suggestion.date_evidence = {
+    start_date: { value: '2026-03-02', basis: '시스템 문서 제출일 (한국시간)을 시작일로 사용', fields: ['created_at'], evidence: [] },
+    end_date: { value: null, basis: '문서에 종료일이 없어 직접 확인 필요', fields: [], evidence: [] },
+  }
+  context.period_suggestion.end_date = null
+  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  h.dateLabel('적용 시작일').props.onMouseEnter()
+  assert.ok(label(h.tooltip('적용 시작일')).includes('시스템 문서 제출일 (한국시간)'))
+  assert.deepEqual(h.highlights.at(-1), [])
+  h.dateLabel('적용 종료일').props.onMouseEnter()
+  assert.ok(label(h.tooltip('적용 종료일')).includes('최초 추천 종료일: 확인 필요'))
+  assert.ok(label(h.tooltip('적용 종료일')).includes('문서에 종료일이 없어 직접 확인 필요'))
+  assert.deepEqual(h.highlights.at(-1), [])
+})
+
+test('initial empty dates and training choices stay empty after applicant linking supplies defaults', async t => {
+  const context = profile({ period_suggestion: undefined })
+  const h = harness(source({ military_number: '' }), context); t.after(() => h.dispose()); await h.flush()
+  h.setContext(profile({ application: { start_date: '2026-01-01', end_date: '2026-12-31', education_record_id: 7 } }))
+  h.setSubmission(source({ review_revision: 2 })); await h.flush()
+  assert.equal(h.field('적용 시작일').props.value, '')
+  assert.equal(h.field('적용 종료일').props.value, '')
+  assert.equal(h.field('대상 훈련').props.value, '')
+})
+
+test('inactive review panels pause requests and retain manual dates and initial evidence on return', async t => {
+  const context = profile()
+  context.period_suggestion.date_evidence = {
+    start_date: { value: '2026-03-02', basis: '최초 문서의 시작일', fields: ['start_date'], evidence: [{ page: 1 }] },
+    end_date: { value: '2026-08-31', basis: '최초 문서의 종료일', fields: ['end_date'], evidence: [] },
+  }
+  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  h.field('적용 시작일').props.onChange({ target: { value: '2026-04-01' } })
+  h.field('적용 종료일').props.onChange({ target: { value: '' } })
+  h.field('대상 훈련').props.onChange({ target: { value: '7' } })
+  const before = h.requests.length
+  h.setActive(false); await h.flush()
+  assert.ok(h.requests.every(request => request.signal?.aborted))
+  h.setSubmission(source({ review_revision: 3, analysis_completed_at: '2026-12-11T03:00:00Z' }))
+  h.setContext(profile()); await h.flush()
+  assert.equal(h.requests.length, before)
+  h.setActive(true); await h.flush()
+  assert.equal(h.requests.filter(request => request.url.endsWith('/review-context')).length, 2)
+  assert.equal(h.field('적용 시작일').props.value, '2026-04-01')
+  assert.equal(h.field('적용 종료일').props.value, '')
+  assert.equal(h.field('대상 훈련').props.value, 7)
+  h.dateLabel('적용 시작일').props.onFocus()
+  assert.ok(label(h.tooltip('적용 시작일')).includes('최초 문서의 시작일'))
+  assert.deepEqual(h.highlights.at(-1), [{ page: 1 }])
+})
