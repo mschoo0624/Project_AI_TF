@@ -14,7 +14,7 @@ import os
 import re
 import httpx
 
-from fastapi import APIRouter, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from .extraction import ModelError, catalog, extract_application, selected_fields
@@ -22,6 +22,9 @@ from .verification import BASE, Evaluation, rules_catalog, verify_application
 from . import submissions
 from .layout import refine_evidence_boxes
 from .review_decision import apply_decision, linked_postponement, prepare_review, require_complete
+from .decision_history import actor_name
+from user.app.models.user import User
+from user.app.services.auth import get_current_user
 
 @asynccontextmanager
 async def lifespan(app):
@@ -400,7 +403,7 @@ class DecisionRequest(BaseModel):
 
 
 @router.post('/submissions/{id}/decision')
-def submission_decision(id: str, payload: DecisionRequest):
+def submission_decision(id: str, payload: DecisionRequest, actor: User = Depends(get_current_user)):
     require_complete(stored(id))
     if payload.decision == 'approved':
         raise HTTPException(409, '적용 기간과 훈련을 지정한 업무 승인 API를 사용하세요.')
@@ -409,7 +412,8 @@ def submission_decision(id: str, payload: DecisionRequest):
         if linked_postponement(connection, id) is not None:
             raise HTTPException(409, '연결된 신청은 업무 반려 API를 사용하세요.')
         return submissions.update_in_transaction(connection, id,
-            lambda current: apply_decision(current, payload.decision, payload.note, payload.revision))
+            lambda current: apply_decision(current, payload.decision, payload.note, payload.revision,
+                                           actor=actor_name(actor.username)))
 
 
 class ConfirmationRequest(BaseModel):

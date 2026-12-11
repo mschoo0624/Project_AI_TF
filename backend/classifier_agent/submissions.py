@@ -6,8 +6,21 @@ import os
 from pathlib import Path
 import sqlite3
 
+from user.app.database_setup import mark_prepared, open_store, startup_mode, validate_tables
+
 
 SCHEMA = 'CREATE TABLE IF NOT EXISTS submissions (id TEXT PRIMARY KEY, payload TEXT NOT NULL);'
+
+
+def initialize_schema(db) -> None:
+    db.execute(SCHEMA)
+    mark_prepared(db)
+
+
+def validate_schema(db) -> None:
+    validate_tables(db, {'submissions': {'id', 'payload'}})
+
+
 SUMMARY_KEYS = (
     'id', 'filename', 'military_number', 'applicant_name', 'application_type',
     'reason_category', 'status', 'note', 'confirmation_requested', 'created_at',
@@ -35,10 +48,13 @@ def db_path() -> Path:
 
 @contextmanager
 def connect():
-    db = sqlite3.connect(db_path(), timeout=15)
+    db = open_store(db_path(), timeout=15)
     try:
         with db:
-            db.execute(SCHEMA)
+            if startup_mode() == 'validate':
+                validate_schema(db)
+            else:
+                initialize_schema(db)
             yield db
     finally:
         db.close()
@@ -89,7 +105,8 @@ def get_in_transaction(connection, id):
             raise KeyError(id) from exc
         raise
     if row is None: raise KeyError(id)
-    return json.loads(row[0])
+    from .decision_history import enrich_legacy
+    return enrich_legacy(json.loads(row[0]), connection)
 
 
 def update(id, mutate):

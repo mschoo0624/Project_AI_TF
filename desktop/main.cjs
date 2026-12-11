@@ -99,13 +99,21 @@ else {
     if (!fs.existsSync(config.python) || !fs.existsSync(config.ollama)) throw new Error('runtime.json의 Python/Ollama 실행 파일 경로를 확인하세요.');
     await progress(5, '실행 환경 확인 완료');
     const data = path.join(runtime, 'data');
+    const preparedDb = path.join(bundle, 'seed', 'business.sqlite3');
+    const worklogDb = path.join(runtime, 'archives', 'worklogs.sqlite3');
+    const worklogTemplate = path.join(bundle, 'templates', 'worklogs.sqlite3');
+    if (!fs.existsSync(preparedDb)) throw new Error('빌드에서 준비한 업무 DB가 없습니다. 다시 빌드하세요.');
+    if (!fs.existsSync(worklogDb)) {
+      if (!fs.existsSync(worklogTemplate)) throw new Error('빌드에서 준비한 업무일지 DB가 없습니다. 다시 빌드하세요.');
+      fs.mkdirSync(path.dirname(worklogDb), { recursive: true });
+      fs.copyFileSync(worklogTemplate, worklogDb, fs.constants.COPYFILE_EXCL);
+    }
     // Only this app-owned directory may be replaced; never touch source databases.
     if (path.dirname(path.resolve(data)) !== path.resolve(runtime)) throw new Error('Invalid runtime path');
     fs.rmSync(data, { recursive: true, force: true });
     fs.cpSync(path.join(bundle, 'seed'), data, { recursive: true });
     const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-    const restored = ['business.sqlite3'].filter(name => fs.existsSync(path.join(bundle, 'seed', name)))
-      .every(name => digest(path.join(bundle, 'seed', name)) === digest(path.join(data, name)));
+    const restored = digest(preparedDb) === digest(path.join(data, 'business.sqlite3'));
     if (!restored) throw new Error('시연 DB 초기 상태 복원에 실패했습니다.');
     await progress(20, '초기 데이터 복원 완료');
     const backendPort = await port();
@@ -115,9 +123,9 @@ else {
     const backendUrl = `http://127.0.0.1:${backendPort}`;
     const env = { ...process.env, PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1',
       DB_PATH: path.join(data, 'business.sqlite3'), DATABASE_URL: `sqlite:///${path.join(data, 'business.sqlite3').replaceAll('\\', '/')}`,
-      DB_REPAIR_LEGACY_DATA: databaseProfile === 'demo' ? '0' : '1',
+      DB_STARTUP_MODE: 'validate', DB_REPAIR_LEGACY_DATA: '0',
       CLASSIFIER_DB_PATH: path.join(data, 'business.sqlite3'), TRAVEL_FILES_DIR: path.join(data, 'travel_files'),
-      WORKLOG_DB_PATH: path.join(runtime, 'archives', 'worklogs.sqlite3'),
+      WORKLOG_DB_PATH: worklogDb,
       WORKLOG_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'worklog', 'templates', 'daily.pdf'),
       PROSECUTION_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'services', 'templates', 'prosecution.pdf'),
       FORMATION_CARD_TEMPLATE_PATH: path.join(bundle, 'backend', 'user', 'app', 'formation_card', 'templates', 'formation-card.pdf'),

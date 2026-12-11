@@ -6,6 +6,8 @@ import json
 import os
 import shutil
 import sqlite3
+import subprocess
+import sys
 
 from build_environment import ROOT, DESKTOP
 
@@ -69,6 +71,23 @@ def snapshot(source, destination):
                 raise RuntimeError(f'Invalid database: {source}')
 
 
+def prepare_databases(backend, seed, worklog_template, *, profile):
+    """Prepare only staged files; startup never migrates a packaged database."""
+    business = (seed / 'business.sqlite3').resolve(strict=True)
+    worklog_template = worklog_template.resolve()
+    env = {**os.environ, 'PYTHONUTF8': '1', 'PYTHONDONTWRITEBYTECODE': '1', 'DB_STARTUP_MODE': 'initialize',
+           'DB_PATH': str(business), 'DATABASE_URL': 'sqlite:///' + business.as_posix(),
+           'CLASSIFIER_DB_PATH': str(business), 'WORKLOG_DB_PATH': str(business),
+           'CLASSIFIER_DATA_DIR': str((seed / 'classifier').resolve()),
+           'DB_REPAIR_LEGACY_DATA': '0' if profile == 'demo' else '1'}
+    subprocess.run([
+        sys.executable, '-m', 'user.app.database_setup', '--db', str(business),
+        '--worklog-template', str(worklog_template),
+        '--classifier-data-dir', str((seed / 'classifier').resolve()),
+        '--repair-legacy-data', env['DB_REPAIR_LEGACY_DATA'],
+    ], cwd=backend, env=env, check=True)
+
+
 def referenced_public_files(public, built):
     """Inspect emitted assets, not unused source files. Dynamic URLs need an explicit list."""
     text = '\n'.join(p.read_text(encoding='utf-8') for p in built.rglob('*')
@@ -110,30 +129,42 @@ def copy_backend_files(backend, target):
                     shutil.copy2(source, dest)
 
 
-def copy_seed_attachments(backend, seed):
-    """Copy only files referenced by the completed business database snapshot."""
-    sources = (
-        ('submissions', 'id', backend / 'classifier_agent/data', 'classifier', '.pdf', 'Submission original PDF'),
-        ('travel_attachment', 'stored_name',
-         Path(os.getenv('TRAVEL_FILES_DIR', str(backend / 'travel_files'))),
-         'travel_files', '', 'Travel attachment'),
+def _referenced_attachments(seed):
+    stores = (
+        ('submissions', 'id', 'classifier', '.pdf', 'Submission original PDF'),
+        ('travel_attachment', 'stored_name', 'travel_files', '', 'Travel attachment'),
     )
     with closing(sqlite3.connect((seed / 'business.sqlite3').resolve().as_uri() + '?mode=ro', uri=True)) as db:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table, column, source_dir, folder, suffix, label in sources:
-            destination = seed / folder
-            destination.mkdir(parents=True, exist_ok=True)
+        for table, column, folder, suffix, label in stores:
             names = [row[0] for row in db.execute(f'SELECT {column} FROM {table}')] if table in tables else []
-            source_dir = source_dir.expanduser().resolve()
             for name in names:
                 if (not isinstance(name, str) or not name or name in {'.', '..'}
                         or any(char in name for char in ('/', '\\', ':')) or Path(name).name != name):
                     raise RuntimeError(f'Unsafe {label.lower()} filename')
-                filename = name + suffix
-                source = (source_dir / filename).resolve()
-                if not source.is_relative_to(source_dir):
-                    raise RuntimeError(f'Unsafe {label.lower()} path')
-                if not source.is_file():
-                    raise RuntimeError(f'{label} missing: {name}')
-                shutil.copy2(source, destination / filename)
+                yield folder, name + suffix, label
+
+
+def copy_seed_attachments(backend, seed):
+    """Copy only files referenced by the selected source database snapshot."""
+    sources = {'classifier': backend / 'classifier_agent/data',
+               'travel_files': Path(os.getenv('TRAVEL_FILES_DIR', str(backend / 'travel_files')))}
+    for folder in sources:
+        (seed / folder).mkdir(parents=True, exist_ok=True)
+    for folder, filename, label in _referenced_attachments(seed):
+        source_dir = sources[folder].expanduser().resolve()
+        source = (source_dir / filename).resolve()
+        if not source.is_relative_to(source_dir):
+            raise RuntimeError(f'Unsafe {label.lower()} path')
+        if not source.is_file():
+            raise RuntimeError(f'{label} missing: {filename}')
+        shutil.copy2(source, seed / folder / filename)
+
+
+def validate_seed_attachments(seed):
+    """Include records added during preparation in the final resource check."""
+    for folder, filename, label in _referenced_attachments(seed):
+        destination = (seed / folder / filename).resolve()
+        if not destination.is_relative_to(seed.resolve()) or not destination.is_file():
+            raise RuntimeError(f'Prepared {label.lower()} missing: {filename}')
 

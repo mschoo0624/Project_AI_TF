@@ -101,7 +101,15 @@ class PersonRead(PersonBase):
 	model_config = ConfigDict(from_attributes=True)
 
 	military_number: str
+	service_year: int | None = None
+	position: str | None = None
+	mobilization_status: str | None = None
 	operational_statuses: list[OperationalStatus] = Field(default_factory=list)
+
+	@model_validator(mode="after")
+	def validate_training_category(self) -> "PersonRead":
+		# Stored incomplete records are readable; status badges explain missing facts.
+		return self
 
 
 class TrainingHoursSummary(BaseModel):

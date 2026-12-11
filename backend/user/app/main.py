@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 # Importing the files from the other folders. 
 from user.app.database import SessionLocal, engine, init_db
+from user.app.database_setup import seed_initial_examples, startup_mode, validate_database
 from user.app.api.dashboard import router as dashboard_router
 from user.app.api.auth import router as auth_router
 from user.app.api.postponements import router as postponements_router
@@ -85,10 +86,14 @@ async def _training_reconciliation_loop() -> None:
 @app.on_event("startup")
 async def startup() -> None:
     global _training_reconciliation_task
-    repair_legacy_data = os.getenv("DB_REPAIR_LEGACY_DATA", "1")
-    if repair_legacy_data not in {"0", "1"}:
-        raise RuntimeError("DB_REPAIR_LEGACY_DATA must be 0 or 1")
-    init_db(repair_legacy_data=repair_legacy_data == "1")
+    if startup_mode() == 'initialize':
+        repair_legacy_data = os.getenv("DB_REPAIR_LEGACY_DATA", "1")
+        if repair_legacy_data not in {"0", "1"}:
+            raise RuntimeError("DB_REPAIR_LEGACY_DATA must be 0 or 1")
+        init_db(repair_legacy_data=repair_legacy_data == "1")
+        seed_initial_examples(engine)
+    else:
+        validate_database(engine)
     await asyncio.to_thread(ensure_today)
     start_analysis_service()
     initialize_prediction_cache()

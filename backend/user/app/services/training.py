@@ -91,6 +91,22 @@ class TrainingInputs:
     last_session_days: dict[int, date | None] = field(default_factory=dict)
 
 
+def effective_attendance_status(record: Education, inputs: TrainingInputs) -> str:
+    """Apply approved excusals for display without rewriting recorded attendance."""
+    status = record.attendance_status
+    if (
+        record.training_hours != 0
+        or record.source_kind == "estimated"
+        or status not in UNEXCUSED_ABSENCE | ROUND_SCHEDULED | ROUND_POSTPONED | ROUND_HOLD | {"overdue"}
+    ):
+        return status
+    if record.id in inputs.deferred_record_ids:
+        return "연기"
+    if record.id in inputs.excused_record_ids:
+        return "보류"
+    return status
+
+
 def load_training_inputs(db: Session, people: list[Person]) -> dict[str, TrainingInputs]:
     inputs = {person.military_number: TrainingInputs() for person in people}
     if not inputs:

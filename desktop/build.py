@@ -14,7 +14,8 @@ from offline_assets import check_assets, offline_environment
 from build_environment import ROOT, DESKTOP, check_npm_dependencies
 from build_resources import (copy_backend_files, copy_pdf_templates, copy_rule_pdfs,
                              copy_seed_attachments, referenced_public_files, snapshot,
-                             DATABASE_PROFILES, selected_database)
+                             DATABASE_PROFILES, selected_database, prepare_databases,
+                             validate_seed_attachments)
 
 
 def run(args, cwd):
@@ -76,6 +77,8 @@ def main(argv=None):
     seed = resources / 'seed'
     snapshot(source_db, seed / 'business.sqlite3')
     copy_seed_attachments(backend, seed)
+    prepare_databases(backend, seed, resources / 'templates/worklogs.sqlite3', profile=args.db_profile)
+    validate_seed_attachments(seed)
     config = {'python': str(backend / '.venv/Scripts/python.exe'), 'ollama': shutil.which('ollama'),
               'classifierModel': 'qwen3:4b-instruct', 'chatModel': 'qwen2.5:7b'}
     local = DESKTOP / 'runtime.local.json'
@@ -94,7 +97,8 @@ def main(argv=None):
             raise RuntimeError(f'RAG data missing: resources/backend/RAG/data/{name}')
     manifest = {'builtAt': stamp, 'offlineBuild': True,
                 'databaseProfile': args.db_profile, 'databaseSource': source_db.relative_to(ROOT).as_posix(),
-                'initialState': 'snapshot of the business database (includes classifier submissions)',
+                'databaseStartupMode': 'validate',
+                'initialState': 'prepared business database snapshot (includes classifier submissions)',
                 'includedPublicFiles': included, 'excludedPublicFiles': excluded, 'warnings': warnings}
     (resources / 'build-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     out = ROOT / 'dist-desktop' / stamp

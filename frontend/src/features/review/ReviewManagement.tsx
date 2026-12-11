@@ -8,6 +8,7 @@ import './ReviewManagement.css'
 import '../../components/PersonnelDetailTheme.css'
 import PostponementModule from './PostponementModule'
 import EvidenceReviewPanel from './EvidenceReviewPanel'
+import DecisionResultPanel from './DecisionResultPanel'
 import EvidencePdf from './EvidencePdf'
 import useSubmissionDetail from './useSubmissionDetail'
 import type { Proof } from './classifierApi'
@@ -234,14 +235,9 @@ function InboxView({ queue, completed, onOpenAnalysis }: { queue: QueueItem[]; c
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"><path d="M6 2.5h8l5 5V21H6z"/><path d="M14 2.5V8h5M9 14l2 2 4-5"/></svg>
         <span>{view === 'pending' ? '검토대상자확인' : '검토결과'}</span><small>{showReview ? '접기 ▲' : '펼치기 ▼'}</small>
       </button>
-      {showReview && (selected ? view === 'completed' ? <div className="review-decision-result">
-        <strong className={selected.submission.status}>{selected.status}</strong>
-        {selected.submission.status === 'revoked' ? <>
-          {selected.submission.approved_at && <p>기존 승인 일시: {formatApprovalTime(selected.submission.approved_at)} (한국시간)</p>}
-          {selected.submission.revoked_at && <p>승인 취소 일시: {formatApprovalTime(selected.submission.revoked_at)} (한국시간)</p>}
-        </> : selected.reviewed_at && <p>처리 일시: {formatApprovalTime(selected.reviewed_at)} (한국시간)</p>}
-        {selected.submission.note && <p>{selected.submission.note}</p>}
-      </div> : detail.item ? <EvidenceReviewPanel key={selected.id} submission={detail.item} onHighlight={setHighlights} onDone={onDone} onOpenAnalysis={onOpenAnalysis} /> :
+      {showReview && (selected ? detail.item ? view === 'completed' ?
+        <DecisionResultPanel key={selected.id} submission={detail.item} loading={detail.loading} error={detail.error} onRefresh={() => setDetailRevision(value => value + 1)} onHighlight={setHighlights} onOpenAnalysis={onOpenAnalysis} /> :
+        <EvidenceReviewPanel key={selected.id} submission={detail.item} onHighlight={setHighlights} onDone={onDone} onOpenAnalysis={onOpenAnalysis} /> :
         <p className="review-empty-state">{detail.error || '검토 정보를 불러오는 중…'}</p> :
         <p className="review-empty-state">서류를 선택하세요.</p>)}
     </aside>

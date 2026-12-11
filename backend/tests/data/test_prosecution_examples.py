@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import Session
 
 import demo_prosecution as examples
-from demo_training_dates import demo_training_location
+from demo_training_dates import demo_operation_dates, demo_training_location
 from user.app import database, models  # noqa: F401
 from user.app.api.reservists import list_prosecution_targets
 from user.app.database import Base
@@ -182,6 +182,11 @@ def test_sessions_venues_and_notice_receipts_remain_consistent(store):
             else:
                 assert row.training_type.startswith("작계훈련") and required == 6
                 assert len(sessions) == 1
+                assert sessions[0].session_date.weekday() < 5
+                if row.training_round == 1:
+                    half = 0 if "전반기" in (row.notes or "") else 1
+                    week = sessions[0].session_date - timedelta(days=sessions[0].session_date.weekday())
+                    assert week == demo_operation_dates(row.training_year)[half]
             for day in sessions:
                 place_day = (row.schedule.location, day.session_date)
                 assert occupied.setdefault(place_day, row.training_type) == row.training_type
@@ -199,6 +204,36 @@ def test_sessions_venues_and_notice_receipts_remain_consistent(store):
             assert notification.deliverer == "홍길동"
         assert max(shared.values()) > 1
         assert not db.execute(text("PRAGMA foreign_key_check")).all()
+
+
+def test_targeted_seed_preserves_other_marked_training_dates(store):
+    engine, _ = store
+    with Session(engine) as db, db.begin():
+        person = Person(military_number="TEST-9999", name="가상 보존 대상", is_test_data=True,
+                        service_year=5, rank="병장", unit="검증동대", mobilization_status="동원미지정")
+        schedule = TrainingSchedule(title="직접 조정한 예시 일정", training_type="기본훈련",
+                                    training_round=1, service_year=5, location="기존 훈련장",
+                                    sessions=[TrainingSession(day_number=1,
+                                              session_date=date(2026, 11, 18), credited_hours=8)])
+        db.add_all([person, schedule])
+        db.flush()
+        record = Education(person_id=person.military_number, education_year=5, training_year=2026,
+                           training_type="기본훈련", training_round=1, scheduled_date=date(2026, 11, 18),
+                           schedule=schedule, attendance_status="completed", training_hours=8,
+                           notes="가상 테스트 자료")
+        db.add(record)
+        db.flush()
+        record_id, schedule_id = record.id, schedule.id
+        before = {
+            "education": db.execute(select(Education.__table__).where(Education.id == record_id)).all(),
+            "schedule": db.execute(select(TrainingSchedule.__table__).where(TrainingSchedule.id == schedule_id)).all(),
+            "sessions": db.execute(select(TrainingSession.__table__).where(TrainingSession.schedule_id == schedule_id)).all(),
+        }
+    seed(engine)
+    with Session(engine) as db:
+        assert db.execute(select(Education.__table__).where(Education.id == record_id)).all() == before["education"]
+        assert db.execute(select(TrainingSchedule.__table__).where(TrainingSchedule.id == schedule_id)).all() == before["schedule"]
+        assert db.execute(select(TrainingSession.__table__).where(TrainingSession.schedule_id == schedule_id)).all() == before["sessions"]
 
 
 def legacy_setup(engine):

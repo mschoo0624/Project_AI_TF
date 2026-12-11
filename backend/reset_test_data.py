@@ -13,6 +13,7 @@ from sqlalchemy import create_engine, func, inspect, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
+from align_demo_training_dates import align_generated_training
 from demo_prosecution import EXAMPLE_PERSON_IDS, LEGACY_PERSON_IDS, seed_prosecution_examples
 from demo_training_dates import (
     DEMO_TRAINING_LOCATIONS, demo_training_location, demo_training_sessions,
@@ -208,8 +209,8 @@ def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
         db.add(TrainingNotification(education_id=record.id,
                                    status=("pending", "sent", "failed", "pending", "sent")[variant]))
     db.flush()
-    recalculate_person(db, person.military_number, reason="test_data_reset", actor=actor.username, today=today)
     if scenario in {19, 20, 21}:
+        recalculate_person(db, person.military_number, reason="test_data_reset", actor=actor.username, today=today)
         travel.create_record(
             db, actor, military_number=person.military_number, country="가상국가",
             departure_date=today - timedelta(days=400 if scenario == 21 else 20),
@@ -253,7 +254,7 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
             continue
         for variant in range(5):
             _seed_person(db, scenario, variant, squads, users[0], today, schedules)
-    seed_prosecution_examples(db, today=today)
+    seed_prosecution_examples(db, today=today, align_calendar=False)
     for index, state in enumerate(("pending", "pending", "rejected", "confirmed")):
         number = "TEST-0006" if state == "confirmed" else f"INTAKE-{index + 1:04d}"
         person_data = PersonRead.model_validate(db.get(Person, "TEST-0006")).model_dump(mode="json")
@@ -272,8 +273,10 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
             manager=manager, created_by=manager, updated_by=manager,
             tasks=[{"id": 1, "label": "가상 대상자 훈련 상태 확인", "done": False}],
         ))
-    db.flush()
+    align_generated_training(db)
     people = list(db.scalars(select(Person)))
+    for person in people:
+        recalculate_person(db, person.military_number, reason="test_data_reset", actor=users[0].username, today=today)
     badges = operational_statuses(db, people)
     counts = dict(Counter(label for labels in badges.values() for label in labels))
     prosecution_ids = {person_id for person_id, labels in badges.items() if "고발대상자" in labels}

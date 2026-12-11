@@ -158,23 +158,26 @@ def test_single_day_training_uses_friday_and_basic_training_venue(database, kind
 def test_completed_operation_training_keeps_two_half_year_sessions_and_splits_shared_units(database):
     for number, unit in ((1, "삼각동대"), (2, "평창동대"), (3, "평창동대")):
         add_record(database, number, kind="작계훈련(전·후반기)", hours=12, status="이수", unit=unit)
+    database.execute("UPDATE education SET training_round=1")
     database.execute("INSERT INTO training_schedule VALUES (1, '공유 작계훈련', '작계훈련(전·후반기)',"
-                     " 3, 2, 'scheduled', '2026-01-01', '2026-01-01', 1, 0, 0)")
+                     " 1, 2, 'scheduled', '2026-01-01', '2026-01-01', 1, 0, 0)")
     database.execute("INSERT INTO training_session VALUES (1, 1, 1, '2026-11-18', 12)")
     database.execute("UPDATE education SET schedule_id=1")
     with database:
         report = align_dates(database)
-    assert report["created_schedules"] == 1
+    assert report["created_schedules"] == 2
     rows = database.execute("SELECT e.id, e.training_hours, e.schedule_id, s.location FROM education e "
                             "JOIN training_schedule s ON s.id=e.schedule_id ORDER BY e.id").fetchall()
     assert rows[0]["schedule_id"] != rows[1]["schedule_id"]
-    assert rows[1]["schedule_id"] == rows[2]["schedule_id"]
+    assert rows[1]["schedule_id"] != rows[2]["schedule_id"]
     assert [row["location"] for row in rows] == ["삼각동대 및 관할 작계지역", "평창동대 및 관할 작계지역", "평창동대 및 관할 작계지역"]
     assert [row["training_hours"] for row in rows] == [12, 12, 12]
-    for schedule_id in {row["schedule_id"] for row in rows}:
+    for row in rows:
+        schedule_id = row["schedule_id"]
+        offset = 1 if row["id"] == 3 else 0
         assert [tuple(row) for row in database.execute("SELECT session_date, credited_hours FROM training_session "
                                                      "WHERE schedule_id=? ORDER BY day_number", (schedule_id,))] == [
-            ("2026-03-09", 6), ("2026-09-14", 6),
+            (f"2026-03-{9 + offset:02}", 6), (f"2026-09-{14 + offset:02}", 6),
         ]
     saved = list(database.iterdump())
     with database:

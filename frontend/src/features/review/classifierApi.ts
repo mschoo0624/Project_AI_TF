@@ -1,4 +1,5 @@
 import { jsonRequest, readErrorDetail } from '../../shared/http'
+import { authenticatedFetch } from '../auth/auth'
 export { jsonRequest } from '../../shared/http'
 
 const approvalTimeFormatter = new Intl.DateTimeFormat('sv-SE', {
@@ -16,6 +17,16 @@ export type ReviewItem = { id: string; label: string; fields: string[]; descript
 export type Citation = { table: number; page: number; item: string; provision: string; page_text: string; source_url: string }
 export type Check = { id: string; label: string; status: 'pass' | 'fail' | 'missing' | 'review'; message?: string; values?: Record<string, unknown>; children?: Check[]; evidence?: Proof[]; required_for_result?: boolean }
 export type Verification = { result: string; result_label: string; checks: Check[]; missing_information: string[]; related_provisions: Citation[] }
+export type DecisionScope = { start_date: string | null; end_date: string | null; education_record_id: number | null; training_year: number | null }
+export type DecisionSnapshot = {
+  status: 'pending' | 'approved' | 'declined' | 'revoked'; note: string | null;
+  decided_at: string | null; approved_at: string | null; revoked_at: string | null;
+  scope: DecisionScope | null; review_checks: Record<string, boolean>
+}
+export type DecisionHistory = {
+  action: 'initial' | 'correction' | 'revocation'; at: string | null; actor: string | null; reason: string | null;
+  legacy?: boolean; before: DecisionSnapshot | null; after: DecisionSnapshot
+}
 export type Submission = {
   id: string; filename: string; saved_path: string; military_number: string; applicant_name: string;
   application_type: string; reason_category: string; extraction: Extraction; verification: Verification | null;
@@ -26,8 +37,10 @@ export type Submission = {
   reanalysis?: boolean
   approved_at?: string | null
   revoked_at?: string | null
+  approval_scope?: DecisionScope | null
+  decision_history?: DecisionHistory[]
 }
-export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' | 'context' | 'review_items' | 'review_checks' | 'saved_path'> & {
+export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' | 'context' | 'review_items' | 'review_checks' | 'saved_path' | 'decision_history'> & {
   document_title?: string | null; issued_on?: string | null; document_number?: string | null; occupation?: string | null
 }
 export type ApprovalScope = { start_date: string; end_date: string; education_record_id: number | null }
@@ -39,7 +52,7 @@ export type RuleCatalog = { common: Rule[]; types: Record<string, { common?: Rul
 export type FieldDefinitions = Record<string, { label: string; type: string }>
 
 export async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
+  const response = await authenticatedFetch(url, init)
   if (!response.ok) {
     let message = `요청 실패 (HTTP ${response.status})`
     const detail = await readErrorDetail(response)
@@ -115,6 +128,19 @@ export async function decide(item: Submission, decision: 'approved' | 'declined'
   await request(`${API_BASE}/postponements/${id}/${decision === 'approved' ? 'approve' : 'reject'}`, jsonRequest('PATCH', decision === 'approved'
     ? { note, ...scope, review_revision: item.review_revision } : { note }))
   notifyReviewChanged()
+}
+export async function correctDecision(item: Submission, decision: 'approved' | 'declined', changeReason: string, note: string, scope?: ApprovalScope): Promise<Submission> {
+  if (!changeReason.trim()) throw new Error('수정 사유를 입력하세요.')
+  if (decision === 'approved') {
+    if (!item.military_number) throw new Error('대상자가 연결되지 않은 문서는 승인할 수 없습니다.')
+    if (!scope?.start_date || !scope.end_date || scope.start_date > scope.end_date) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
+  }
+  const saved = await request<Submission>(`${API_BASE}/postponements/submissions/${encodeURIComponent(item.id)}/decision`, jsonRequest('PATCH', {
+    decision, note, change_reason: changeReason.trim(), review_revision: item.review_revision,
+    review_checks: item.review_checks, ...(decision === 'approved' ? scope : {}),
+  }))
+  notifyReviewChanged()
+  return saved
 }
 export async function verifySubmission(item: Submission, context: Record<string, Fact>): Promise<Verification> {
   const result = !item.military_number ? await request<Verification>(`${CLASSIFIER_BASE}/submissions/${item.id}/verify`, jsonRequest('POST', { context })) : await request<Verification>(`${API_BASE}/postponements/verify`, jsonRequest('POST', {

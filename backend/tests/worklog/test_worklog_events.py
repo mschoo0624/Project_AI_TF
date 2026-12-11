@@ -249,6 +249,96 @@ def test_supported_business_write_routes_use_actual_prefixes():
     assert match_operation('POST', '/worklogs/today/confirm') is None
 
 
+def test_document_revisions_record_scope_checks_and_repeated_same_result(environment):
+    from classifier_agent import submissions
+    from classifier_agent.verification import rules_catalog
+
+    app, captured, factory = environment
+    identifier = 'qwen_' + 'd' * 32
+    application_type = 'postponement.illness'
+    check = rules_catalog()['types'][application_type]['review_items'][0]
+    submissions.save({'id': identifier, 'military_number': 'test-001', 'applicant_name': '가상인원1',
+                      'application_type': application_type, 'status': 'approved', 'analysis_state': 'completed',
+                      'review_revision': 1, 'review_checks': {check['id']: True}, 'note': '최초 확인',
+                      'extraction': {'private_document': '본문과 모델 응답은 업무일지에 저장하지 않음'}})
+    with factory() as db:
+        db.add(Postponement(person_id='test-001', type='delay', reason='질병', status='approved',
+                           classifier_submission_id=identifier, start_date=date(2026, 5, 11),
+                           end_date=date(2026, 5, 13), training_year=2026, education_record_id=17))
+        db.commit()
+
+    @app.patch('/postponements/submissions/{submission_id}/decision')
+    def revise(submission_id: str, payload: dict):
+        def mutate(item):
+            if item['review_revision'] != payload['review_revision']:
+                raise HTTPException(409, 'stale revision')
+            scope = {key: payload.get(key) for key in ('start_date', 'end_date', 'education_record_id', 'training_year')}
+            proposed = {'status': payload['decision'], 'note': payload['note'], 'approval_scope': scope,
+                        'review_checks': payload['review_checks']}
+            if all(item.get(key) == value for key, value in proposed.items()):
+                return
+            item.update(proposed)
+            item['review_revision'] += 1
+            item.setdefault('decision_history', []).append({
+                'action': 'correction', 'at': '2026-12-11T01:00:00+00:00', 'actor': 'tester',
+                'reason': payload['change_reason'],
+            })
+        return submissions.update(submission_id, mutate)
+
+    body = {'decision': 'approved', 'review_revision': 1, 'note': '범위 정정', 'change_reason': '대상 훈련 재확인',
+            'start_date': '2026-05-12', 'end_date': '2026-05-15', 'education_record_id': None,
+            'training_year': None, 'review_checks': {check['id']: False}}
+    with TestClient(app) as client:
+        assert client.patch(f'/postponements/submissions/{identifier}/decision', json=body).status_code == 200
+        body.update(review_revision=2)
+        assert client.patch(f'/postponements/submissions/{identifier}/decision', json=body).status_code == 200
+        assert len(captured) == 1
+        body.update(note='최종 재확인', change_reason='원본과 재대조', review_checks={check['id']: True})
+        assert client.patch(f'/postponements/submissions/{identifier}/decision', json=body).status_code == 200
+        assert client.patch(f'/postponements/submissions/{identifier}/decision', json=body).status_code == 409
+
+    assert len(captured) == 2
+    first = captured[0]
+    assert first['action'] == 'postponement.document_revision'
+    assert first['details']['신청 구분'] == '연기'
+    assert first['people'][0]['name'] == '가상인원1'
+    changes = {change['항목']: change for change in first['details']['변경 항목']}
+    assert changes['시작일']['이전'] == '2026-05-11'
+    assert changes['시작일']['이후'] == '2026-05-12'
+    assert changes['종료일']['이전'] == '2026-05-13'
+    assert changes['대상 훈련']['이전'] == 17 and changes['대상 훈련']['이후'] is None
+    assert changes['훈련 연도']['이전'] == 2026 and changes['훈련 연도']['이후'] is None
+    assert changes[f"근거 확인: {check['label']}"]['이후'] is False
+    assert changes['수정 사유']['이후'] == '대상 훈련 재확인'
+    assert first['dedupe_key'] != captured[1]['dedupe_key']
+    assert '본문과 모델 응답' not in json.dumps(captured, ensure_ascii=False)
+
+
+def test_unlinked_rejection_revision_keeps_applicant_in_daily_log(environment):
+    from classifier_agent import submissions
+
+    app, captured, factory = environment
+    identifier = 'qwen_' + 'e' * 32
+    submissions.save({'id': identifier, 'military_number': '', 'applicant_name': '미연결 신청자',
+                      'application_type': 'statutory.police', 'status': 'declined',
+                      'analysis_state': 'completed', 'review_revision': 1, 'note': '서류 부족'})
+
+    @app.patch('/postponements/submissions/{submission_id}/decision')
+    def revise(submission_id: str):
+        return submissions.update(submission_id, lambda item: item.update(
+            note='제출 서류가 다른 신청인의 문서임', review_revision=2,
+            decision_history=[{'action': 'correction', 'reason': '반려 사유 구체화'}],
+        ))
+
+    with TestClient(app) as client:
+        assert client.patch(f'/postponements/submissions/{identifier}/decision').status_code == 200
+    assert len(captured) == 1
+    assert captured[0]['people'][0]['name'] == '미연결 신청자'
+    assert captured[0]['details']['신청 구분'] == '보류'
+    assert any(change['항목'] == '비고' and change['이전'] == '서류 부족'
+               for change in captured[0]['details']['변경 항목'])
+
+
 def test_log_writer_failure_does_not_turn_committed_write_into_error(environment, caplog):
     app, captured, factory = environment
     def fail(**event):

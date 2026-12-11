@@ -127,3 +127,15 @@ def test_prepared_mode_adds_required_policies_without_overwriting_existing_value
         assert connection.execute(text("SELECT confirmed_absence, advances_round FROM training_status_policy WHERE status_key='무단불참'")).one() == (1, 1)
         assert connection.execute(text('SELECT count(*) FROM prosecution_unit_settings')).scalar_one() == 0
         assert connection.execute(text('SELECT count(*) FROM organization_node')).scalar_one() == 0
+
+
+def test_developer_restart_preserves_unknown_fixture_fields(engine):
+    with Session(engine) as db:
+        db.add(Person(military_number='DEMO-UNKNOWN', name='예시', is_test_data=True,
+                      service_year=None, position=None))
+        db.commit()
+    database.init_db()
+    database.init_db()
+    with Session(engine) as db:
+        example = db.get(Person, 'DEMO-UNKNOWN')
+        assert example.service_year is None and example.position is None

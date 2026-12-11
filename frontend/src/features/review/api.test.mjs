@@ -10,7 +10,7 @@ function compile(name, imports = {}) {
   for (const [name, url] of Object.entries(imports)) js = js.replaceAll(`'${name}'`, `'${url}'`).replaceAll(`"${name}"`, `'${url}'`)
   return `data:text/javascript;base64,${Buffer.from(js).toString('base64')}`
 }
-const classifierUrl = compile('classifierApi', { '../../shared/http': compile('../../shared/http') })
+const classifierUrl = compile('classifierApi', { '../../shared/http': compile('../../shared/http'), '../auth/auth': compile('../auth/auth') })
 const api = await import(compile('api', { './classifierApi': classifierUrl }))
 const classifier = await import(classifierUrl)
 const originalFetch = globalThis.fetch
@@ -30,7 +30,7 @@ const scope = { start_date: '2026-05-11', end_date: '2026-05-13', education_reco
 beforeEach(() => {
   calls = []; events = 0
   rows = [submission('qwen_pending'), { ...submission('qwen_confirmation'), confirmation_requested: true }, submission('qwen_approved', 'approved')]
-  globalThis.window = { dispatchEvent: () => { events++ } }
+  globalThis.window = { dispatchEvent: () => { events++ }, localStorage: { getItem: () => null } }
   globalThis.fetch = async (url, options = {}) => {
     calls.push({ url, ...options })
     if (url === '/api/postponements' && options.method === 'POST') return Response.json({ id: rows.findIndex(row => row.id === JSON.parse(options.body).classifier_submission_id) + 1 })
@@ -205,4 +205,40 @@ test('static catalog requests are shared and failed requests remain retryable', 
   await assert.rejects(classifier.loadCatalog('application-types'), /503/)
   fail = false
   assert.deepEqual(await classifier.loadCatalog('application-types'), [])
+})
+
+test('completed decision correction sends one atomic request with original revision, checks and authenticated actor token', async () => {
+  const item = { ...submission('qwen_done', 'declined'), review_checks: { identity: true, dates: true } }
+  globalThis.window.localStorage.getItem = key => key.endsWith('access-token') ? 'actual-login-token'
+    : key.endsWith('auth-user') ? JSON.stringify({ username: 'actual-user' }) : null
+  const saved = { ...item, status: 'approved', review_revision: 8 }
+  globalThis.fetch = async (url, init) => { calls.push({ url, ...init }); return Response.json(saved) }
+  assert.deepEqual(await classifier.correctDecision(item, 'approved', '  적용 기간 확인  ', '수정 비고', scope), saved)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/postponements/submissions/qwen_done/decision')
+  assert.equal(calls[0].method, 'PATCH')
+  assert.equal(calls[0].headers.get('Authorization'), 'Bearer actual-login-token')
+  assert.deepEqual(JSON.parse(calls[0].body), {
+    decision: 'approved', note: '수정 비고', change_reason: '적용 기간 확인', review_revision: 7,
+    review_checks: item.review_checks, ...scope,
+  })
+  assert.equal(events, 1)
+})
+
+test('unlinked completed rejection can correct its note, but cannot silently create a new approval', async () => {
+  const item = { ...submission('qwen_unlinked', 'declined'), military_number: '', review_checks: {} }
+  await assert.rejects(classifier.correctDecision(item, 'approved', '변경', '', scope), /연결되지 않은/)
+  await assert.rejects(classifier.correctDecision(item, 'declined', '  ', ''), /수정 사유/)
+  assert.equal(calls.length, 0)
+  await classifier.correctDecision(item, 'declined', '사유 보완', '보완된 반려 의견')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/api/postponements/submissions/qwen_unlinked/decision')
+  assert.equal(JSON.parse(calls[0].body).decision, 'declined')
+  assert.equal(JSON.parse(calls[0].body).start_date, undefined)
+})
+
+test('stale correction errors remain visible without notifying the UI of an unsaved decision', async () => {
+  globalThis.fetch = async () => Response.json({ detail: '검토 기록이 변경되었습니다.' }, { status: 409 })
+  await assert.rejects(classifier.correctDecision({ ...submission('qwen_done'), review_checks: {} }, 'declined', '사유', ''), /검토 기록이 변경/)
+  assert.equal(events, 0)
 })

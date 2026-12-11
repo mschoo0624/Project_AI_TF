@@ -120,7 +120,7 @@ def ensure_prosecution_document_schema(bind: Engine) -> None:
             connection.commit()
 
 
-def init_db(*, repair_legacy_data: bool = True) -> None:
+def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> None:
     """Migrate the schema and policies, optionally repairing legacy business data.
 
     Prepared databases can disable repairs to preserve personnel, assignments,
@@ -128,30 +128,31 @@ def init_db(*, repair_legacy_data: bool = True) -> None:
     """
     from user.app import models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
-    ensure_prosecution_document_schema(engine)
+    bind = bind if bind is not None else engine
+    Base.metadata.create_all(bind=bind)
+    ensure_prosecution_document_schema(bind)
 
-    person_columns = {column["name"] for column in inspect(engine).get_columns("person")}
-    user_columns = {column["name"] for column in inspect(engine).get_columns("app_user")}
-    education_columns = {column["name"] for column in inspect(engine).get_columns("education")}
-    annual_status_columns = {column["name"] for column in inspect(engine).get_columns("annual_status")}
-    audit_log_columns = {column["name"] for column in inspect(engine).get_columns("audit_log")}
+    person_columns = {column["name"] for column in inspect(bind).get_columns("person")}
+    user_columns = {column["name"] for column in inspect(bind).get_columns("app_user")}
+    education_columns = {column["name"] for column in inspect(bind).get_columns("education")}
+    annual_status_columns = {column["name"] for column in inspect(bind).get_columns("annual_status")}
+    audit_log_columns = {column["name"] for column in inspect(bind).get_columns("audit_log")}
     postponement_columns = {
-        column["name"] for column in inspect(engine).get_columns("postponement")
+        column["name"] for column in inspect(bind).get_columns("postponement")
     }
-    audit_columns = {column["name"] for column in inspect(engine).get_columns("audit_log")}
-    copilot_message_columns = {column["name"] for column in inspect(engine).get_columns("copilot_message")}
+    audit_columns = {column["name"] for column in inspect(bind).get_columns("audit_log")}
+    copilot_message_columns = {column["name"] for column in inspect(bind).get_columns("copilot_message")}
     transfer_intake_columns = {
-        column["name"] for column in inspect(engine).get_columns("transfer_intake")
+        column["name"] for column in inspect(bind).get_columns("transfer_intake")
     }
     training_schedule_columns = {
-        column["name"] for column in inspect(engine).get_columns("training_schedule")
+        column["name"] for column in inspect(bind).get_columns("training_schedule")
     }
     training_batch_columns = {
-        column["name"]: column for column in inspect(engine).get_columns("training_result_batch")
+        column["name"]: column for column in inspect(bind).get_columns("training_result_batch")
     }
-    travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
-    with engine.begin() as connection:
+    travel_columns = {column["name"] for column in inspect(bind).get_columns("travel_record")}
+    with bind.begin() as connection:
         ensure_person_detail_columns(connection)
         ensure_training_complaint_columns(connection)
         if repair_legacy_data:
@@ -375,14 +376,18 @@ def init_db(*, repair_legacy_data: bool = True) -> None:
         if "carryovers" not in transfer_intake_columns:
             connection.execute(text("ALTER TABLE transfer_intake ADD COLUMN carryovers JSON NOT NULL DEFAULT '[]'"))
         carryover_columns = {
-            column["name"] for column in inspect(engine).get_columns("training_carryover")
+            column["name"] for column in inspect(bind).get_columns("training_carryover")
         }
         if "imported_hours" not in carryover_columns:
             connection.execute(text("ALTER TABLE training_carryover ADD COLUMN imported_hours INTEGER NOT NULL DEFAULT 0"))
         if repair_legacy_data:
-            connection.execute(text("UPDATE person SET service_year = 1 WHERE service_year IS NULL"))
-            connection.execute(text("UPDATE person SET position = '보충' WHERE position IS NULL"))
+            # Fixture blanks represent unknown facts and must remain blank on restart.
+            connection.execute(text("UPDATE person SET service_year = 1 WHERE service_year IS NULL AND is_test_data = 0"))
+            connection.execute(text("UPDATE person SET position = '보충' WHERE position IS NULL AND is_test_data = 0"))
             _ensure_squad_based_hierarchy(connection)
+
+    from user.app.database_setup import prepare_shared_tables
+    prepare_shared_tables(bind)
 
 
 def _repair_legacy_assignments(connection: Connection) -> None:

@@ -13,6 +13,7 @@ import tempfile
 from sqlalchemy import create_engine, delete, event, or_, select, text
 from sqlalchemy.orm import Session
 
+from align_demo_training_dates import align_generated_training
 from demo_training_dates import demo_training_location, demo_training_sessions
 from user.app import models  # noqa: F401: register tables for dependency ordering
 from user.app.database import Base
@@ -30,7 +31,7 @@ EXAMPLE_PERSON_IDS = frozenset(item["attributes"]["military_number"] for item in
 LEGACY_PERSON_IDS = frozenset(f"TEST-{number:04d}" for number in range(31, 41))
 
 
-def seed_prosecution_examples(db: Session, *, today: date) -> list[Person]:
+def seed_prosecution_examples(db: Session, *, today: date, align_calendar: bool = True) -> list[Person]:
     """Insert source facts and recalculate with current rules; the caller commits."""
     if db.scalar(select(Person.military_number).where(Person.military_number.in_(EXAMPLE_PERSON_IDS)).limit(1)):
         raise ValueError("고발 예시 군번이 이미 존재합니다. 기존 인원을 덮어쓰지 않습니다.")
@@ -92,9 +93,11 @@ def seed_prosecution_examples(db: Session, *, today: date) -> list[Person]:
                 delivered_at=delivered, recipient=f"{person.name}(본인)",
                 deliverer=training["deliverer"], last_attempt_at=delivered,
             ))
-        db.flush()
-        recalculate_person(db, person.military_number, reason="prosecution_examples_restored",
-                           actor="홍길동", today=today)
+    if align_calendar:
+        align_generated_training(db, person_ids=EXAMPLE_PERSON_IDS)
+        for person in people:
+            recalculate_person(db, person.military_number, reason="prosecution_examples_restored",
+                               actor="홍길동", today=today)
     return people
 
 

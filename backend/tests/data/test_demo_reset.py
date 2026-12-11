@@ -1,7 +1,7 @@
 """Demo data reset, preservation and linked page integration."""
 
-from collections import Counter
-from datetime import date
+from collections import Counter, defaultdict
+from datetime import date, timedelta
 import sqlite3
 import pytest
 
@@ -79,6 +79,7 @@ def test_seeded_mobilization_periods_match_records_and_required_hours(database):
         records = [row for row in records if row.person_id.startswith("TEST-")]
         occupied = {}
         person_days = set()
+        operation_weeks = defaultdict(lambda: {"people": set(), "weekdays": set()})
         for row in records:
             sessions = row.schedule.sessions
             required = sum(session.credited_hours for session in sessions)
@@ -96,7 +97,17 @@ def test_seeded_mobilization_periods_match_records_and_required_hours(database):
                 assert len(sessions) == 2
                 assert [session.credited_hours for session in sessions] == [6, 6]
                 if row.attendance_status == "이수":
-                    assert tuple(session.session_date for session in sessions) == demo_operation_dates(row.training_year)
+                    assert tuple(session.session_date - timedelta(days=session.session_date.weekday())
+                                 for session in sessions) == demo_operation_dates(row.training_year)
+                for session in sessions:
+                    assert session.session_date.weekday() < 5
+                    week = session.session_date - timedelta(days=session.session_date.weekday())
+                    group = operation_weeks[row.schedule.location, week, row.training_round]
+                    group["people"].add(row.person_id)
+                    group["weekdays"].add(session.session_date.weekday())
+        full_weeks = [group for group in operation_weeks.values() if len(group["people"]) >= 5]
+        assert full_weeks
+        assert all(group["weekdays"] == set(range(5)) for group in full_weeks)
         multi_day = [row for row in records if row.training_type in {"동원훈련Ⅰ형", "동원훈련Ⅱ형"}]
         assert multi_day
         schedules_by_event = {}

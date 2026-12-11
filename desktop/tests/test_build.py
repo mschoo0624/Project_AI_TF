@@ -3,12 +3,15 @@ import tempfile
 import unittest
 import io
 import json
+import os
 import shutil
+import subprocess
 from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 import build
+import build_resources
 
 
 class BuildTests(unittest.TestCase):
@@ -111,11 +114,26 @@ class BuildTests(unittest.TestCase):
                         resources, output = Path(command[3]), Path(command[4])
                         shutil.copytree(resources, output / 'Onbitnuri-win32-x64/resources')
 
+                def prepare(backend_path, seed, worklog_template, *, profile):
+                    self.assertEqual(backend_path, backend)
+                    # Existing attachments must be present before a new example is seeded.
+                    self.assertEqual((seed / f'classifier/{profile}.pdf').read_bytes(), profile.encode())
+                    with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
+                        db.execute("INSERT INTO submissions VALUES ('new-example')")
+                        db.execute('CREATE TABLE prepared (value TEXT)')
+                        db.execute("INSERT INTO prepared VALUES ('ready')")
+                        db.commit()
+                    (seed / 'classifier/new-example.pdf').write_bytes(b'new PDF')
+                    worklog_template.parent.mkdir(parents=True)
+                    with closing(sqlite3.connect(worklog_template)) as db:
+                        db.execute('CREATE TABLE worklog_day (date TEXT)')
+
                 with patch.object(build.sys, 'platform', 'win32'), patch.object(build, 'ROOT', root), \
                         patch.object(build, 'DESKTOP', desktop), patch.dict(build.os.environ, {}), \
                         patch.object(build, 'check_npm_dependencies'), \
                         patch.object(build, 'check_assets', return_value='local-model'), \
                         patch.object(build, 'run', side_effect=run), \
+                        patch.object(build, 'prepare_databases', side_effect=prepare), \
                         patch.object(build, 'copy_pdf_templates'), patch.object(build, 'copy_rule_pdfs'), \
                         patch.object(build, 'referenced_public_files', return_value=[]), \
                         patch.object(build.shutil, 'which', return_value='ollama.exe'), \
@@ -125,17 +143,73 @@ class BuildTests(unittest.TestCase):
                 resources = next((root / 'dist-desktop').glob('*/Onbitnuri-win32-x64/resources'))
                 manifest = json.loads((resources / 'build-manifest.json').read_text(encoding='utf-8'))
                 self.assertEqual(manifest['databaseProfile'], profile)
+                self.assertEqual(manifest['databaseStartupMode'], 'validate')
                 self.assertEqual(manifest['databaseSource'], 'backend/' + build.DATABASE_PROFILES[profile])
                 runtime = json.loads((resources / 'runtime.json').read_text(encoding='utf-8'))
                 self.assertEqual(runtime['databaseProfile'], profile)
                 db_files = [p.relative_to(resources).as_posix() for p in resources.rglob('*')
                             if p.is_file() and p.suffix in {'.db', '.sqlite', '.sqlite3'}]
-                self.assertEqual(db_files, ['seed/business.sqlite3'])
+                self.assertCountEqual(db_files, ['seed/business.sqlite3', 'templates/worklogs.sqlite3'])
                 with closing(sqlite3.connect(resources / 'seed/business.sqlite3')) as db:
-                    self.assertEqual(db.execute('SELECT id FROM submissions').fetchall(), [(profile,)])
-                self.assertEqual([p.name for p in (resources / 'seed/classifier').iterdir()], [f'{profile}.pdf'])
+                    self.assertEqual(db.execute('SELECT id FROM submissions').fetchall(), [(profile,), ('new-example',)])
+                    self.assertEqual(db.execute('SELECT value FROM prepared').fetchone()[0], 'ready')
+                self.assertCountEqual([p.name for p in (resources / 'seed/classifier').iterdir()],
+                                      [f'{profile}.pdf', 'new-example.pdf'])
                 for filename, original in source_bytes.items():
                     self.assertEqual((backend / filename).read_bytes(), original)
+
+    def test_preparation_uses_explicit_staging_paths_instead_of_parent_database_settings(self):
+        for profile in ('debug', 'demo'):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                seed = root / 'seed'
+                seed.mkdir()
+                staged = seed / 'business.sqlite3'
+                staged.touch()
+                archive = root / 'templates/worklogs.sqlite3'
+                with patch.dict(os.environ, {'DB_STARTUP_MODE': 'validate',
+                        'DB_PATH': 'source.db', 'DATABASE_URL': 'sqlite:///source.db',
+                        'CLASSIFIER_DB_PATH': 'source.db', 'WORKLOG_DB_PATH': 'old-archive.db'}), \
+                        patch.object(build_resources.subprocess, 'run') as run:
+                    build.prepare_databases(root / 'backend', seed, archive, profile=profile)
+                command = run.call_args.args[0]
+                options = run.call_args.kwargs
+                self.assertEqual(command[1:3], ['-m', 'user.app.database_setup'])
+                self.assertEqual(command[command.index('--db') + 1], str(staged.resolve()))
+                self.assertEqual(command[command.index('--worklog-template') + 1], str(archive.resolve()))
+                self.assertEqual(command[command.index('--classifier-data-dir') + 1], str((seed / 'classifier').resolve()))
+                self.assertEqual(options['cwd'], root / 'backend')
+                self.assertTrue(options['check'])
+                env = options['env']
+                self.assertEqual(env['DB_STARTUP_MODE'], 'initialize')
+                self.assertEqual(env['DB_REPAIR_LEGACY_DATA'], '0' if profile == 'demo' else '1')
+                self.assertEqual(env['DB_PATH'], str(staged.resolve()))
+                self.assertEqual(env['DATABASE_URL'], 'sqlite:///' + staged.resolve().as_posix())
+                self.assertEqual(env['CLASSIFIER_DB_PATH'], env['DB_PATH'])
+                self.assertEqual(env['WORKLOG_DB_PATH'], env['DB_PATH'])
+
+    def test_database_preparation_errors_are_not_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seed = Path(folder) / 'seed'
+            seed.mkdir()
+            (seed / 'business.sqlite3').touch()
+            with patch.object(build_resources.subprocess, 'run',
+                              side_effect=subprocess.CalledProcessError(1, 'prepare')):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    build.prepare_databases(Path(folder), seed, Path(folder) / 'archive.db', profile='demo')
+
+    def test_prepared_seed_requires_files_for_newly_added_submissions(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seed = Path(folder)
+            with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
+                db.execute('CREATE TABLE submissions (id TEXT)')
+                db.execute("INSERT INTO submissions VALUES ('new-example')")
+                db.commit()
+            with self.assertRaisesRegex(RuntimeError, 'Prepared submission original pdf missing'):
+                build.validate_seed_attachments(seed)
+            (seed / 'classifier').mkdir()
+            (seed / 'classifier/new-example.pdf').write_bytes(b'PDF')
+            build.validate_seed_attachments(seed)
 
     def test_copilot_report_template_is_packaged_for_backend(self):
         with tempfile.TemporaryDirectory() as folder:

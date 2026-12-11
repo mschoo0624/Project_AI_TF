@@ -9,7 +9,10 @@ import json
 from pathlib import Path
 import sqlite3
 
-from demo_training_dates import demo_training_location, demo_training_sessions
+from demo_training_dates import (
+    DemoOperationRequest, demo_training_location, demo_training_sessions,
+    plan_demo_operation_sessions,
+)
 from user.app.services.training import (
     TYPE_I_TRAINING_NAMES, TYPE_II_TRAINING_NAMES, training_record_required_hours,
 )
@@ -26,7 +29,35 @@ def _shift(value: str | None, delta: timedelta, *, weekday: bool = False) -> str
     return parsed.isoformat(sep=" ") if isinstance(parsed, datetime) else parsed.isoformat()
 
 
-def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
+def _fixture_records(records: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    examples = json.loads((Path(__file__).parent / "demo_data/prosecution_examples.json").read_text(encoding="utf-8"))
+    known = {
+        (person["attributes"]["military_number"], item["service_year"],
+         date.fromisoformat(item["start_date"]).year, item["training_type"],
+         item["training_round"], item["attendance_status"], item["completed_hours"], item["notes"])
+        for person in examples["people"] for item in person["trainings"]
+    }
+    return [row for row in records if row["notes"] == "가상 테스트 자료" or (
+        row["person_id"], row["education_year"], row["training_year"], row["training_type"],
+        row["training_round"], row["attendance_status"], row["training_hours"], row["notes"],
+    ) in known]
+
+
+def align_generated_training(db, *, person_ids: set[str] | frozenset[str] | None = None) -> dict[str, int]:
+    """Share alignment with seed tools inside their existing transaction."""
+    db.flush()
+    connection = db.connection().connection.driver_connection
+    row_factory = connection.row_factory
+    try:
+        report = align_dates(connection, strict_fixtures=True, person_ids=person_ids)
+    finally:
+        connection.row_factory = row_factory
+    db.expire_all()
+    return report
+
+
+def align_dates(connection: sqlite3.Connection, *, strict_fixtures: bool = False,
+                person_ids: set[str] | frozenset[str] | None = None) -> dict[str, int]:
     """Caller owns the transaction. Only explicitly identified demo education is edited."""
     connection.row_factory = sqlite3.Row
     columns = {row[1] for row in connection.execute("PRAGMA table_info(person)")}
@@ -42,9 +73,15 @@ def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
         ORDER BY e.id
     """))
     records = [row for row in records if row["training_type"] in
-               TYPE_I_TRAINING_NAMES | TYPE_II_TRAINING_NAMES |
-               {"기본훈련", "학생예비군", "작계훈련(전·후반기)"}]
+               TYPE_I_TRAINING_NAMES | TYPE_II_TRAINING_NAMES | {"기본훈련", "학생예비군"}
+               or row["training_type"].startswith("작계훈련")]
+    if strict_fixtures:
+        records = _fixture_records(records)
+    if person_ids is not None:
+        records = [row for row in records if row["person_id"] in person_ids]
     if not records:
+        if strict_fixtures:
+            return {"checked_education": 0}
         raise ValueError("No marked demo training records found; nothing changed.")
     selected_ids = {row["id"] for row in records}
     schedule_ids = {row["schedule_id"] for row in records if row["schedule_id"] is not None}
@@ -57,11 +94,21 @@ def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
     counts: Counter[str] = Counter()
     changed_schedules: dict[int, tuple] = {}
     new_schedules: dict[tuple, int] = {}
-    venue_schedules: dict[tuple[int, str], int] = {}
+    split_schedules: dict[tuple, int] = {}
     if "location" not in {row[1] for row in connection.execute("PRAGMA table_info(training_schedule)")}:
         connection.execute("ALTER TABLE training_schedule ADD COLUMN location VARCHAR(200)")
     notification_columns = {row[1] for row in connection.execute("PRAGMA table_info(training_notification)")}
     stamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ")
+    prepared: dict[int, tuple] = {}
+    operation_requests = []
+    occupied_days: dict[str, set[date]] = {}
+    for item in connection.execute("""
+        SELECT e.id, e.person_id, COALESCE(t.session_date, e.scheduled_date) AS day
+        FROM education e LEFT JOIN training_session t ON t.schedule_id=e.schedule_id
+        WHERE e.source_kind != 'estimated'
+    """):
+        if item["id"] not in selected_ids and item["day"]:
+            occupied_days.setdefault(item["person_id"], set()).add(date.fromisoformat(item["day"]))
     for row in records:
         old_start = date.fromisoformat(row["scheduled_date"])
         schedule_id = row["schedule_id"]
@@ -71,7 +118,7 @@ def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
             row["training_type"], row["education_year"], row["designation"],
             row["branch"], row["rank"], row["position"],
         )
-        if required not in {8, 12, 28, 32}:
+        if required not in {6, 8, 12, 28, 32}:
             raise ValueError(f"Education {row['id']}: unsupported demo hours {required}.")
         # The schedule is the date source when it exists; a stale person date follows it.
         anchor = min(date.fromisoformat(item["session_date"]) for item in existing) if existing else old_start
@@ -79,14 +126,39 @@ def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
             anchor, row["training_type"], required,
             completed=row["attendance_status"] in {"이수", "completed"},
         )
-        location = demo_training_location(row["training_type"], required, row["unit"])
+        unit = row["unit"]
+        if row["training_type"].startswith("작계훈련") and not unit:
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE name='organization_node'").fetchone():
+                root = connection.execute("SELECT name FROM organization_node WHERE kind='root' ORDER BY id LIMIT 1").fetchone()
+                unit = root[0] if root else None
+        location = demo_training_location(row["training_type"], required, unit)
+        prepared[row["id"]] = (existing, sessions, location)
+        if row["training_type"].startswith("작계훈련"):
+            completed = row["attendance_status"] in {"이수", "completed"}
+            preserve_window = (required == 12 and not completed) or row["attendance_status"] in {
+                "scheduled", "훈련 예정", "연기", "postponed", "보류", "round_hold", "조기퇴소",
+            }
+            operation_requests.append(DemoOperationRequest(
+                key=row["id"], person_id=row["person_id"], year=anchor.year,
+                training_round=row["training_round"], hours=required, anchor=anchor,
+                location=location, completed=completed, notes=row["notes"] or "",
+                not_before=anchor - timedelta(days=anchor.weekday()) if preserve_window else None,
+            ))
+        else:
+            occupied_days.setdefault(row["person_id"], set()).update(day for day, _ in sessions)
+    operation_sessions = plan_demo_operation_sessions(operation_requests, occupied_days=occupied_days)
+    for row in records:
+        old_start = date.fromisoformat(row["scheduled_date"])
+        schedule_id = row["schedule_id"]
+        existing, sessions, location = prepared[row["id"]]
+        sessions = operation_sessions.get(row["id"], sessions)
         start, end = sessions[0][0], sessions[-1][0]
         delta = start - old_start
-        # An old shared territorial event may contain people from different units.
-        # Keep one schedule per actual unit rather than letting the last row set its place.
+        # Shared operation schedules split when units or assigned weekdays differ.
         original_schedule = schedule_id
-        if schedule_id in changed_schedules and changed_schedules[schedule_id][1] != location:
-            schedule_id = venue_schedules.get((original_schedule, location))
+        split_key = (original_schedule, sessions, location)
+        if schedule_id in changed_schedules and changed_schedules[schedule_id] != (sessions, location):
+            schedule_id = split_schedules.get(split_key)
         if schedule_id is None:
             key = (row["training_type"], row["education_year"], row["training_round"], sessions, location)
             schedule_id = new_schedules.get(key)
@@ -103,7 +175,7 @@ def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
                 counts["created_schedules"] += 1
             existing = []
         if original_schedule is not None:
-            venue_schedules[(original_schedule, location)] = schedule_id
+            split_schedules[split_key] = schedule_id
         if schedule_id in changed_schedules and changed_schedules[schedule_id] != (sessions, location):
             raise ValueError(f"Schedule {schedule_id} has conflicting demo dates.")
         if schedule_id not in changed_schedules:
@@ -166,7 +238,7 @@ def align_dates(connection: sqlite3.Connection) -> dict[str, int]:
     """):
         if item["id"] not in selected_ids:
             continue
-        kind = _training_type_key(item["training_type"])
+        kind = "작계훈련" if item["training_type"].startswith("작계훈련") else _training_type_key(item["training_type"])
         venue_day = (item["location"], item["session_date"])
         if venue_days.setdefault(venue_day, kind) != kind:
             raise ValueError(f"Different demo training kinds share {venue_day}; roll back the update.")
@@ -197,12 +269,12 @@ def main() -> None:
         else:
             with sqlite3.connect(":memory:") as target:
                 source.backup(target)
-                print(json.dumps(align_dates(target), ensure_ascii=False))
+                print(json.dumps(align_dates(target, strict_fixtures=True), ensure_ascii=False))
             return
     with sqlite3.connect(path) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("BEGIN IMMEDIATE")
-        report = align_dates(connection)
+        report = align_dates(connection, strict_fixtures=True)
     print(json.dumps(report, ensure_ascii=False))
 
 

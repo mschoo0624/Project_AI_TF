@@ -1,6 +1,9 @@
 """Venues and calendar layout for demo data, not restrictions on real training."""
 
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Iterable, Mapping
 import unicodedata
 
 
@@ -30,6 +33,113 @@ def demo_operation_dates(year: int) -> tuple[date, date]:
     """Second Monday in March and September for a completed annual operation record."""
     first_days = (date(year, 3, 1), date(year, 9, 1))
     return tuple(day + timedelta(days=(-day.weekday()) % 7 + 7) for day in first_days)
+
+
+@dataclass(frozen=True)
+class DemoOperationRequest:
+    key: int
+    person_id: str
+    year: int
+    training_round: int
+    hours: int
+    anchor: date
+    location: str
+    completed: bool = False
+    notes: str = ""
+    not_before: date | None = None
+
+
+def plan_demo_operation_sessions(
+    requests: Iterable[DemoOperationRequest],
+    *,
+    occupied_days: Mapping[str, set[date]] | None = None,
+) -> dict[int, tuple[tuple[date, int], ...]]:
+    """Spread people over weekdays in operation-training weeks, preserving hours.
+
+    First-round training uses the second week of March and September. Later
+    rounds keep their own week, and a minimum date moves a group to a later
+    week. A twelve-hour annual row still has two six-hour sessions.
+    """
+    rows = list(requests)
+    if len({row.key for row in rows}) != len(rows):
+        raise ValueError("Demo operation request keys must be unique")
+    occupied = {person: set(days) for person, days in (occupied_days or {}).items()}
+    tasks: list[tuple[date, int, DemoOperationRequest]] = []
+    for row in rows:
+        if row.hours not in {6, 12} or row.training_round not in {1, 2, 3}:
+            raise ValueError("Demo operation training must be 6 or 12 hours and round 1 to 3")
+        if row.anchor.year != row.year:
+            raise ValueError("Demo operation anchor must be in its training year")
+        if row.hours == 12:
+            phases = (0, 1)
+        elif "전반기" in row.notes and "후반기" not in row.notes:
+            phases = (0,)
+        elif "후반기" in row.notes and "전반기" not in row.notes:
+            phases = (1,)
+        else:
+            phases = (0 if row.anchor.month <= 6 else 1,)
+        previous_week: date | None = None
+        for phase in phases:
+            week = (demo_operation_dates(row.year)[phase] if row.training_round == 1
+                    else row.anchor - timedelta(days=row.anchor.weekday()))
+            minimum = row.not_before
+            if previous_week is not None:
+                minimum = max(minimum or date.min, previous_week + timedelta(days=7))
+            if minimum is not None and week < minimum:
+                week = minimum - timedelta(days=minimum.weekday())
+            if week > date(row.year, 12, 31) or week + timedelta(days=4) < date(row.year, 1, 1):
+                raise ValueError("No operation training week fits the requested year")
+            tasks.append((week, phase, row))
+            previous_week = week
+
+    loads: dict[tuple[str, date], Counter[int]] = defaultdict(Counter)
+    placements: dict[tuple[str, date], list[tuple[DemoOperationRequest, int]]] = defaultdict(list)
+    selected: dict[int, list[tuple[date, int]]] = {row.key: [] for row in rows}
+    for week, phase, row in sorted(tasks, key=lambda task: (
+        task[0], task[2].location, task[1], task[2].training_round,
+        task[2].person_id, task[2].key,
+    )):
+        used = occupied.setdefault(row.person_id, set())
+        prior = selected[row.key]
+        minimum = max(row.not_before or date.min,
+                      prior[-1][0] + timedelta(days=7 - prior[-1][0].weekday()) if prior else date.min)
+        while True:
+            if week > date(row.year, 12, 31):
+                raise ValueError("No conflict-free operation training week fits the requested year")
+            group = (row.location, week)
+            candidates = [offset for offset in range(5)
+                          if (week + timedelta(days=offset)).year == row.year
+                          and week + timedelta(days=offset) >= minimum
+                          and week + timedelta(days=offset) not in used]
+            if candidates:
+                offset = min(candidates, key=lambda value: (loads[group][value], value))
+                if loads[group][offset]:
+                    for prior_row, position in placements[group]:
+                        old_day, credit = selected[prior_row.key][position]
+                        if old_day.weekday() not in candidates:
+                            continue
+                        free = [value for value in range(5) if not loads[group][value]
+                                and (week + timedelta(days=value)).year == prior_row.year
+                                and week + timedelta(days=value) >= (prior_row.not_before or date.min)
+                                and week + timedelta(days=value) not in occupied[prior_row.person_id]]
+                        if not free:
+                            continue
+                        replacement = week + timedelta(days=free[0])
+                        selected[prior_row.key][position] = (replacement, credit)
+                        occupied[prior_row.person_id].remove(old_day)
+                        occupied[prior_row.person_id].add(replacement)
+                        loads[group][old_day.weekday()] -= 1
+                        loads[group][free[0]] += 1
+                        offset = old_day.weekday()
+                        break
+                day = week + timedelta(days=offset)
+                loads[group][offset] += 1
+                placements[group].append((row, len(selected[row.key])))
+                selected[row.key].append((day, 6))
+                used.add(day)
+                break
+            week += timedelta(days=7)
+    return {key: tuple(sessions) for key, sessions in selected.items()}
 
 
 def demo_training_sessions(day: date, training_type: str, required_hours: int,

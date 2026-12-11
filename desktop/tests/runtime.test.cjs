@@ -6,11 +6,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 
-function runtimeHarness({ databaseProfile, smoke = true } = {}) {
+function runtimeHarness({ databaseProfile, smoke = true, archiveExists = true,
+  missingPrepared = false, missingArchiveTemplate = false } = {}) {
   const appData = path.join(os.tmpdir(), 'existing-demo-user');
   const isolated = smoke ? path.join(os.tmpdir(), 'OnbitnuriDemo-smoke-test')
     : path.join(appData, 'OnbitnuriDemo', databaseProfile ?? 'debug');
-  const writes = [], children = [], killed = [], output = [];
+  const writes = [], copies = [], children = [], killed = [], output = [];
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
     getPath: name => name === 'temp' ? os.tmpdir() : appData,
@@ -52,12 +53,19 @@ function runtimeHarness({ databaseProfile, smoke = true } = {}) {
       databaseProfile,
     }) : Buffer.from('seed'),
     mkdtempSync: prefix => { assert.equal(prefix, path.join(os.tmpdir(), 'OnbitnuriDemo-smoke-')); return isolated; },
-    existsSync: () => true,
+    existsSync: filename => {
+      if (filename === path.join(isolated, 'archives', 'worklogs.sqlite3')) return archiveExists;
+      if (filename.endsWith(path.join('seed', 'business.sqlite3'))) return !missingPrepared;
+      if (filename.endsWith(path.join('templates', 'worklogs.sqlite3'))) return !missingArchiveTemplate;
+      return true;
+    },
+    constants: fs.constants,
     mkdirSync: filename => writes.push(filename),
     writeFileSync: filename => writes.push(filename),
     appendFileSync: filename => writes.push(filename),
     rmSync: filename => writes.push(filename),
     cpSync: (source, destination) => writes.push(destination),
+    copyFileSync: (source, destination, flags) => { copies.push({ source, destination, flags }); writes.push(destination); },
   };
   let nextPort = 45000;
   const mocks = {
@@ -84,6 +92,7 @@ function runtimeHarness({ databaseProfile, smoke = true } = {}) {
     argv: ['Onbitnuri.exe', ...(smoke ? ['--smoke-test'] : [])], resourcesPath: path.join(os.tmpdir(), 'bundle'),
     env: { CLASSIFIER_DB_PATH: 'original-business.db', TRAVEL_FILES_DIR: 'original-travel-files',
       WORKLOG_DB_PATH: 'original-worklogs.db',
+      DB_STARTUP_MODE: 'initialize',
       DB_REPAIR_LEGACY_DATA: databaseProfile === 'demo' ? '1' : '0' },
   });
   function start() {
@@ -97,7 +106,7 @@ function runtimeHarness({ databaseProfile, smoke = true } = {}) {
     });
     return startup;
   }
-  return { start, app, isolated, writes, children, killed, output, databaseProfile };
+  return { start, app, isolated, writes, copies, children, killed, output, databaseProfile };
 }
 
 function assertIsolatedStores({ isolated, writes, children, databaseProfile }) {
@@ -106,7 +115,8 @@ function assertIsolatedStores({ isolated, writes, children, databaseProfile }) {
   assert.equal(children.length, 2);
   for (const { options } of children) {
     assert.equal(options.env.DB_PATH, path.join(isolated, 'data', 'business.sqlite3'));
-    assert.equal(options.env.DB_REPAIR_LEGACY_DATA, databaseProfile === 'demo' ? '0' : '1');
+    assert.equal(options.env.DB_STARTUP_MODE, 'validate');
+    assert.equal(options.env.DB_REPAIR_LEGACY_DATA, '0');
     assert.equal(options.env.CLASSIFIER_DB_PATH, options.env.DB_PATH);
     assert.equal(options.env.TRAVEL_FILES_DIR, path.join(isolated, 'data', 'travel_files'));
     assert.equal(options.env.WORKLOG_DB_PATH, path.join(isolated, 'archives', 'worklogs.sqlite3'));
@@ -121,6 +131,7 @@ for (const databaseProfile of ['debug', 'demo', undefined]) {
     await runtime.start();
     assert.deepEqual(runtime.output, [`SMOKE_RUNTIME ${runtime.isolated}`]);
     assertIsolatedStores(runtime);
+    assert.deepEqual(runtime.copies, []);
     assert.deepEqual(runtime.killed.sort(), runtime.children.map(child => child.pid).sort());
   });
 
@@ -129,9 +140,31 @@ for (const databaseProfile of ['debug', 'demo', undefined]) {
     await runtime.start();
     assertIsolatedStores(runtime);
     assert.deepEqual(runtime.output, []);
+    assert.deepEqual(runtime.copies, []);
     assert.deepEqual(runtime.killed, []);
     runtime.app.quit();
     assert.deepEqual(runtime.killed.sort(), runtime.children.map(child => child.pid).sort());
+  });
+}
+
+test('first launch copies the prepared archive without initializing it at runtime', async () => {
+  const runtime = runtimeHarness({ archiveExists: false });
+  await runtime.start();
+  assertIsolatedStores(runtime);
+  assert.deepEqual(runtime.copies, [{
+    source: path.join(os.tmpdir(), 'bundle', 'templates', 'worklogs.sqlite3'),
+    destination: path.join(runtime.isolated, 'archives', 'worklogs.sqlite3'),
+    flags: fs.constants.COPYFILE_EXCL,
+  }]);
+});
+
+for (const options of [{ missingPrepared: true }, { archiveExists: false, missingArchiveTemplate: true }]) {
+  test(`missing prepared database stops before resetting data or launching servers: ${JSON.stringify(options)}`, async () => {
+    const runtime = runtimeHarness(options);
+    await assert.rejects(runtime.start(), /Unexpected app exit: 1/);
+    assert.deepEqual(runtime.children, []);
+    assert.deepEqual(runtime.copies, []);
+    assert.ok(!runtime.writes.includes(path.join(runtime.isolated, 'data')));
   });
 }
 

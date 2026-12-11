@@ -114,6 +114,7 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
         monkeypatch.setenv('DB_REPAIR_LEGACY_DATA', repair_mode)
     initialization_calls = []
     monkeypatch.setattr(main, 'init_db', lambda **kwargs: initialization_calls.append(kwargs))
+    monkeypatch.setattr(main, 'seed_initial_examples', lambda bind: None)
     for name in ('initialize_prediction_cache', 'initialize_attendance_cache', '_reconcile_due_training_records'):
         monkeypatch.setattr(main, name, lambda: None)
     if expected_repair is None:
