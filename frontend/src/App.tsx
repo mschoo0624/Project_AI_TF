@@ -581,9 +581,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   const [editing, setEditing] = useState(startEditing)
   const visibleShortcuts = shortcuts.filter(item => !config.hiddenShortcuts.includes(item.id))
   // 높이 조절은 커스텀(편집) 중에만 가능합니다.
-  const layout = buildLayout(config, visibleShortcuts.length).map(item => item.i === 'contact' && contactAlerts.length === 0
-    ? { ...item, h: 56, minH: 56, maxH: 56, isResizable: false } // 연락이 없으면 한 줄짜리 얇은 카드
-    : { ...item, isResizable: editing && item.isResizable })
+  const layout = buildLayout(config, visibleShortcuts.length).map(item => ({ ...item, isResizable: editing && item.isResizable }))
   const toggleWidget = (id: WidgetId) => update(current => ({ ...current, hidden: current.hidden.includes(id) ? current.hidden.filter(item => item !== id) : [...current.hidden, id] }))
   const toggleShortcut = (id: string) => update(current => ({ ...current, hiddenShortcuts: current.hiddenShortcuts.includes(id) ? current.hiddenShortcuts.filter(item => item !== id) : [...current.hiddenShortcuts, id] }))
   const setWidgetSize = (id: WidgetId, key: SizeKey) => update(current => ({ ...current, sizes: { ...current.sizes, [id]: key } }))
@@ -610,20 +608,25 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     const rowMates = layout.filter(item => item.i !== id && inRow(item))
     const target = rowMates.map(item => item.h).sort((x, y) => Math.abs(x - resized.h) - Math.abs(y - resized.h))[0]
     const height = clamp(target !== undefined && Math.abs(target - resized.h) <= SNAP ? target : resized.h)
-    // 높이를 끌 수 있는 같은 줄 위젯은 함께 같은 높이로 맞춰 줄이 어긋나지 않게 합니다.
-    const matched = rowMates.filter(item => HEIGHT_RESIZABLE.includes(item.i as WidgetId))
-    const row = [before, ...matched]
-    const oldBottom = Math.max(...layout.filter(inRow).map(item => item.y + item.h))
-    const newBottom = Math.max(...layout.filter(inRow).map(item => item.y + (item.i === id || matched.includes(item) ? height : item.h)))
-    const delta = newBottom - oldBottom
-    // 이 줄 아래에서 가로로 겹치는 위젯은 줄이 늘고 준 만큼 따라 내려갑니다.
-    const below = (item: LayoutItem) => !inRow(item) && item.y >= oldBottom - 1 && !item.static
-      && layout.filter(inRow).some(mate => item.x < mate.x + mate.w && item.x + item.w > mate.x)
+    // 끌어 놓은 위젯의 높이만 바꿉니다. 같은 줄의 다른 위젯은 각자 정한 높이를 유지합니다.
+    // 높이가 바뀐 위젯의 바로 아래(가로로 겹치는) 위젯만 따라 움직입니다. 다른 열은 그대로 둡니다.
+    const overlapsX = (a: LayoutItem, b: LayoutItem) => a.x < b.x + b.w && a.x + a.w > b.x
+    const delta = height - before.h
+    const nextY = new Map(layout.map(item => [item.i, item.y]))
+    const moved = new Set<string>([id])
+    for (const item of [...layout].sort((a, b) => a.y - b.y)) {
+      if (item.i === id || item.static) continue
+      const above = layout.filter(other => other.i !== item.i && other.y + other.h <= item.y + 1 && overlapsX(other, item))
+      if (!above.some(other => moved.has(other.i))) continue
+      const floor = Math.max(0, ...above.map(other => nextY.get(other.i)! + (other.i === id ? height : other.h)))
+      const y = delta > 0 ? Math.max(item.y, floor) : Math.max(floor, item.y + delta)
+      if (y !== item.y) { nextY.set(item.i, y); moved.add(item.i) }
+    }
     update(current => {
       const positions = { ...current.positions }
-      for (const item of layout) if (!item.static) positions[item.i as WidgetId] = { x: item.x, y: below(item) ? Math.max(0, item.y + delta) : item.y }
+      for (const item of layout) if (!item.static) positions[item.i as WidgetId] = { x: item.x, y: nextY.get(item.i)! }
       const heights = { ...current.heights }
-      for (const item of row) heights[item.i as WidgetId] = height
+      heights[id] = height
       return { ...current, positions, heights }
     })
   }
@@ -785,16 +788,14 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
       </section>
     </>,
     contact: <>
-      {contactAlerts.length === 0 ? <section className="home-panel is-notify is-contact is-empty" aria-label="연락 알림">
-        <span className="home-panel-chip"><Icon name="inbox" size={14} />연락 알림</span>
-        <span className="home-empty-line">새 연락이 없습니다</span>
-      </section> : <section className="home-panel is-notify is-contact" aria-label="연락 알림">
+      <section className="home-panel is-notify is-contact" aria-label="연락 알림">
         <span className="home-panel-chip"><Icon name="inbox" size={14} />연락 알림</span>
         <div className="home-bubble-list">
+          {contactAlerts.length === 0 && <p className="home-empty-line">새 연락이 없습니다</p>}
           {contactAlerts.slice(0, NOTIFY_LIMIT).map(a => <button type="button" className="home-bubble" key={a.id} onClick={() => onOpenMessenger(a.id)}><strong>{a.title}</strong><span>{a.time}</span></button>)}
         </div>
         <button type="button" className="home-panel-more is-link" onClick={() => onOpenMessenger()}>전체 보기 ›</button>
-      </section>}
+      </section>
     </>,
     shortcuts: <>
 <nav className="home-shortcuts" aria-label="바로가기" style={{ '--shortcut-columns': Math.min(SHORTCUT_MAX_COLUMNS, visibleShortcuts.length) } as CSSProperties}>

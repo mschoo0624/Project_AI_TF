@@ -302,7 +302,7 @@ button.home-panel-more { border:0; background:none; padding:2px 6px; }
 /* 알림 위젯(업무 알림·연락 알림·오늘 확인할 일): 흰 카드 + 색 포인트 */
 .home-panel.is-notify { --accent:#2260df; --accent-pale:#eaf2ff; padding:14px 14px 10px; border:1px solid #dbe0e9; border-radius:12px; }
 .home-panel.is-notify .home-panel-chip { padding:4px 11px 4px 9px; border-radius:999px; background:var(--accent-pale); color:var(--accent); font-size:12px; font-weight:700; }
-.home-panel.is-notify .home-bubble-list { gap:8px; margin-top:12px; padding-right:2px; }
+.home-panel.is-notify .home-bubble-list { grid-template-columns:minmax(0,1fr); gap:8px; margin-top:12px; padding-right:2px; }
 .home-dashboard .home-panel.is-notify .home-bubble { padding:9px 12px; border:1px solid #e6ebf3; border-left:3px solid var(--accent); border-radius:8px; background:#f8fafd; color:#263248; font-size:12px; }
 .home-dashboard .home-panel.is-notify button.home-bubble:hover { border-color:#d3dcea; border-left-color:var(--accent); background:#eef3fb; }
 .home-panel.is-notify .home-bubble strong { margin-bottom:1px; color:#17233b; font-size:13px; }
@@ -321,8 +321,8 @@ button.home-panel-more { border:0; background:none; padding:2px 6px; }
 /* 알림 카드: 내부 스크롤 없이 상위 3개 + 전체 보기, 오늘 확인할 일 행, 얇은 빈 상태 */
 .home-panel.is-notify .home-panel-more.is-link { align-self:flex-end; padding:2px 4px; border:0; background:none; color:var(--accent); font-size:12px; font-weight:700; }
 .home-panel.is-notify .home-panel-more.is-link:hover { text-decoration:underline; }
-.home-panel.is-empty { flex-direction:row; align-items:center; gap:12px; padding:0 14px; }
-.home-empty-line { color:var(--text-muted); font-size:13px; }
+.home-empty-line { align-self:center; justify-self:center; margin:0; color:var(--text-muted); font-size:13px; }
+.home-panel.is-contact .home-bubble-list:has(.home-empty-line) { align-content:center; }
 .home-dashboard .home-panel.is-todo .home-bubble.home-todo { display:flex; align-items:center; gap:10px; cursor:pointer; }
 .home-dashboard .home-panel.is-todo .home-bubble.home-todo:hover { background:#eef3fb; }
 .home-todo-label { flex:1; min-width:0; overflow:hidden; color:#263248; font-size:13px; text-overflow:ellipsis; white-space:nowrap; }
