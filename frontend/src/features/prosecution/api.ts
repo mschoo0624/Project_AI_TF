@@ -1,12 +1,8 @@
-import { authenticatedFetch, apiBase } from '../training/auth'
+import { authenticatedFetch, apiBase } from '../auth/auth'
+import { HttpError, readErrorDetail } from '../../shared/http'
+export { jsonRequest as jsonBody } from '../../shared/http'
 
-export class ProsecutionHttpError extends Error {
-  readonly status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.status = status
-  }
-}
+export class ProsecutionHttpError extends HttpError {}
 
 async function prosecutionResponse(path: string, init: RequestInit): Promise<Response> {
   let response: Response
@@ -17,8 +13,7 @@ async function prosecutionResponse(path: string, init: RequestInit): Promise<Res
     throw new Error('서버에 연결할 수 없습니다. 백엔드 실행 상태를 확인한 뒤 다시 시도하세요.', { cause })
   }
   if (!response.ok) {
-    const data: unknown = await response.json().catch(() => null)
-    const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
+    const detail = await readErrorDetail(response)
     let message = typeof detail === 'string' ? detail : '고발장 요청을 처리하지 못했습니다.'
     if (Array.isArray(detail)) message = detail.map(item => `${item.loc?.slice(1).join('.') ?? ''}: ${item.msg ?? '입력값을 확인하세요.'}`).join('\n')
     if (response.status === 404 && (!detail || detail === 'Not Found')) message = '고발장 API를 찾을 수 없습니다. 변경된 코드로 백엔드를 재시작하세요.'
@@ -68,7 +63,7 @@ export async function prosecutionBundleRequest(complaint: Blob, attachments: { f
 }
 
 export const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
-export const jsonBody = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-export const documentTime = (value: string) => new Intl.DateTimeFormat('ko-KR', {
+const documentTimeFormatter = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'medium', hour12: false,
-}).format(new Date(value))
+})
+export const documentTime = (value: string) => documentTimeFormatter.format(new Date(value))

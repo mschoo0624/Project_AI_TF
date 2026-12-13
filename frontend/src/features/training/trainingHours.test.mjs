@@ -26,7 +26,6 @@ test('Type II completion hours respect enlisted, Air Force, cadre, and remaining
     { requiredHours: 32, remainingHours: 32 },
     { requiredHours: 28, remainingHours: 28 },
     { requiredHours: 28, remainingHours: 32 },
-    { requiredHours: 32, remainingHours: 32 },
     { requiredHours: 32, remainingHours: 20 },
     { requiredHours: 32, remainingHours: 16 },
     { requiredHours: 32, remainingHours: 4 },
@@ -39,8 +38,8 @@ test('Type II completion hours respect enlisted, Air Force, cadre, and remaining
     enteredHours: 8,
   }))
 
-  assert.deepEqual(resolved.map(result => result.hours), [32, 28, 28, 32, 20, 16, 4])
-  assert.deepEqual(resolved.map(result => result.capped), [false, true, true, false, true, true, true])
+  assert.deepEqual(resolved.map(result => result.hours), [32, 28, 28, 20, 16, 4])
+  assert.deepEqual(resolved.map(result => result.capped), [false, true, true, true, true, true])
 })
 
 test('Type II automatic hours are not applied when an individual limit is unknown', () => {

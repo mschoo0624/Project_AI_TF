@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import OperationalStatusBadges from './OperationalStatusBadges'
-import { confirmProsecutionReview, transferReviewWarning } from './personStatus'
+import { transferReviewWarning } from './personStatus'
+import { readFormationError } from './formationReview'
+import ReviewWarningDialog from './ReviewWarningDialog'
+import './formationReview.css'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const branches = ['육군', '해군', '공군', '해병대']
@@ -40,12 +43,37 @@ type TransferItem = {
   training_records: TrainingRecord[]
   status: 'pending' | 'confirmed' | 'rejected'
   assigned_squad_id: number | null
+  assignment_reason?: string | null
   operational_statuses: string[]
   submitted_at: string
   reviewed_at: string | null
 }
 
 type TransferStatus = TransferItem['status']
+type SquadRecommendation = {
+  squad_id: number
+  squad_name: string
+  path?: string | null
+  current_count: number
+  capacity: number
+  remaining_seats: number
+  reason: string
+  priority?: number
+  priority_label?: string
+}
+type AssignmentOptions = {
+  eligible: boolean
+  reason: string | null
+  failed_rule?: string | null
+  recommendations: SquadRecommendation[]
+}
+type ConfirmationTarget = {
+  transfer: TransferItem
+  options: AssignmentOptions
+  optionsError: string
+  flagged: boolean
+}
+type TransferChoice = number | 'unassigned'
 
 const emptyForm = (): TransferForm => ({
   military_number: '', name: '', branch: '육군', rank: '병장', unit: '', specialty: '',
@@ -153,6 +181,10 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
   const [formError, setFormError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [addingSamples, setAddingSamples] = useState(false)
+  const [confirmationTarget, setConfirmationTarget] = useState<ConfirmationTarget | null>(null)
+  const [transferChoice, setTransferChoice] = useState<TransferChoice>('unassigned')
+  const [confirmationError, setConfirmationError] = useState('')
+  const [transferReviewPrompt, setTransferReviewPrompt] = useState<{ names: string[]; message: string } | null>(null)
   const highlightKey = highlightIds.join(',')
 
   // Copilot이 가리킨 전입자로 스크롤합니다.
@@ -235,17 +267,70 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
     setError('')
     try {
       if (decision === 'confirm') {
-        const flagged = await transferReviewWarning(API_BASE, transfer.id)
-        const confirmed = flagged
-          ? confirmProsecutionReview(true, `${transfer.person_details.name} 전입 등록(자격·빈자리 충족 시 자동편성)`)
-          : window.confirm(`${transfer.person_details.name} 전입자를 등록하시겠습니까?`)
-        if (!confirmed) return
+        const [optionsResult, flagged] = await Promise.all([
+          fetch(`${API_BASE}/transfers/${transfer.id}/assignment-recommendations`)
+            .then(async response => {
+              if (!response.ok) throw new Error(await responseError(response, '편성 추천을 불러오지 못했습니다.'))
+              return { options: await response.json() as AssignmentOptions, error: '' }
+            })
+            .catch((cause: unknown) => ({
+              options: { eligible: true, reason: null, failed_rule: null, recommendations: [] } as AssignmentOptions,
+              error: cause instanceof Error ? cause.message : '편성 추천을 불러오지 못했습니다.',
+            })),
+          transferReviewWarning(API_BASE, transfer.id).catch(() => false),
+        ])
+        const recommendations = optionsResult.options.recommendations ?? []
+        setTransferChoice(recommendations[0]?.squad_id ?? 'unassigned')
+        setConfirmationError('')
+        setConfirmationTarget({
+          transfer, options: { ...optionsResult.options, recommendations }, optionsError: optionsResult.error, flagged,
+        })
+        return
       }
       const response = await fetch(`${API_BASE}/transfers/${transfer.id}/${decision}`, { method: 'PATCH' })
       if (!response.ok) throw new Error(await responseError(response, `전입자 ${action}에 실패했습니다.`))
       onDataChanged()
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : `전입자 ${action}에 실패했습니다.`)
+    } finally {
+      setWorkingId(null)
+    }
+  }
+
+  const confirmTransfer = async (reviewAcknowledged = false) => {
+    if (!confirmationTarget) return
+    const { transfer } = confirmationTarget
+    setWorkingId(transfer.id)
+    setConfirmationError('')
+    try {
+      const body = transferChoice === 'unassigned'
+        ? { leave_unassigned: true, review_acknowledged: reviewAcknowledged }
+        : { squad_id: transferChoice, leave_unassigned: false, review_acknowledged: reviewAcknowledged }
+      const response = await fetch(`${API_BASE}/transfers/${transfer.id}/confirm`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) {
+        const failure = await readFormationError(response, '전입자 등록에 실패했습니다.')
+        if (failure.review && !reviewAcknowledged) {
+          const name = transfer.person_details.name
+          setTransferReviewPrompt({
+            names: failure.review.people.map(id => id === transfer.military_number ? `${name} (${id})` : id),
+            message: failure.review.message,
+          })
+          return
+        }
+        throw new Error(failure.message)
+      }
+      const confirmed = await response.json() as TransferItem
+      setTransfers(current => current.map(item => item.id === confirmed.id ? confirmed : item))
+      setTransferReviewPrompt(null)
+      setConfirmationTarget(null)
+      onDataChanged()
+    } catch (cause) {
+      setTransferReviewPrompt(null)
+      setConfirmationError(cause instanceof Error ? cause.message : '전입자 등록에 실패했습니다.')
     } finally {
       setWorkingId(null)
     }
@@ -325,11 +410,14 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
         return <article className={`rm-transfer-item${highlighted ? ' is-copilot-highlight' : ''}`} key={transfer.id}>
           <header><div><h2>{person.name}</h2><span>{person.military_number}</span></div>
             <div className="rm-transfer-status-group">
-              {transfer.status === 'confirmed' && transfer.assigned_squad_id !== null && <span className="rm-transfer-assigned-squad">자동편성 {transfer.assigned_squad_id}번 분대</span>}
-              {transfer.status === 'confirmed' && transfer.assigned_squad_id === null && <span className="rm-transfer-assigned-squad">미편성 등록</span>}
+              {transfer.status === 'confirmed' && transfer.assigned_squad_id !== null && <span className="rm-transfer-assigned-squad">편성 {transfer.assigned_squad_id}번 분대</span>}
+              {transfer.status === 'confirmed' && transfer.assigned_squad_id === null && <span className="rm-transfer-assigned-squad">편성 대상 등록</span>}
               <span className={`rm-transfer-status is-${transfer.status}`}>{transfer.status === 'pending' ? '확인 대기' : transfer.status === 'confirmed' ? '등록 완료' : '반려'}</span>
             </div>
           </header>
+          {transfer.status === 'confirmed' && transfer.assignment_reason && <p className="rm-transfer-assignment-reason">
+            편성 대상 사유: {transfer.assignment_reason}
+          </p>}
           <dl className="rm-transfer-person-details">
             <div><dt>군종 / 계급</dt><dd>{person.branch} / {person.rank ?? '미등록'}</dd></div>
             <div><dt>복무연차</dt><dd>{person.service_year}년차</dd></div>
@@ -360,7 +448,73 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
           </footer>}
         </article>
       })}</div>}
-
+      {confirmationTarget && <div className="rm-transfer-modal-backdrop" onMouseDown={event => {
+        if (event.target === event.currentTarget && workingId !== confirmationTarget.transfer.id) setConfirmationTarget(null)
+      }}>
+        <section className="rm-transfer-modal rm-transfer-assignment-dialog" role="dialog" aria-modal="true"
+          aria-labelledby="rm-transfer-confirm-title">
+          <header><div><span>ASSIGNMENT REVIEW</span><h2 id="rm-transfer-confirm-title">전입 등록 및 편성 확인</h2></div>
+            <button type="button" aria-label="닫기" disabled={workingId === confirmationTarget.transfer.id}
+              onClick={() => setConfirmationTarget(null)}>×</button></header>
+          <div className="rm-transfer-assignment-summary">
+            <strong>{confirmationTarget.transfer.person_details.name}</strong>
+            <span>{confirmationTarget.transfer.person_details.branch} · {confirmationTarget.transfer.person_details.position}
+              {' · '}{confirmationTarget.transfer.person_details.service_year}년차</span>
+          </div>
+          {confirmationTarget.flagged && <p className="rm-transfer-review-warning" role="note">
+            ⚠ 고발 검토 대상 경고가 있습니다. 검토용 표시이며 편성 자격과 우선순위에는 영향을 주지 않습니다.
+          </p>}
+          <section className="rm-transfer-recommendations" aria-label="분대 선택">
+            {confirmationTarget.optionsError && <p className="fr-transfer-message is-error" role="alert">
+              {confirmationTarget.optionsError} 편성 대상으로 등록할 수 있습니다.
+            </p>}
+            {!confirmationTarget.optionsError && confirmationTarget.options.recommendations.length === 0
+              && <div className="fr-transfer-failure" role="status">
+                <strong>{confirmationTarget.options.failed_rule ?? '편성 가능한 분대 없음'}</strong>
+                {confirmationTarget.options.reason ?? '현재 편성 가능한 분대가 없습니다.'}
+              </div>}
+            <fieldset className="fr-transfer-options" disabled={workingId === confirmationTarget.transfer.id}>
+              <legend>배정할 분대</legend>
+              {confirmationTarget.options.recommendations.map((item, index) => <label key={item.squad_id} className="fr-transfer-option">
+                <input type="radio" name="rm-transfer-choice" checked={transferChoice === item.squad_id}
+                  onChange={() => setTransferChoice(item.squad_id)} />
+                <span className="fr-transfer-option-body">
+                  <span className="fr-transfer-option-head">
+                    <span className="fr-transfer-option-rank">{item.priority_label ?? `${index + 1}순위`}</span>
+                    <strong>{item.path || item.squad_name}</strong>
+                    <span className="fr-transfer-option-fill" aria-label={`현재 ${item.current_count}명, 정원 ${item.capacity}명`}>
+                      {item.current_count}/{item.capacity}
+                    </span>
+                  </span>
+                  <small>{item.reason}</small>
+                </span>
+              </label>)}
+              <label className="fr-transfer-option">
+                <input type="radio" name="rm-transfer-choice" checked={transferChoice === 'unassigned'}
+                  onChange={() => setTransferChoice('unassigned')} />
+                <span className="fr-transfer-option-body">
+                  <span className="fr-transfer-option-head"><strong>미편성(편성 대상)으로 등록</strong></span>
+                  <small>분대에 배정하지 않고 편성 대상으로 등록합니다.</small>
+                </span>
+              </label>
+            </fieldset>
+            {confirmationError && <p className="fr-transfer-message is-error" role="alert">{confirmationError}</p>}
+          </section>
+          <footer>
+            <button type="button" disabled={workingId === confirmationTarget.transfer.id}
+              onClick={() => setConfirmationTarget(null)}>취소</button>
+            <button type="button" className="rm-transfer-confirm-button"
+              disabled={workingId === confirmationTarget.transfer.id}
+              onClick={() => void confirmTransfer()}>
+              {workingId === confirmationTarget.transfer.id ? '처리 중…'
+                : transferChoice === 'unassigned' ? '확정 · 편성 대상 등록' : '확정 · 선택 분대 배정'}
+            </button>
+          </footer>
+        </section>
+      </div>}
+      {transferReviewPrompt && confirmationTarget && <ReviewWarningDialog names={transferReviewPrompt.names}
+        message={transferReviewPrompt.message} busy={workingId === confirmationTarget.transfer.id}
+        onCancel={() => setTransferReviewPrompt(null)} onConfirm={() => void confirmTransfer(true)} />}
     {formOpen && <div className="rm-transfer-modal-backdrop" onMouseDown={event => {
       if (event.target === event.currentTarget && !submitting) setFormOpen(false)
     }}>

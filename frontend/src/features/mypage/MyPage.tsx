@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, getLastActivity, readAuth } from '../training/auth'
+import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, getLastActivity, readAuth } from '../auth/auth'
 import { dongdaesOfAudit, unitName } from './orgData'
 import { DEFAULT_SECURITY_INFO, EMPTY_PROFILE_EXTRA, PROFILE_EXTRA, SECURITY_INFO, WORK_STATUS } from './mypageData'
 import MyPlanner from './MyPlanner'

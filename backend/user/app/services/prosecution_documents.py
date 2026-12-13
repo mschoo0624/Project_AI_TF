@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from user.app.models.person import Person
 from user.app.models.prosecution_document import ProsecutionDocument
-from user.app.schemas.prosecution_document import DraftCreate, DraftUpdate
+from user.app.schemas.prosecution_document import FIELDS, DraftCreate, DraftUpdate
 from user.app.services.prosecution_defaults import (
     SERVER_OWNED_FIELDS, UNIT_FIELDS, allocate_document_number, apply_document_defaults,
 )
@@ -27,6 +27,8 @@ def _timestamp() -> str:
 
 
 def _stored_repeat(db: Session, row: ProsecutionDocument, fields: dict[str, str]) -> str:
+    if fields.get('repeat_source') == 'manual':
+        return fields.get('repeat', '')
     person_id = fields.get('military_number') if row.mode == 'manual' else row.person_id
     if not person_id or not person_id.strip():
         return ''
@@ -36,8 +38,10 @@ def _stored_repeat(db: Session, row: ProsecutionDocument, fields: dict[str, str]
 
 def _detail(db: Session, row: ProsecutionDocument) -> dict:
     snapshot = json.loads(row.training_snapshot_json)
-    fields = json.loads(row.fields_json)
+    fields = {key: value for key, value in json.loads(row.fields_json).items() if key in FIELDS}
     fields['repeat'] = _stored_repeat(db, row, fields)
+    fields.setdefault('repeat_source', '')
+    fields.setdefault('repeat_note', '')
     return {
         'id': row.id, 'mode': row.mode, 'person_id': row.person_id, 'unit_code': row.unit_code,
         'fields': fields,
@@ -117,10 +121,35 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
     creation_content['fields'] = {key: value for key, value in payload.fields.items()
                                   if key not in SERVER_OWNED_FIELDS or key == 'repeat'}
     unit_defaults_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
+    owned_fields = SERVER_OWNED_FIELDS - {'repeat'} if payload.fields.get('repeat_source') == 'manual' else SERVER_OWNED_FIELDS
     creation_content['fields'] = {key: value for key, value in payload.fields.items()
-                                  if key not in SERVER_OWNED_FIELDS}
+                                  if key not in owned_fields}
     creation_hash = hashlib.sha256(_encode(creation_content).encode('utf-8')).hexdigest()
-    creation_hashes = {creation_hash, unit_defaults_hash, previous_hash, legacy_hash}
+    creation_hashes = {creation_hash} if payload.fields.get('repeat_source') == 'manual' else {
+        creation_hash, unit_defaults_hash, previous_hash, legacy_hash,
+    }
+    # Older requests predate the optional notice and absence facts. Preserve
+    # their committed retry hashes, but never discard explicitly supplied facts.
+    added_facts = {'location', 'delivered_at', 'recipient', 'deliverer',
+                   'absence_reason', 'postponement_approved'}
+    old_snapshot = sorted((item.model_dump(exclude=added_facts - item.model_fields_set)
+                           for item in payload.training_snapshot), key=lambda item: item['id'])
+    if old_snapshot != requested_snapshot and payload.fields.get('repeat_source') != 'manual':
+        for excluded in (set(), SERVER_OWNED_FIELDS - {'police', 'repeat'},
+                         SERVER_OWNED_FIELDS - {'repeat'}, SERVER_OWNED_FIELDS):
+            content = {**creation_content, 'training_snapshot': old_snapshot,
+                       'fields': {key: value for key, value in payload.fields.items() if key not in excluded}}
+            creation_hashes.add(hashlib.sha256(_encode(content).encode('utf-8')).hexdigest())
+    # Empty newly introduced controls must not invalidate retries from older clients.
+    controls = {'repeat_source', 'repeat_note'}
+    if not any(payload.fields.get(key) for key in controls):
+        for snapshot in (requested_snapshot, old_snapshot):
+            for excluded in (set(), SERVER_OWNED_FIELDS - {'police', 'repeat'},
+                             SERVER_OWNED_FIELDS - {'repeat'}, SERVER_OWNED_FIELDS):
+                content = {**creation_content, 'training_snapshot': snapshot,
+                           'fields': {key: value for key, value in payload.fields.items()
+                                      if key not in excluded and key not in controls}}
+                creation_hashes.add(hashlib.sha256(_encode(content).encode('utf-8')).hexdigest())
     # Retry committed requests before checking eligibility, which may have changed.
     if existing := _existing_creation(db, identifier, creation_hashes, unit_code, payload.mode):
         return existing
@@ -139,9 +168,9 @@ def create_document(db: Session, payload: DraftCreate, username: str, *, unit_co
     now = _timestamp()
     try:
         fields = apply_document_defaults(db, payload.fields, number=allocate_document_number(db), unit_code=unit_code)
-        # Number allocation holds the write lock, so simultaneous saves cannot
-        # both treat the same person's first complaint as a first document.
-        fields['repeat'] = repeat_status(db, payload.fields['military_number'])
+        # Recheck automatic suggestions under the number allocation's write lock.
+        if fields.get('repeat_source') != 'manual':
+            fields['repeat'] = repeat_status(db, payload.fields['military_number'])
         row = ProsecutionDocument(
             id=identifier, mode=payload.mode, person_id=payload.person_id, unit_code=unit_code, fields_json=_encode(fields),
             training_snapshot_json=_encode(current_snapshot),
@@ -174,11 +203,15 @@ def update_document(db: Session, identifier: UUID, payload: DraftUpdate, usernam
         # snapshot instead of assigning the editing account's unit to history.
         fields = {**payload.fields, 'number': stored_fields.get('number', ''),
                   **{key: stored_fields.get(key, '') for key in UNIT_FIELDS}}
-    if (row.mode == 'manual'
-            and payload.fields['military_number'].strip() != stored_fields.get('military_number', '').strip()):
-        fields['repeat'] = repeat_status(db, payload.fields['military_number'], exclude_id=row.id)
-    else:
-        fields['repeat'] = _stored_repeat(db, row, stored_fields)
+    if fields.get('repeat_source') != 'manual':
+        if stored_fields.get('repeat_source') == 'manual':
+            fields['repeat'] = stored_fields.get('repeat', '')
+            fields['repeat_source'] = 'manual'
+        elif (row.mode == 'manual'
+                and payload.fields['military_number'].strip() != stored_fields.get('military_number', '').strip()):
+            fields['repeat'] = repeat_status(db, payload.fields['military_number'], exclude_id=row.id)
+        else:
+            fields['repeat'] = _stored_repeat(db, row, stored_fields)
     # Atomically reject stale edits instead of overwriting another screen.
     result = db.execute(update(ProsecutionDocument).where(
         ProsecutionDocument.id == str(identifier), ProsecutionDocument.version == payload.version,

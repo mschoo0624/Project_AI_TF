@@ -10,12 +10,13 @@ FIELDS = {
     'mobile_phone', 'name', 'birth_digits', 'address', 'phone', 'home_phone',
     'work_phone', 'reserve_unit', 'rank', 'military_number', 'offense', 'law',
     'period', 'location', 'delivered_at', 'deliverer', 'recipient',
-    'summary', 'reason', 'evidence', 'repeat',
+    'summary', 'reason', 'evidence', 'repeat', 'repeat_source', 'repeat_note',
 }
 FIELD_LIMITS = {
     'summary': 6000, 'reason': 6000, 'evidence': 6000,
     'period': 1500, 'reserve_unit': 1500,
     'address': 255,
+    'repeat_note': 1000,
 }
 
 
@@ -36,6 +37,8 @@ class DraftFields(BaseModel):
             raise ValueError('주민번호 앞자리는 숫자 6자리로 입력하세요.')
         if value.get('repeat', '') not in {'', 'first', 'repeat'}:
             raise ValueError('초범·재범 선택값이 올바르지 않습니다.')
+        if value.get('repeat_source', '') not in {'', 'suggested', 'manual'}:
+            raise ValueError('초범·재범 선택 방식이 올바르지 않습니다.')
         return {key: value.get(key, '') for key in sorted(FIELDS)}
 
 
@@ -53,6 +56,12 @@ class TrainingSnapshot(BaseModel):
     scheduled_hours: int | None = None
     completed_hours: int = 0
     confirmed_at: str | None = None
+    location: str = Field(default='', max_length=200)
+    delivered_at: str | None = None
+    recipient: str = Field(default='', max_length=200)
+    deliverer: str = Field(default='', max_length=200)
+    absence_reason: str = Field(default='', max_length=6000)
+    postponement_approved: bool | None = None
 
 
 class DraftCreate(DraftFields):

@@ -7,8 +7,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from classifier_agent import submissions
-from classifier_agent.review_decision import apply_decision, revoke_decision
+from classifier_agent.decision_history import SCOPE_FIELDS, actor_name as recorded_actor
+from classifier_agent.review_decision import (
+    apply_decision, check_revision, correct_decision, prepare_review, require_complete, revoke_decision,
+)
 from user.app.models.education import Education
+from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.training_schedule import TrainingSession
 from user.app.services.classifier_client import validate_submission_id
@@ -51,6 +55,19 @@ def lock_review_transaction(db: Session):
     return connection
 
 
+def approval_scope(item: Postponement) -> dict:
+    return {key: value.isoformat() if hasattr(value, 'isoformat') else value
+            for key in SCOPE_FIELDS for value in [getattr(item, key)]}
+
+
+def validate_document_link(item: Postponement, submission: dict, *, approving: bool) -> None:
+    if submission.get('military_number') != item.person_id:
+        raise HTTPException(409, '문서의 대상자와 신청 대상자가 일치하지 않습니다.')
+    expected_type = 'delay' if submission['application_type'].startswith('postponement.') else 'hold'
+    if approving and (item.category != submission['application_type'] or item.type != expected_type):
+        raise HTTPException(409, '문서의 신청 유형과 업무 신청 유형이 일치하지 않습니다.')
+
+
 def decide_postponement(
     db: Session, item: Postponement, decision: str, actor_name: str,
     *, actor_user_id: int | None = None, note: str | None = None,
@@ -75,19 +92,17 @@ def decide_postponement(
         if target == "approved":
             for key, value in (scope or {}).items():
                 setattr(item, key, value)
-            validate_scope(db, item, required=True)
+            with db.no_autoflush:
+                validate_scope(db, item, required=True)
             if submission and expected_revision is None:
                 raise HTTPException(422, "최신 문서의 확인 항목을 검토한 뒤 승인하세요.")
         if submission:
-            if submission.get("military_number") != item.person_id:
-                raise HTTPException(409, "문서의 대상자와 신청 대상자가 일치하지 않습니다.")
-            expected_type = "delay" if submission["application_type"].startswith("postponement.") else "hold"
-            if target == "approved" and (item.category != submission["application_type"] or item.type != expected_type):
-                raise HTTPException(409, "문서의 신청 유형과 업무 신청 유형이 일치하지 않습니다.")
+            validate_document_link(item, submission, approving=target == 'approved')
             submissions.update_in_transaction(
                 connection, item.classifier_submission_id,
                 lambda current: apply_decision(current, document_status, note=note,
-                                               expected_revision=expected_revision),
+                                               expected_revision=expected_revision, actor=recorded_actor(actor_name),
+                                               scope=approval_scope(item)),
             )
         item.status = target
         item.approved_at = datetime.now(timezone.utc).replace(tzinfo=None) if target == "approved" else None
@@ -114,7 +129,8 @@ def revoke_postponement(
             raise HTTPException(409, "승인된 신청만 취소할 수 있습니다.")
         if item.classifier_submission_id:
             submission_in_session(db, item.classifier_submission_id)
-            submissions.update_in_transaction(connection, item.classifier_submission_id, revoke_decision)
+            submissions.update_in_transaction(connection, item.classifier_submission_id,
+                                               lambda current: revoke_decision(current, actor=recorded_actor(actor_name)))
         item.status = "revoked"
         item.decided_by = actor_name[:100]
         db.flush()
@@ -123,6 +139,74 @@ def revoke_postponement(
         db.commit()
         db.refresh(item)
         return item
+    except Exception:
+        db.rollback()
+        raise
+
+
+def revise_document_decision(
+    db: Session, submission_id: str, decision: str, reviewer: str,
+    *, actor_user_id: int | None, note: str | None, change_reason: str,
+    expected_revision: int, checks: dict[str, bool], scope: dict,
+) -> dict:
+    """Change a final result without reopening it or losing its previous decision."""
+    try:
+        connection = lock_review_transaction(db)
+        document = submission_in_session(db, submission_id)
+        require_complete(document)
+        if document['status'] not in {'approved', 'declined', 'revoked'}:
+            raise HTTPException(409, '처리 완료된 문서만 결과를 수정할 수 있습니다.')
+        check_revision(document, expected_revision)
+        item = db.scalar(select(Postponement).where(
+            Postponement.classifier_submission_id == submission_id,
+        ).execution_options(populate_existing=True))
+        target = 'approved' if decision == 'approved' else 'rejected'
+        if item:
+            expected_status = {'approved': 'approved', 'declined': 'rejected', 'revoked': 'revoked'}[document['status']]
+            if item.status != expected_status:
+                raise HTTPException(409, '문서와 신청의 처리 상태가 일치하지 않습니다. 검토 상태를 확인하세요.')
+            validate_document_link(item, document, approving=target == 'approved')
+        elif target == 'approved':
+            person_id = document.get('military_number')
+            if not person_id or db.get(Person, person_id) is None:
+                raise HTTPException(422, '먼저 대상자를 연결하세요.')
+            item = Postponement(person_id=person_id, classifier_submission_id=submission_id,
+                                type='delay' if document['application_type'].startswith('postponement.') else 'hold',
+                                category=document['application_type'], reason=document['reason_category'],
+                                source_file=document['filename'], status='rejected')
+            db.add(item)
+        previous_scope = approval_scope(item) if item else document.get('approval_scope')
+        previous_status = item.status if item else None
+        if target == 'approved':
+            for key in ('start_date', 'end_date', 'education_record_id'):
+                setattr(item, key, scope.get(key))
+            if item.education_record_id is None:
+                item.training_year = None
+            with db.no_autoflush:
+                validate_scope(db, item, required=True)
+        next_scope = approval_scope(item) if item else document.get('approval_scope')
+        markers = {}
+        if item:
+            if previous_scope != next_scope or previous_status != target:
+                item.resolution_reported_at = None
+                item.hold_ended_recalculated_at = None
+            markers = {key: value.isoformat() if value else None
+                       for key in ('resolution_reported_at', 'hold_ended_recalculated_at')
+                       for value in [getattr(item, key)]}
+        result = submissions.update_in_transaction(connection, submission_id, lambda current: correct_decision(
+            current, decision, note=note, expected_revision=expected_revision, checks=checks, scope=next_scope,
+            actor=recorded_actor(reviewer), reason=change_reason, resolution_markers=markers,
+        ))
+        if result.get('review_revision', 0) != expected_revision and item:
+            item.status = target
+            item.approved_at = (datetime.fromisoformat(result['approved_at']).replace(tzinfo=None)
+                                if target == 'approved' else None)
+            item.decided_by = recorded_actor(reviewer)
+            db.flush()
+            recalculate_person(db, item.person_id, 1, 'postponement_decision_revised', reviewer,
+                               actor_user_id=actor_user_id)
+        db.commit()
+        return prepare_review(result)
     except Exception:
         db.rollback()
         raise

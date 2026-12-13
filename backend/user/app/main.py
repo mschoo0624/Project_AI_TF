@@ -1,11 +1,13 @@
 import asyncio
 import logging
+import os
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 # Importing the files from the other folders. 
 from user.app.database import SessionLocal, engine, init_db
+from user.app.database_setup import seed_initial_examples, startup_mode, validate_database
 from user.app.api.dashboard import router as dashboard_router
 from user.app.api.auth import router as auth_router
 from user.app.api.postponements import router as postponements_router
@@ -84,14 +86,24 @@ async def _training_reconciliation_loop() -> None:
 @app.on_event("startup")
 async def startup() -> None:
     global _training_reconciliation_task
-    init_db()
+    if startup_mode() == 'initialize':
+        repair_legacy_data = os.getenv("DB_REPAIR_LEGACY_DATA", "1")
+        if repair_legacy_data not in {"0", "1"}:
+            raise RuntimeError("DB_REPAIR_LEGACY_DATA must be 0 or 1")
+        init_db(repair_legacy_data=repair_legacy_data == "1")
+        seed_initial_examples(engine)
+    else:
+        validate_database(engine)
     await asyncio.to_thread(ensure_today)
     start_analysis_service()
     initialize_prediction_cache()
     initialize_attendance_cache()
     rag_server.start_loading()
     asyncio.create_task(asyncio.to_thread(copilot_llm.warm_up))  # 첫 LLM 질문이 느리지 않도록 미리 데운다
-    _training_reconciliation_task = asyncio.create_task(_training_reconciliation_loop())
+    if os.environ.get("DISABLE_BACKGROUND_JOBS", "").strip().lower() not in {"1", "true", "yes"}:
+        _training_reconciliation_task = asyncio.create_task(_training_reconciliation_loop())
+    else:
+        logger.info("DISABLE_BACKGROUND_JOBS set: scheduled training reconciliation is off")
 
 
 @app.on_event("shutdown")

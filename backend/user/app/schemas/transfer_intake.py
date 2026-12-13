@@ -62,6 +62,7 @@ class TransferIntakeRead(BaseModel):
 	carryovers: list[TransferCarryover] = Field(default_factory=list)
 	status: Literal["pending", "confirmed", "rejected"]
 	assigned_squad_id: int | None = None
+	assignment_reason: str | None = None
 	operational_statuses: list[OperationalStatus] = Field(default_factory=list)
 	submitted_at: datetime
 	reviewed_at: datetime | None = None

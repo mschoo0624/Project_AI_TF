@@ -41,12 +41,6 @@ def clean_text(text: str) -> str:
     return re.sub(r"[ \t]+", " ", text).strip()
 
 
-def search_text(a: Article) -> str:
-    """The text that is embedded / keyword-indexed for one article."""
-    where = " ".join(x for x in (a.chapter, a.section) if x)
-    return f"{a.display_name}\n{where}\n{clean_text(a.text)}".strip()
-
-
 def chunk_search_text(a: Article, label: str, text: str) -> str:
     """The text that is embedded / keyword-indexed for one passage (항). Keeps the article title as context."""
     where = " ".join(x for x in (a.chapter, a.section) if x)

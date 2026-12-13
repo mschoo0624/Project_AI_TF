@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from user.app.database import Base
@@ -40,6 +40,10 @@ class Person(Base):
     status: Mapped[str] = mapped_column(String(50), default="active")
     squad_id: Mapped[int | None] = mapped_column(ForeignKey("squad.id"), nullable=True)
     registration_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # 운전병 면허 등급(대형/중형/소형); 순위 2순위 정렬에만 사용한다.
+    driver_license_class: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    # Explicit marker for generated test people; 군번 format no longer identifies them.
+    is_test_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     squad: Mapped["Squad | None"] = relationship(back_populates="persons")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="person")

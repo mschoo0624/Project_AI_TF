@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import {
   DATE_LABELS, KIND_LABELS, SOURCES, messageOf, toPayload, travelPermissions, travelRequest,
 } from './travelApi'
-import type { Draft, History, Kind, PersonHit, RecordInput, Task, TaskTraining, TravelRecord } from './travelApi'
+import type { Draft, History, Kind, PersonHit, RecordInput, Task, TaskPreview, TaskTraining, TravelRecord } from './travelApi'
 
 function Modal({ title, wide = false, onClose, children }: {
   title: string; wide?: boolean; onClose: () => void; children: ReactNode
@@ -147,7 +147,18 @@ export function ConfirmDialog({ task, onClose, onDone }: { task: Task; onClose: 
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [working, setWorking] = useState(false)
+  const [preview, setPreview] = useState<TaskPreview | null>(null)
+  const [previewError, setPreviewError] = useState('')
   const cancelling = task.type === 'recheck'
+  const label = task.type === 'hold' ? '보류 전환' : task.type === 'defer' ? '연기 전환' : task.action
+
+  useEffect(() => {
+    const controller = new AbortController()
+    travelRequest<TaskPreview>('/tasks/preview', 'POST', { key: task.key, signature: task.signature }, controller.signal)
+      .then(result => { setPreview(result); setPreviewError('') })
+      .catch(reason => { if (!controller.signal.aborted) setPreviewError(messageOf(reason)) })
+    return () => controller.abort()
+  }, [task.key, task.signature])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -165,6 +176,17 @@ export function ConfirmDialog({ task, onClose, onDone }: { task: Task; onClose: 
   return <Modal title={`${task.name} · ${task.title}`} onClose={onClose}>
     <form className="trv-form" onSubmit={submit}>
       <p className="trv-reason"><span>{KIND_LABELS[task.kind]}</span>{task.reason}</p>
+      <div className="trv-squad-preview" aria-live="polite">
+        {previewError
+          ? <p className="trv-error" role="alert">분대 영향 확인 실패: {previewError}</p>
+          : !preview
+            ? <p className="trv-note">현재 분대와 해제 여부를 확인하는 중…</p>
+            : <>
+              <p className="trv-squad">{preview.squad_label ? `현재 분대: ${preview.squad_label}` : '현재 편성된 분대가 없습니다.'}</p>
+              {preview.will_release && <p className="trv-warning" role="alert">
+                확정하면 {preview.squad_label}에서 해제됩니다.{preview.release_reason && ` (${preview.release_reason})`}</p>}
+            </>}
+      </div>
       {task.trainings.length > 0
         ? <><h3>{task.type === 'release' ? '연기로 바꿀 훈련' : '대상 훈련'} {task.trainings.length}건</h3><TrainingList items={task.trainings} /></>
         : (task.type === 'hold' || task.type === 'hold_apply') && <p className="trv-note">지금 적용할 훈련은 없습니다. 이후 훈련이 부과되면 &lsquo;보류 적용&rsquo; 항목으로 알려드립니다.</p>}
@@ -175,7 +197,7 @@ export function ConfirmDialog({ task, onClose, onDone }: { task: Task; onClose: 
       {error && <p className="trv-error" role="alert">{error}</p>}
       <div className="trv-actions">
         <button type="button" className="trv-button" onClick={onClose}>닫기</button>
-        <button type="submit" className="trv-button is-primary" disabled={working}>{working ? '처리 중…' : `${task.action} 확정`}</button>
+        <button type="submit" className="trv-button is-primary" disabled={working || !!previewError}>{working ? '처리 중…' : `${label} 확정`}</button>
       </div>
     </form>
   </Modal>

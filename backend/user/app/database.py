@@ -30,9 +30,20 @@ def ensure_person_detail_columns(connection: Connection) -> None:
         "assembly_time": "VARCHAR(100)",
         "response_time": "VARCHAR(100)",
         "address": "VARCHAR(255)",
+        "driver_license_class": "VARCHAR(4)",
     }.items():
         if name not in existing:
             connection.execute(text(f"ALTER TABLE person ADD COLUMN {name} {column_type}"))
+
+
+def ensure_formation_category_columns(connection: Connection) -> None:
+    """Add squad category and saved cadre priority columns; existing rows stay NULL (미지정)."""
+    squad_columns = {column["name"] for column in inspect(connection).get_columns("squad")}
+    if "category" not in squad_columns:
+        connection.execute(text("ALTER TABLE squad ADD COLUMN category VARCHAR(16)"))
+    node_columns = {column["name"] for column in inspect(connection).get_columns("organization_node")}
+    if "cadre_priority" not in node_columns:
+        connection.execute(text("ALTER TABLE organization_node ADD COLUMN cadre_priority VARCHAR(64)"))
 
 
 def main_db_path() -> Path:
@@ -40,6 +51,23 @@ def main_db_path() -> Path:
     if engine.url.get_backend_name() != "sqlite" or not engine.url.database or engine.url.database == ":memory:":
         raise RuntimeError("Shared stores need a file-based SQLite DATABASE_URL")
     return Path(engine.url.database)
+
+
+def ensure_training_complaint_columns(connection: Connection) -> None:
+    """Add recorded complaint facts without inferring values for existing rows."""
+    additions = {
+        "training_schedule": {"location": "VARCHAR(200)"},
+        "training_notification": {
+            "delivered_at": "DATETIME", "recipient": "VARCHAR(200)",
+            "deliverer": "VARCHAR(200)",
+        },
+        "education": {"absence_reason": "TEXT"},
+    }
+    for table, columns in additions.items():
+        existing = {column["name"] for column in inspect(connection).get_columns(table)}
+        for name, column_type in columns.items():
+            if name not in existing:
+                connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}"))
 
 
 def ensure_prosecution_document_schema(bind: Engine) -> None:
@@ -103,37 +131,45 @@ def ensure_prosecution_document_schema(bind: Engine) -> None:
             connection.commit()
 
 
-def init_db() -> None:
-    """Import models and create any missing SQLite tables."""
+def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> None:
+    """Migrate the schema and policies, optionally repairing legacy business data.
+
+    Prepared databases can disable repairs to preserve personnel, assignments,
+    unit settings and hierarchy. New-column compatibility conversions still run.
+    """
     from user.app import models  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
-    ensure_prosecution_document_schema(engine)
+    bind = bind if bind is not None else engine
+    Base.metadata.create_all(bind=bind)
+    ensure_prosecution_document_schema(bind)
 
-    person_columns = {column["name"] for column in inspect(engine).get_columns("person")}
-    user_columns = {column["name"] for column in inspect(engine).get_columns("app_user")}
-    education_columns = {column["name"] for column in inspect(engine).get_columns("education")}
-    annual_status_columns = {column["name"] for column in inspect(engine).get_columns("annual_status")}
-    audit_log_columns = {column["name"] for column in inspect(engine).get_columns("audit_log")}
+    person_columns = {column["name"] for column in inspect(bind).get_columns("person")}
+    user_columns = {column["name"] for column in inspect(bind).get_columns("app_user")}
+    education_columns = {column["name"] for column in inspect(bind).get_columns("education")}
+    annual_status_columns = {column["name"] for column in inspect(bind).get_columns("annual_status")}
+    audit_log_columns = {column["name"] for column in inspect(bind).get_columns("audit_log")}
     postponement_columns = {
-        column["name"] for column in inspect(engine).get_columns("postponement")
+        column["name"] for column in inspect(bind).get_columns("postponement")
     }
-    audit_columns = {column["name"] for column in inspect(engine).get_columns("audit_log")}
-    copilot_message_columns = {column["name"] for column in inspect(engine).get_columns("copilot_message")}
+    audit_columns = {column["name"] for column in inspect(bind).get_columns("audit_log")}
+    copilot_message_columns = {column["name"] for column in inspect(bind).get_columns("copilot_message")}
     transfer_intake_columns = {
-        column["name"] for column in inspect(engine).get_columns("transfer_intake")
+        column["name"] for column in inspect(bind).get_columns("transfer_intake")
     }
     training_schedule_columns = {
-        column["name"] for column in inspect(engine).get_columns("training_schedule")
+        column["name"] for column in inspect(bind).get_columns("training_schedule")
     }
     training_batch_columns = {
-        column["name"]: column for column in inspect(engine).get_columns("training_result_batch")
+        column["name"]: column for column in inspect(bind).get_columns("training_result_batch")
     }
-    travel_columns = {column["name"] for column in inspect(engine).get_columns("travel_record")}
-    with engine.begin() as connection:
+    travel_columns = {column["name"] for column in inspect(bind).get_columns("travel_record")}
+    with bind.begin() as connection:
         ensure_person_detail_columns(connection)
-        from user.app.services.prosecution_defaults import seed_unit_settings
-        seed_unit_settings(connection)
+        ensure_formation_category_columns(connection)
+        ensure_training_complaint_columns(connection)
+        if repair_legacy_data:
+            from user.app.services.prosecution_defaults import seed_unit_settings
+            seed_unit_settings(connection)
         if "departure_date" in travel_columns:
             for column, ddl in (
                 ("kind", "VARCHAR(10) NOT NULL DEFAULT 'stay'"),
@@ -230,75 +266,8 @@ def init_db() -> None:
                 """
             )
         )
-        mixed_squad_count = connection.execute(
-            text(
-                """
-                SELECT COUNT(*) FROM (
-                    SELECT squad_id
-                    FROM person
-                    WHERE squad_id IS NOT NULL
-                    GROUP BY squad_id
-                    HAVING COUNT(DISTINCT branch || ':' || CASE
-                        WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
-                        WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
-                        WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
-                        ELSE '기타'
-                    END) > 1
-                )
-                """
-            )
-        ).scalar_one()
-        # The original regrouping was a one-time legacy normalization. Running
-        # it again after an editable hierarchy exists can assign people to
-        # obsolete numeric squad IDs, so never run it against the new tree.
-        if mixed_squad_count and connection.execute(
-            text("SELECT COUNT(*) FROM organization_node")
-        ).scalar_one() == 0:
-            connection.execute(
-                text(
-                    """
-                    WITH categorized AS (
-                        SELECT military_number, branch,
-                            CASE
-                                WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
-                                WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
-                                WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
-                                ELSE '기타'
-                            END AS category
-                        FROM person
-                        WHERE squad_id IS NOT NULL
-                    ), group_squads AS (
-                        SELECT branch, category,
-                            DENSE_RANK() OVER (ORDER BY branch, category) AS squad_id
-                        FROM categorized
-                        GROUP BY branch, category
-                    )
-                    UPDATE person
-                    SET squad_id = (
-                        SELECT group_squads.squad_id
-                        FROM categorized
-                        JOIN group_squads
-                          ON group_squads.branch = categorized.branch
-                         AND group_squads.category = categorized.category
-                        WHERE categorized.military_number = person.military_number
-                    )
-                    WHERE squad_id IS NOT NULL
-                    """
-                )
-            )
-            connection.execute(
-                text(
-                    """
-                    UPDATE assignment
-                    SET squad_id = (
-                        SELECT person.squad_id
-                        FROM person
-                        WHERE person.military_number = assignment.person_id
-                    )
-                    WHERE person_id IN (SELECT military_number FROM person WHERE squad_id IS NOT NULL)
-                    """
-                )
-            )
+        if repair_legacy_data:
+            _repair_legacy_assignments(connection)
         if "branch" not in person_columns:
             connection.execute(
                 text("ALTER TABLE person ADD COLUMN branch VARCHAR(50) NOT NULL DEFAULT '육군'")
@@ -327,6 +296,12 @@ def init_db() -> None:
             connection.execute(
                 text("ALTER TABLE person ADD COLUMN mobilization_status VARCHAR(20)")
             )
+        if "is_test_data" not in person_columns:
+            connection.execute(text("ALTER TABLE person ADD COLUMN is_test_data BOOLEAN NOT NULL DEFAULT 0"))
+            # Legacy fixtures were identified only by the TEST-0001..TEST-0120 key format.
+            connection.execute(text(
+                "UPDATE person SET is_test_data = 1 WHERE military_number GLOB 'TEST-[0-9][0-9][0-9][0-9]'"
+            ))
         if "training_year" not in education_columns:
             connection.execute(text("ALTER TABLE education ADD COLUMN training_year INTEGER"))
         if "scheduled_date" not in education_columns:
@@ -362,7 +337,8 @@ def init_db() -> None:
             connection.execute(text("ALTER TABLE audit_log ADD COLUMN after_data TEXT"))
         if "created_at" not in audit_log_columns:
             connection.execute(text("ALTER TABLE audit_log ADD COLUMN created_at DATETIME"))
-        connection.execute(text("UPDATE audit_log SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL"))
+        if repair_legacy_data:
+            connection.execute(text("UPDATE audit_log SET created_at = CURRENT_TIMESTAMP WHERE created_at IS NULL"))
         if "training_type" not in education_columns:
             connection.execute(
                 text(
@@ -412,23 +388,91 @@ def init_db() -> None:
         if "carryovers" not in transfer_intake_columns:
             connection.execute(text("ALTER TABLE transfer_intake ADD COLUMN carryovers JSON NOT NULL DEFAULT '[]'"))
         carryover_columns = {
-            column["name"] for column in inspect(engine).get_columns("training_carryover")
+            column["name"] for column in inspect(bind).get_columns("training_carryover")
         }
         if "imported_hours" not in carryover_columns:
             connection.execute(text("ALTER TABLE training_carryover ADD COLUMN imported_hours INTEGER NOT NULL DEFAULT 0"))
+        if repair_legacy_data:
+            # Fixture blanks represent unknown facts and must remain blank on restart.
+            connection.execute(text("UPDATE person SET service_year = 1 WHERE service_year IS NULL AND is_test_data = 0"))
+            connection.execute(text("UPDATE person SET position = '보충' WHERE position IS NULL AND is_test_data = 0"))
+            _ensure_squad_based_hierarchy(connection)
+
+    from user.app.database_setup import prepare_shared_tables
+    prepare_shared_tables(bind)
+
+
+def _repair_legacy_assignments(connection: Connection) -> None:
+    """Normalize mixed starter squads only before an editable hierarchy exists."""
+    mixed_squad_count = connection.execute(
+        text(
+            """
+            SELECT COUNT(*) FROM (
+                SELECT squad_id
+                FROM person
+                WHERE squad_id IS NOT NULL
+                GROUP BY squad_id
+                HAVING COUNT(DISTINCT branch || ':' || CASE
+                    WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
+                    WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
+                    WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
+                    ELSE '기타'
+                END) > 1
+            )
+            """
+        )
+    ).scalar_one()
+    # The original regrouping was a one-time legacy normalization. Running
+    # it again after an editable hierarchy exists can assign people to
+    # obsolete numeric squad IDs, so never run it against the new tree.
+    if mixed_squad_count and connection.execute(
+        text("SELECT COUNT(*) FROM organization_node")
+    ).scalar_one() == 0:
         connection.execute(
             text(
-                "UPDATE person SET service_year = 1 WHERE service_year IS NULL"
+                """
+                WITH categorized AS (
+                    SELECT military_number, branch,
+                        CASE
+                            WHEN rank IN ('이병', '일병', '상병', '병장') THEN '병사'
+                            WHEN rank IN ('하사', '중사', '상사', '원사') THEN '부사관'
+                            WHEN rank IN ('소위', '중위', '대위', '소령', '중령', '대령') THEN '장교'
+                            ELSE '기타'
+                        END AS category
+                    FROM person
+                    WHERE squad_id IS NOT NULL
+                ), group_squads AS (
+                    SELECT branch, category,
+                        DENSE_RANK() OVER (ORDER BY branch, category) AS squad_id
+                    FROM categorized
+                    GROUP BY branch, category
+                )
+                UPDATE person
+                SET squad_id = (
+                    SELECT group_squads.squad_id
+                    FROM categorized
+                    JOIN group_squads
+                      ON group_squads.branch = categorized.branch
+                     AND group_squads.category = categorized.category
+                    WHERE categorized.military_number = person.military_number
+                )
+                WHERE squad_id IS NOT NULL
+                """
             )
         )
         connection.execute(
             text(
-                "UPDATE person SET position = '보충' WHERE position IS NULL"
+                """
+                UPDATE assignment
+                SET squad_id = (
+                    SELECT person.squad_id
+                    FROM person
+                    WHERE person.military_number = assignment.person_id
+                )
+                WHERE person_id IN (SELECT military_number FROM person WHERE squad_id IS NOT NULL)
+                """
             )
         )
-        # Repair only the known example/legacy hierarchy. Existing user-created
-        # units elsewhere in the tree must not be silently deleted or moved.
-        _ensure_squad_based_hierarchy(connection)
 
 
 def _ensure_squad_based_hierarchy(connection) -> None:
@@ -496,23 +540,7 @@ def _ensure_squad_based_hierarchy(connection) -> None:
         ):
             obsolete_ids = set(range(1, 21))
 
-    if obsolete_ids:
-        from sqlalchemy import select
-        from sqlalchemy.orm import Session
-        from user.app.models.formation_designation import FormationDesignation
-        from user.app.models.person import Person
-        from user.app.services.formation_designation import restore_on_release
-
-        with Session(bind=connection, autoflush=False) as db:
-            people = list(db.scalars(
-                select(Person).join(FormationDesignation).where(Person.squad_id.in_(obsolete_ids))
-            ))
-            for person in people:
-                previous_squad = person.squad_id
-                person.squad_id = None
-                restore_on_release(db, person, previous_squad, actor_label="system: hierarchy migration")
-            db.commit()
-
+    # Formation no longer owns designation values; releasing legacy squads only unassigns.
     for squad_id in sorted(obsolete_ids):
         connection.execute(text('UPDATE person SET squad_id = NULL WHERE squad_id = :sid'), {'sid': squad_id})
         connection.execute(text('DELETE FROM assignment WHERE squad_id = :sid'), {'sid': squad_id})

@@ -18,3 +18,5 @@ class OrganizationNode(Base):
     squad_id: Mapped[int | None] = mapped_column(ForeignKey("squad.id"), nullable=True)
     # Per-squad configured capacity; parent totals are computed from descendants.
     planned_strength: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Saved per-동대 (root) default order for 부사관·장교 priority, JSON list of criteria.
+    cadre_priority: Mapped[str | None] = mapped_column(String(64), nullable=True)

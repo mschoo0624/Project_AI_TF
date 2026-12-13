@@ -22,7 +22,8 @@ from user.app.models.user import User
 from user.app.services import travel as records
 from user.app.services import travel_tasks as service
 from user.app.services import travel_rules as rules
-from user.app.services.auth import require_approver, require_scheduler, require_viewer
+from user.app.services.auth import require_authenticated_approver, require_scheduler, require_viewer
+from user.app.services.organization_labels import squad_labels
 
 router = APIRouter(prefix="/travel-records", tags=["travel"])
 
@@ -197,8 +198,16 @@ def get_overview(db: Session = Depends(get_db)) -> dict[str, object]:
     states = service.load_states(db)
     files = _attachments(db, list(states))
     views = [view for state in states.values() for view in _record_views(state, today, files)]
+    tasks = service.all_tasks(states, today)
+    # 확정하면 편성에서 해제될 수 있으므로 지금 소속 분대를 함께 보여줍니다.
+    squads = {person_id: state.person.squad_id for person_id, state in states.items()}
+    paths = squad_labels(db, squads.values(), full_path=True)
+    for task in tasks:
+        squad_id = squads.get(task["person_id"])
+        task["squad_id"] = squad_id
+        task["squad_label"] = paths.get(squad_id) if squad_id is not None else None
     return {
-        "today": today, "tasks": service.all_tasks(states, today),
+        "today": today, "tasks": tasks,
         "records": sorted(views, key=lambda item: (item["end_date"] is not None, -item["start_date"].toordinal())),
         "rules": {"hold_days": rules.HOLD_MIN_DAYS, "merge_days": rules.REENTRY_MERGE_DAYS,
                   "count_domestic": rules.COUNT_DOMESTIC_DAYS, "reboard_days": rules.SEAMAN_REBOARD_DAYS},
@@ -352,9 +361,21 @@ def delete_attachment(attachment_id: int, db: Session = Depends(get_db),
     return {"person_id": person_id}
 
 
+@router.post("/tasks/preview")
+def preview(payload: ConfirmInput, db: Session = Depends(get_db),
+            actor: User = Depends(require_authenticated_approver)) -> dict[str, object]:
+    """확정 전 확인창용: 같은 확정 경로를 실행해 편성 해제 여부만 알려주고 모두 되돌립니다."""
+    try:
+        return service.preview_confirm(db, payload.key, payload.signature, actor.username, actor.id)
+    except service.TravelConflict as error:
+        raise HTTPException(409, str(error)) from error
+    finally:
+        db.rollback()
+
+
 @router.post("/tasks/confirm")
 def confirm(payload: ConfirmInput, db: Session = Depends(get_db),
-            actor: User = Depends(require_approver)) -> dict[str, str]:
+            actor: User = Depends(require_authenticated_approver)) -> dict[str, str]:
     _run(db, lambda: service.confirm_task(db, payload.key, payload.signature, payload.note.strip(),
                                           actor.username, actor.id))
     return {"person_id": payload.key.split(":")[1]}
@@ -362,6 +383,6 @@ def confirm(payload: ConfirmInput, db: Session = Depends(get_db),
 
 @router.post("/decisions/{decision_id}/cancel")
 def cancel(decision_id: int, payload: CancelInput, db: Session = Depends(get_db),
-           actor: User = Depends(require_approver)) -> dict[str, str]:
+           actor: User = Depends(require_authenticated_approver)) -> dict[str, str]:
     _run(db, lambda: service.cancel_decision(db, decision_id, payload.note.strip(), actor.username, actor.id))
     return {"person_id": db.get(TravelDecision, decision_id).person_id}

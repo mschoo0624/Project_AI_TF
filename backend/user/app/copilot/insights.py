@@ -12,7 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from user.app.copilot.common import ToolResult, squad_label
+from user.app.copilot.common import ToolResult
+from user.app.services.organization_labels import squad_label
 from user.app.copilot.schemas import Suggestion, UiAction
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
@@ -20,7 +21,7 @@ from user.app.models.transfer_intake import TransferIntake
 from user.app.services.person_status import assignment_blockers
 from user.app.services.audit import recent_changes
 from user.app.services.data_check import find_data_issues
-from user.app.services.training import PARTIAL_HOLD
+from user.app.services.training import PARTIAL_HOLD, load_training_inputs
 from user.app.services.training_summary import current_year_hours, prosecution_reasons
 
 KST = timezone(timedelta(hours=9))
@@ -64,10 +65,11 @@ class StatusSnapshot:
 def collect_status(db: Session) -> StatusSnapshot:
 	people = list(db.scalars(select(Person)).all())
 	active = [person for person in people if person.status == "active"]
-	hours = current_year_hours(db, people)
+	inputs = load_training_inputs(db, people)
+	hours = current_year_hours(db, people, inputs=inputs)
 	targets = [number for number, item in hours.items() if item.required > 0 or item.remaining > 0]
 	short = [number for number in targets if hours[number].remaining > 0]
-	blocked = assignment_blockers(db, people)
+	blocked = assignment_blockers(db, people, inputs=inputs)
 	unassigned = [person for person in people if person.squad_id is None and person.military_number not in blocked]
 	held = [person for person in people if person.status in HELD_STATUSES or person.mobilization_status in PARTIAL_HOLD]
 	approved = db.execute(select(Postponement.type, func.count(func.distinct(Postponement.person_id)))
@@ -77,8 +79,8 @@ def collect_status(db: Session) -> StatusSnapshot:
 		approved_by_type={POSTPONEMENT_TYPES.get(kind, kind): count for kind, count in approved},
 		pending_postponements=db.scalar(select(func.count()).select_from(Postponement).where(Postponement.status == "pending")) or 0,
 		pending_transfers=db.scalar(select(func.count()).select_from(TransferIntake).where(TransferIntake.status == "pending")) or 0,
-		prosecution=prosecution_reasons(db, people, hours),
-		issues=find_data_issues(db),
+		prosecution=prosecution_reasons(db, people, inputs=inputs),
+		issues=find_data_issues(db, people=people, blocked=blocked),
 	)
 
 
@@ -147,7 +149,8 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 			_filter(f"'{args.name}' 동명이인", [person.military_number for person in people]))
 
 	person = people[0]
-	blocked = assignment_blockers(db, [person])
+	inputs = load_training_inputs(db, [person])
+	blocked = assignment_blockers(db, [person], inputs=inputs)
 	lines = [
 		f"{person.name}({person.military_number}) · {person.branch} {person.rank or '계급 미등록'} · "
 		f"{person.service_year if person.service_year is not None else '?'}년차 · {person.position or '직책 미지정'} · "
@@ -156,7 +159,7 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 		+ (f" (편성 대상 아님: {blocked[person.military_number]})" if person.military_number in blocked else ""),
 		f"동원 상태: {person.mobilization_status or '미등록'}",
 	]
-	hours = current_year_hours(db, [person]).get(person.military_number)
+	hours = current_year_hours(db, [person], inputs=inputs).get(person.military_number)
 	if hours is not None and hours.needs_review_reason:
 		lines.append("올해 교육: 훈련 부과 정보 확인 필요")
 	elif hours is not None and (hours.required > 0 or hours.remaining > 0):
@@ -164,11 +167,11 @@ def person_summary(db: Session, args: PersonSummaryArgs) -> ToolResult:
 		credit = f", 인정 {hours.credited}시간" if hours.credited else ""
 		lines.append(f"올해 교육({hours.service_year}년차): 필요 {hours.required}시간{carry} 중 {hours.completed}시간 이수"
 			+ credit + (f", {hours.remaining}시간 남음" if hours.remaining else " (완료)"))
-		reason = prosecution_reasons(db, [person], {person.military_number: hours}).get(person.military_number)
-		if reason:
-			lines.append(f"고발 검토 대상: {reason}")
 	elif hours is not None:
 		lines.append("올해 교육: 대상 아님")
+	reason = prosecution_reasons(db, [person], inputs=inputs).get(person.military_number)
+	if reason:
+		lines.append(f"고발 검토 대상: {reason}")
 	postponements = list(db.scalars(select(Postponement).where(Postponement.person_id == person.military_number)
 		.order_by(Postponement.id.desc())).all())
 	if postponements:

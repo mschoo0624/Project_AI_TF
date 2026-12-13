@@ -10,7 +10,7 @@ import { nextId } from './unitStore'
 import { useUnitSchedules, useViewedUnit } from './useUnitSchedules'
 import { useTrainingEvents } from './useTrainingEvents'
 import type { TrainingEvent } from './useTrainingEvents'
-import { readDevUser } from '../training/auth'
+import { readDevUser } from '../auth/auth'
 import type { ScheduleSource, ScheduleStatus, UnitSchedule } from './types'
 import './UnitSchedulePage.css'
 

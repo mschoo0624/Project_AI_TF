@@ -1,23 +1,18 @@
 // 부대 일정 API. 같은 동대(unit_code) 계정끼리 공유되며, 범위와 권한은 서버가 검사합니다.
-import { apiBase, authenticatedFetch } from '../training/auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
+import { HttpError, readErrorDetail } from '../../shared/http'
 import type { UnitSchedule } from './types'
 
 export type ScheduleInput = Pick<UnitSchedule, 'date' | 'title' | 'status' | 'manager' | 'tasks'>
 
-export class ScheduleApiError extends Error {
-  readonly status: number
-  constructor(message: string, status: number) {
-    super(message)
-    this.status = status
-  }
-}
+export class ScheduleApiError extends HttpError {}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await authenticatedFetch(`${apiBase()}/unit-schedules${path}`, {
     cache: 'no-store', ...init, headers: init.body ? { 'Content-Type': 'application/json' } : undefined,
   })
   if (!response.ok) {
-    const detail: unknown = (await response.json().catch(() => null))?.detail
+    const detail = await readErrorDetail(response)
     const message = response.status === 404 && detail === 'Not Found'
       ? '부대 일정 API가 없습니다. 백엔드를 다시 시작해 주세요.'
       : typeof detail === 'string' ? detail : `부대 일정 요청에 실패했습니다. (${response.status})`

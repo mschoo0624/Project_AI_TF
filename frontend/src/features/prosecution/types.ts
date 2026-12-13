@@ -14,6 +14,12 @@ export type Training = {
   scheduled_hours?: number | null
   completed_hours?: number
   confirmed_at?: string | null
+  location?: string
+  delivered_at?: string | null
+  recipient?: string
+  deliverer?: string
+  absence_reason?: string
+  postponement_approved?: boolean | null
 }
 
 export type DraftSources = {

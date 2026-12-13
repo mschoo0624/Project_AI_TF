@@ -12,7 +12,7 @@ export const operationalStatusLabel = (status: string) => OPERATIONAL_STATUS_LAB
 
 export const operationalStatusOptions = [
   '편성 가능', '편성 완료', '보류', '연기', '고발대상자', '학생예비군', '동원미지정',
-  '0년차', '비활성', '휴가 중', '국외 체류', '연차 미등록', '연차 확인 필요',
+  '0년차', '7년차 이상', '비활성', '휴가 중', '국외 체류', '연차 미등록', '연차 확인 필요',
   '직책 미등록', '동원 상태 확인 필요', '등록 상태 확인 필요', '편성 확인 필요',
   '상태 확인 필요',
 ]
@@ -29,18 +29,32 @@ export type FormationFillResult = {
   eligible_candidates: number
   excluded_candidates: number
   remaining_eligible: number
+  excluded_by_reason: Record<string, number>
+  unplaced_by_reason: Record<string, number>
 }
 
 export function automaticAssignmentSummary(result: FormationFillResult): string {
   const counts = [result.total_assigned, result.total_shortfall, result.eligible_candidates,
     result.excluded_candidates, result.remaining_eligible]
+  const validReasonCounts = (reasons: Record<string, number>) =>
+    !!reasons && typeof reasons === 'object'
+    && Object.values(reasons).every(value => Number.isInteger(value) && value >= 0)
+  const reasonCount = (reasons: Record<string, number>) =>
+    Object.values(reasons).reduce((total, value) => total + value, 0)
   if (!counts.every(value => Number.isInteger(value) && value >= 0)
-    || result.remaining_eligible + result.total_assigned !== result.eligible_candidates) {
+    || result.remaining_eligible + result.total_assigned !== result.eligible_candidates
+    || !validReasonCounts(result.excluded_by_reason)
+    || !validReasonCounts(result.unplaced_by_reason)
+    || reasonCount(result.excluded_by_reason) !== result.excluded_candidates
+    || reasonCount(result.unplaced_by_reason) !== result.remaining_eligible) {
     throw new Error('자동편성 집계 응답을 확인할 수 없습니다. 백엔드 재시작 후 다시 조회하세요.')
   }
-  const summary = `${result.total_assigned}명 새로 편성 · 남은 빈자리 ${result.total_shortfall}명 · 미편성 편성 대상 ${result.remaining_eligible}명 · 편성 제외 ${result.excluded_candidates}명`
-  return result.remaining_eligible > 0
-    ? `${summary} (남은 대상은 군별·인원 구분·직책에 맞는 빈자리가 필요합니다.)` : summary
+  const formatReasons = (reasons: Record<string, number>) => Object.entries(reasons)
+    .filter(([, count]) => count > 0)
+    .sort(([left], [right]) => left.localeCompare(right, 'ko'))
+    .map(([reason, count]) => `${reason} ${count}명`)
+    .join(', ') || '없음'
+  return `${result.total_assigned}명 새로 편성 · 빈자리 ${result.total_shortfall}개 · 미편성 대상 ${result.remaining_eligible}명 · 제외 ${result.excluded_candidates}명 · 제외 사유: ${formatReasons(result.excluded_by_reason)} · 미편성 사유: ${formatReasons(result.unplaced_by_reason)}`
 }
 
 export function confirmProsecutionReview(

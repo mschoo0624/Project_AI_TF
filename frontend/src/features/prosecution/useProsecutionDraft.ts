@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { errorMessage, jsonBody, ProsecutionHttpError, prosecutionRequest } from './api'
-import { applyManualDefaults, applySources, complaintReason, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, mergeAutomaticFields, reconcileAuthoritativeFields, sameTraining, updateDraftFields } from './draft'
+import { applyManualDefaults, applySources, complaintReason, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, manualTextDefaults, mergeAutomaticFields, reconcileAuthoritativeFields, sameTraining, suggestRepeat, updateDraftFields } from './draft'
 import type { DraftFields, DraftSources, SavedDocument, Training } from './types'
 import useProsecutionAttachments from './useProsecutionAttachments'
 
 function blankManual() {
   const parts = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date())
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value ?? ''
-  const form = { ...createBlankDraft(), date: `${part('year')}년 ${part('month')}월 ${part('day')}일` }
+  const form = { ...createBlankDraft(), ...manualTextDefaults, date: `${part('year')}년 ${part('month')}월 ${part('day')}일` }
   return { ...form, reason: complaintReason(form) }
 }
 
@@ -34,6 +34,7 @@ export default function useProsecutionDraft(revision: number) {
   const clientId = useRef('')
   const appliedInputs = useRef<{ sources: DraftSources; selected: number[] } | null>(null)
   const automaticFields = useRef<DraftFields | null>(null)
+  const automaticRecords = useRef<Training[]>([])
   const saveInFlight = useRef(false)
   const sourceKey = JSON.stringify([personId, revision, retryRevision])
   const defaultsKey = JSON.stringify([mode, form.military_number, retryRevision, previewSession, saved?.id])
@@ -44,8 +45,13 @@ export default function useProsecutionDraft(revision: number) {
   const loading = needsDefaults ? !defaultsCurrent : !saved && mode === 'linked' && Boolean(personId && !currentSource)
   const detailError = needsDefaults ? (defaultsCurrent ? defaultsResult.error : '') : !saved && mode === 'linked' ? currentSource?.error ?? '' : ''
   const generated = mode === 'manual' || Boolean(form.military_number)
-  const hasManualContent = form.date !== initialManualDate || Object.entries(form).some(([key, value]) =>
-    !isLinkedField(key, true) && key !== 'date' && !(key === 'reason' && value === complaintReason(form)) && value.trim())
+  const hasManualContent = form.date !== initialManualDate || Object.entries(form).some(([key, value]) => {
+    if (isLinkedField(key, true) || key === 'date') return false
+    if (['repeat', 'repeat_source'].includes(key) && form.repeat_source !== 'manual') return false
+    if (key === 'reason') return value !== complaintReason(form)
+    if (key in manualTextDefaults) return value !== manualTextDefaults[key as keyof typeof manualTextDefaults]
+    return Boolean(value.trim())
+  })
   const bodyDirty = saved ? !fieldsEqual(form, saved.fields) : mode === 'linked' ? generated : hasManualContent
   const dirty = bodyDirty || attachments.dirty
   const limitError = draftSizeError(form, draftRecords)
@@ -61,7 +67,7 @@ export default function useProsecutionDraft(revision: number) {
       prosecutionRequest<{ fields: DraftFields }>('/prosecution-documents/defaults?military_number=' + encodeURIComponent(form.military_number), { signal: controller.signal })
         .then(data => {
           if (controller.signal.aborted) return
-          setForm(current => saved ? { ...current, repeat: data.fields.repeat } : applyManualDefaults(current, data.fields))
+          setForm(current => saved ? { ...current, ...suggestRepeat(current, data.fields.repeat) } : applyManualDefaults(current, data.fields))
           setDefaultsResult({ key: defaultsKey, error: '' })
         })
         .catch(cause => { if (!controller.signal.aborted) setDefaultsResult({ key: defaultsKey, error: errorMessage(cause) }) })
@@ -104,8 +110,10 @@ export default function useProsecutionDraft(revision: number) {
     const records = sources.records.filter(record => selected.includes(record.id))
     const next = applySources(createBlankDraft(), sources, records)
     const previous = automaticFields.current
-    setForm(current => mergeAutomaticFields(current, previous, next))
+    const previousRecords = automaticRecords.current
+    setForm(current => mergeAutomaticFields(current, previous, next, records, previousRecords))
     automaticFields.current = next
+    automaticRecords.current = records
     setDraftRecords(records)
     if (!clientId.current) clientId.current = crypto.randomUUID()
   }, [sources, selected, personId, saved, saving])
@@ -125,6 +133,7 @@ export default function useProsecutionDraft(revision: number) {
     setSaveError(''); setNotice(''); setShowTemplate(false)
     clientId.current = ''
     automaticFields.current = null
+    automaticRecords.current = []
     appliedInputs.current = null
     setPersonId(id)
     if (id && id === personId) setRetryRevision(value => value + 1)
@@ -134,11 +143,13 @@ export default function useProsecutionDraft(revision: number) {
   const changeField = (key: string, value: string) => {
     if (saveInFlight.current || opening || isLinkedField(key, mode === 'manual')) return
     setNotice('')
-    setForm(current => updateDraftFields(current, {
-      [key]: key === 'birth_digits' ? value.replace(/\D/g, '').slice(0, 6) : value,
-      ...(key === 'military_number' && mode === 'manual' && saved && value.trim() === saved.fields.military_number.trim()
-        ? { repeat: saved.fields.repeat } : {}),
-    }))
+    setForm(current => {
+      const next = updateDraftFields(current, {
+        [key]: key === 'birth_digits' ? value.replace(/\D/g, '').slice(0, 6) : value,
+      }, draftRecords)
+      return key === 'military_number' && mode === 'manual' && saved && value.trim() === saved.fields.military_number.trim()
+        ? { ...next, ...suggestRepeat(next, saved.fields.repeat) } : next
+    })
   }
   const toggleTraining = (id: number, checked: boolean) => {
     setNotice(''); setSaveError('')

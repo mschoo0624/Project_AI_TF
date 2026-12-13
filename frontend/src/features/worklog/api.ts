@@ -1,4 +1,5 @@
-import { apiBase, authenticatedFetch } from '../training/auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
+import { HttpError, readErrorDetail } from '../../shared/http'
 
 export type WorkLogPerson = { military_number?: string; name?: string; branch?: string; rank?: string; unit?: string }
 export type WorkLogEvent = {
@@ -6,35 +7,49 @@ export type WorkLogEvent = {
   people: WorkLogPerson[]; details: Record<string, unknown>
 }
 export type WorkLogRevision = { revision: number; confirmed_at: string; confirmed_by: string; event_count: number; last_event_id: number }
+export type WorkLogSectionKey = 'resource_status' | 'resource_changes' | 'unavailable' | 'training' | 'references'
+export type WorkLogRow = { id: string; item: string; content: string }
+export type WorkLogDigital = { schema_version: 1; sections: { key: WorkLogSectionKey; title: string; rows: WorkLogRow[] }[] }
 export type WorkLogSummary = {
   date: string; event_count: number; revision: number; last_event_id: number
   has_unconfirmed_changes: boolean; confirmed_at: string | null
+  status: 'draft' | 'approved'; version: number
+  approved_revision: number | null; approved_at: string | null; approved_by: string | null
 }
 export type WorkLogDetail = {
   date: string; events: WorkLogEvent[]; notes: string; revisions: WorkLogRevision[]
   last_event_id: number; has_unconfirmed_changes: boolean
+  digital: WorkLogDigital; version: number; status: 'draft' | 'approved'
+  approved_revision: number | null; approved_at: string | null; approved_by: string | null
+  population_captured_at: string | null
+  permissions: { can_edit: boolean; can_approve: boolean }
+}
+export type WorkLogSnapshot = {
+  date: string; notes: string; events: WorkLogEvent[]; digital: WorkLogDigital | null
+  revision: number; confirmed_at: string; confirmed_by: string
+  population_captured_at?: string | null
+  status: 'draft' | 'approved'; approved_at: string | null; approved_by: string | null
 }
 
-export class WorkLogError extends Error {
-  readonly status: number
-  constructor(message: string, status: number) { super(message); this.status = status }
+export class WorkLogError extends HttpError {}
+
+async function workLogResponse(path: string, init: RequestInit, fallback: string): Promise<Response> {
+  const response = await authenticatedFetch(`${apiBase()}/worklogs${path}`, init)
+  if (!response.ok) {
+    const detail = await readErrorDetail(response)
+    throw new WorkLogError(typeof detail === 'string' ? detail : `${fallback} (${response.status})`, response.status)
+  }
+  return response
 }
 
 export async function workLogRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await authenticatedFetch(`${apiBase()}/worklogs${path}`, init)
-  if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    throw new WorkLogError(typeof body?.detail === 'string' ? body.detail : `업무일지를 불러오지 못했습니다. (${response.status})`, response.status)
-  }
+  const response = await workLogResponse(path, init, '업무일지를 불러오지 못했습니다.')
   return response.json() as Promise<T>
 }
 
 export async function workLogPdf(path: string, signal: AbortSignal, init: RequestInit = {}): Promise<Blob> {
-  const response = await authenticatedFetch(`${apiBase()}/worklogs${path}`, { ...init, signal })
-  if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    throw new WorkLogError(typeof body?.detail === 'string' ? body.detail : `PDF를 불러오지 못했습니다. (${response.status})`, response.status)
-  }
+  const response = await workLogResponse(path, { ...init, signal }, 'PDF를 불러오지 못했습니다.')
+  if (!response.headers.get('Content-Type')?.toLowerCase().includes('application/pdf')) throw new WorkLogError('서버가 PDF를 반환하지 않았습니다.', 502)
   return response.blob()
 }
 
@@ -44,9 +59,11 @@ export const categoryNames: Record<string, string> = {
 }
 export const errorText = (error: unknown) => error instanceof Error ? error.message : '업무일지 처리에 실패했습니다.'
 export const displayDate = (date: string) => date.replaceAll('-', '.')
-export const displayTime = (value: string) => new Intl.DateTimeFormat('ko-KR', {
+const timeFormatter = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit',
-}).format(new Date(value))
-export const displayTimestamp = (value: string) => new Intl.DateTimeFormat('ko-KR', {
+})
+const timestampFormatter = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit', hour12: false, hour: '2-digit', minute: '2-digit',
-}).format(new Date(value))
+})
+export const displayTime = (value: string) => timeFormatter.format(new Date(value))
+export const displayTimestamp = (value: string) => timestampFormatter.format(new Date(value))

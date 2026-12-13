@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -43,6 +44,8 @@ from user.app.services.training import (
     training_plan,
     training_record_required_hours,
 )
+
+logger = logging.getLogger(__name__)
 
 YEAR_END_MONTH = int(os.getenv("TRAINING_OBLIGATION_YEAR_END_MONTH", "12"))
 YEAR_END_DAY = int(os.getenv("TRAINING_OBLIGATION_YEAR_END_DAY", "31"))
@@ -227,6 +230,10 @@ def _hold_is_eligible(postponement: Postponement) -> bool:
     # 출입국 직권 보류는 담당자가 요건을 확인해 확정한 것이라 사유 문구·기간으로 다시 판정하지 않습니다.
     if postponement.category == "travel.hold":
         return True
+    # 문서 검토로 승인한 보류의 적용 기간은 증명된 사유 전체 기간보다 짧을 수 있습니다.
+    # 접수일 이후의 적용 기간만으로 담당자가 확정한 보류를 연기로 바꾸지 않습니다.
+    if postponement.status == "approved" and postponement.classifier_submission_id:
+        return True
     duration = 0
     if postponement.start_date and postponement.end_date:
         duration = (postponement.end_date - postponement.start_date).days + 1
@@ -310,10 +317,15 @@ def _rounds_for_person(
     }
     ordered = sorted(records, key=lambda row: (row.education_year, row.training_year or 0, row.id))
     for record in ordered:
+        if record.source_kind == "estimated":
+            continue
         training_type = _training_type_key(record.training_type)
         is_approved_deferral = (
             record.id in approved_deferrals
             or bool(_approved_for_record(postponements, record, "delay"))
+        )
+        is_approved_excusal = is_approved_deferral or bool(
+            _approved_for_record(postponements, record, "hold")
         )
         if (
             training_type == "동원훈련Ⅰ형"
@@ -328,10 +340,10 @@ def _rounds_for_person(
         if policy is None:
             continue
         confirmed = bool(record.confirmed_by)
-        advances_round = bool(policy["advances_round"]) and confirmed
-        advances_round = advances_round or is_approved_deferral
+        advances_round = bool(policy["advances_round"]) and confirmed and not is_approved_excusal
         if (
             EARLY_DISMISSAL_ADVANCES_ROUND
+            and not is_approved_excusal
             and training_type == "동원훈련Ⅱ형"
             and record.attendance_status == "조기퇴소"
         ):
@@ -357,7 +369,7 @@ def _rounds_for_person(
         if advances_round:
             advances[round_key] = min(3, max(advances.get(round_key, 1), record.training_round + 1))
         else:
-            advances.setdefault(round_key, max(1, record.training_round))
+            advances[round_key] = max(advances.get(round_key, 1), record.training_round)
     return advances
 
 
@@ -371,6 +383,7 @@ def recalculate_person(
     actor_user_id: int | None = None,
     *,
     preserve_history: bool = False,
+    reconcile_assignments: bool = True,
 ) -> dict[str, object]:
     """Rebuild one person's derived training state; caller commits the transaction.
 
@@ -386,7 +399,7 @@ def recalculate_person(
     current_year = max(0, current_year)
     base_date = _base_date(person)
     if base_date is not None and person.service_year != current_year:
-        person.service_year = current_year
+        raise ValueError("연차가 변경되었습니다. 전투편성 연차 변경 검토 후 재계산하세요.")
     policies = _status_policy_map(db)
     records = list(db.scalars(
         select(Education).where(Education.person_id == person_id)
@@ -508,9 +521,11 @@ def recalculate_person(
         )
         for training_type in sorted(type_keys):
             target = targets.get(training_type, 0)
-            current_records = records_by_year_type.get((service_year, training_type), [])
+            current_records = [
+                record for record in records_by_year_type.get((service_year, training_type), [])
+                if record.source_kind != "estimated"
+            ]
             actual_counted = 0
-            estimated_counted = 0
             credited = 0
             current_deferred_type = None
             for record in current_records:
@@ -519,10 +534,7 @@ def recalculate_person(
                     review_reason = "unknown_attendance_status"
                     continue
                 if policy["counts_hours"]:
-                    if record.source_kind == "estimated":
-                        estimated_counted += record.training_hours
-                    else:
-                        actual_counted += record.training_hours
+                    actual_counted += record.training_hours
                 approved_holds = _approved_for_record(postponements, record, "hold")
                 if approved_holds:
                     hold_credit = sum(
@@ -549,13 +561,9 @@ def recalculate_person(
             owed_list.sort(key=lambda debt: (debt.origin_year, debt.origin_round))
             current_hours_needed = max(0, target - credited)
             actual_allocated = 0
-            estimated_allocated = 0
             for record, hours in available_by_record:
                 if preserve_history:
-                    if record.source_kind == "estimated":
-                        estimated_allocated += historical_allocations.get(record.id, 0)
-                    else:
-                        actual_allocated += historical_allocations.get(record.id, 0)
+                    actual_allocated += historical_allocations.get(record.id, 0)
                     continue
                 current_hours = min(hours, current_hours_needed)
                 current_hours_needed -= current_hours
@@ -566,16 +574,12 @@ def recalculate_person(
                     amount = min(debt.remaining_hours, remaining_hours)
                     debt.remaining_hours -= amount
                     remaining_hours -= amount
-                    if record.source_kind == "estimated":
-                        estimated_allocated += amount
-                    else:
-                        actual_allocated += amount
+                    actual_allocated += amount
                     allocations.append(_Allocation(
                         (debt.origin_year, debt.training_type, debt.origin_round), record.id, amount
                     ))
-            estimated_to_current = max(0, estimated_counted - estimated_allocated)
             actual_to_current = max(0, actual_counted - actual_allocated)
-            unmet = max(target - actual_to_current - estimated_to_current - credited, 0)
+            unmet = max(target - actual_to_current - credited, 0)
             calendar_year = obligation_calendar_year(service_year, base_date, current_year, today)
             closed = obligation_year_is_closed(service_year, base_date, current_year, today)
             carry_status = "none"
@@ -745,13 +749,13 @@ def recalculate_person(
         if service_year == current_year
     }
     for debt in debt_by_key.values():
-        if debt.remaining_hours > 0 and debt.current_round >= 3:
+        if debt.remaining_hours > 0 and debt.current_round >= 2:
             current_year_rounds[debt.training_type] = max(
                 current_year_rounds.get(debt.training_type, 1), debt.current_round
             )
     if preserve_history:
         for debt in existing_carryovers.values():
-            if debt.remaining_hours > 0 and debt.current_round >= 3:
+            if debt.remaining_hours > 0 and debt.current_round >= 2:
                 current_year_rounds[debt.training_type] = max(
                     current_year_rounds.get(debt.training_type, 1), debt.current_round
                 )
@@ -784,9 +788,10 @@ def recalculate_person(
         after_data=json.dumps(after, ensure_ascii=False, sort_keys=True),
         created_at=now,
     ))
-    from user.app.services.assignment import reconcile_assignment_eligibility
-    reconcile_assignment_eligibility(db, [person], actor_user_id=actor_user_id,
-                                    actor_label=actor_label, today=today)
+    if reconcile_assignments:
+        from user.app.services.assignment import reconcile_assignment_eligibility
+        reconcile_assignment_eligibility(db, [person], actor_user_id=actor_user_id,
+                                        actor_label=actor_label, today=today, defer_year_changes=True)
     return {
         "person_id": person_id,
         "from_year": max(1, from_year),
@@ -1044,12 +1049,19 @@ def recalculate_ended_holds(db: Session, today: date | None = None) -> int:
     by_person: dict[str, list[Postponement]] = {}
     for row in rows:
         by_person.setdefault(row.person_id, []).append(row)
+    processed = 0
     for person_id, person_rows in by_person.items():
+        person = db.get(Person, person_id)
+        base_date = _base_date(person) if person is not None else None
+        if person is not None and base_date is not None and person.service_year != service_year_for_date(base_date, today):
+            logger.warning("Hold expiration recalculation awaits year review for %s", person_id)
+            continue
         recalculate_person(db, person_id, 1, "hold_ended", "system: hold expiration", today)
         for row in person_rows:
             row.hold_ended_recalculated_at = now
+            processed += 1
     db.flush()
-    return len(rows)
+    return processed
 
 
 def reconcile_scheduled_training(db: Session, today: date | None = None) -> None:
@@ -1058,12 +1070,6 @@ def reconcile_scheduled_training(db: Session, today: date | None = None) -> None
     from user.app.services.training import reconcile_all_due_training_absences
 
     today = today or _today_korea()
-    run_jan1_rollover(db, today)
-    for person in db.scalars(select(Person)):
-        base_date = _base_date(person)
-        if base_date is not None and person.service_year != service_year_for_date(base_date, today):
-            recalculate_person(db, person.military_number, max(1, person.service_year or 0),
-                               "rollover", "system: dated service year reconciliation", today)
     reconcile_all_due_training_absences(db, today)
     recalculate_ended_holds(db, today)
-    reconcile_assignment_eligibility(db, today=today)
+    reconcile_assignment_eligibility(db, today=today, defer_year_changes=True)

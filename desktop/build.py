@@ -1,84 +1,50 @@
 """Build a Windows demo folder. Source databases are opened read-only and backed up."""
 from pathlib import Path
 from datetime import datetime
-from contextlib import closing
+import argparse
 import json
 import os
 import shutil
-import sqlite3
 import subprocess
 import sys
-from urllib.parse import quote
 from PIL import Image, ImageOps
 
-ROOT = Path(__file__).resolve().parents[1]
-DESKTOP = ROOT / 'desktop'
+from offline_assets import check_assets, offline_environment
+
+from build_environment import ROOT, DESKTOP, check_npm_dependencies
+from build_resources import (copy_backend_files, copy_pdf_templates, copy_rule_pdfs,
+                             copy_seed_attachments, referenced_public_files, snapshot,
+                             DATABASE_PROFILES, selected_database, prepare_databases,
+                             validate_seed_attachments)
 
 
 def run(args, cwd):
     subprocess.run([str(x) for x in args], cwd=cwd, check=True,
-                   env={**os.environ, 'PYTHONUTF8': '1',
+                   env={**os.environ, **offline_environment(),
                         'VITE_API_BASE_URL': '/api', 'VITE_CLASSIFIER_API_BASE_URL': '/classifier-api',
                         'VITE_RAG_API_BASE_URL': '/rag-api'})
 
 
-def snapshot(source, destination):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as src:
-        with closing(sqlite3.connect(destination)) as dst:
-            src.backup(dst)
-            if dst.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-                raise RuntimeError(f'Invalid database: {source}')
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--db-profile', choices=DATABASE_PROFILES, action='append',
+                        help='Initial database to package (default: debug). Select exactly one.')
+    args = parser.parse_args(argv)
+    if args.db_profile and len(args.db_profile) != 1:
+        parser.error('--db-profile may be supplied only once')
+    args.db_profile = args.db_profile[0] if args.db_profile else 'debug'
+    return args
 
 
-def referenced_public_files(public, built):
-    """Inspect emitted assets, not unused source files. Dynamic URLs need an explicit list."""
-    text = '\n'.join(p.read_text(encoding='utf-8') for p in built.rglob('*')
-                     if p.suffix in {'.html', '.js', '.css', '.json', '.svg'})
-    manifest = json.loads((DESKTOP / 'public-assets.json').read_text(encoding='utf-8'))
-    selected = set(manifest['include'])
-    for file in public.rglob('*'):
-        if not file.is_file():
-            continue
-        relative = file.relative_to(public).as_posix()
-        if any(value in text for value in ('/' + relative, '/' + quote(relative),
-                                          json.dumps('/' + relative, ensure_ascii=True)[1:-1])):
-            selected.add(relative)
-    for relative in selected:
-        file = (public / relative).resolve()
-        if not file.is_relative_to(public.resolve()) or not file.is_file():
-            raise RuntimeError(f'Invalid public asset: {relative}')
-        target = built / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(file, target)
-    return sorted(selected)
-
-
-def copy_worklog_template(target):
-    source = ROOT / 'frontend/public/pdfs/양식/일일 업무일지 양식.pdf'
-    destination = target / 'user/app/worklog/templates/daily.pdf'
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-
-
-def copy_prosecution_template(target):
-    source = ROOT / 'frontend/src/assets/[별지 6] 예비군법 위반자 고발장(예비군 조직·편성과 운영에 관한 훈령).pdf'
-    destination = target / 'user/app/services/templates/prosecution.pdf'
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-
-
-def copy_formation_card_template(target):
-    source = ROOT / 'frontend/src/assets/[별지 제8호서식] 예비군 편성카드(예비군법 시행규칙).pdf'
-    destination = target / 'user/app/formation_card/templates/formation-card.pdf'
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-
-
-def main():
+def main(argv=None):
+    args = parse_args(argv)
     if sys.platform != 'win32':
         raise SystemExit('This build targets the existing Windows development PC.')
     backend = ROOT / 'backend'
+    source_db = selected_database(backend, args.db_profile)
+    check_npm_dependencies(ROOT)
+    # Never download during a build, including when the legal index needs regeneration.
+    os.environ['RAG_EMBEDDING_MODEL'] = check_assets()
     # Fail before packaging if legal data cannot be generated. Unchanged vectors are reused.
     run([sys.executable, '-m', 'scripts.preprocess'], backend / 'RAG')
     run([sys.executable, '-m', 'scripts.build_index', '--if-needed'], backend / 'RAG')
@@ -102,66 +68,23 @@ def main():
     run(['npm.cmd', 'run', 'build', '--', '--mode', 'desktop', '--outDir', resources / 'frontend'], ROOT / 'frontend')
     public = ROOT / 'frontend/public'
     included = referenced_public_files(public, resources / 'frontend')
-    excluded = [p.relative_to(public).as_posix() for p in public.rglob('*') if p.is_file() and p.relative_to(public).as_posix() not in included]
+    included_set = set(included)
+    excluded = [p.relative_to(public).as_posix() for p in public.rglob('*') if p.is_file() and p.relative_to(public).as_posix() not in included_set]
     target = resources / 'backend'
-    copy_worklog_template(target)
-    copy_prosecution_template(target)
-    copy_formation_card_template(target)
-    # Package allowlist: no legacy agent, evaluation runs, source DBs, venvs or caches.
-    patterns = {
-        'user': ['**/*.py'],
-        'classifier_agent': ['*.py', 'specifications/*.json'],
-        'prediction_agent': ['*.py', 'data/*.csv', 'data/*.jsonl', 'dataset/*.csv'],
-        'RAG': ['legalrag/*.py', 'ui/**/*', 'data/raw/*',
-                'data/processed/laws.jsonl', 'data/index/embeddings.npy', 'data/index/index_info.json'],
-    }
-    for folder, globs in patterns.items():
-        for pattern in globs:
-            for source in (backend / folder).glob(pattern):
-                if source.is_file() and '__pycache__' not in source.parts:
-                    dest = target / source.relative_to(backend)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, dest)
-    # PDF provisions are referenced by the rule catalog, not by the frontend bundle.
-    spec = backend / 'classifier_agent/specifications'
-    rules = json.loads((spec / 'verification_rules.json').read_text(encoding='utf-8'))
-    def paths(value):
-        if isinstance(value, dict):
-            for k, v in value.items():
-                if k == 'path' and isinstance(v, str) and v.endswith('.pdf'):
-                    yield v
-                else:
-                    yield from paths(v)
-        elif isinstance(value, list):
-            for v in value:
-                yield from paths(v)
-    for name in set(paths(rules)):
-        source = (spec / name).resolve()
-        if not source.is_relative_to(backend):
-            raise RuntimeError(f'Rule PDF outside backend: {name}')
-        dest = target / source.relative_to(backend)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, dest)
+    copy_pdf_templates(target)
+    copy_backend_files(backend, target)
+    copy_rule_pdfs(backend, target)
     seed = resources / 'seed'
-    snapshot(backend / 'project_ai_tf.db', seed / 'business.sqlite3')
-    classifier = backend / 'classifier_agent/data'
-    (seed / 'classifier').mkdir(parents=True)
-    # Submission rows live in the business DB; only their original PDFs are separate files.
-    with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
-        has_submissions = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='submissions'").fetchone()
-        identifiers = [row[0] for row in db.execute('SELECT id FROM submissions')] if has_submissions else []
-    for identifier in identifiers:
-        if Path(identifier).name != identifier:
-            raise RuntimeError('Unsafe submission ID')
-        pdf = classifier / (identifier + '.pdf')
-        if not pdf.exists():
-            raise RuntimeError(f'Submission original PDF missing: {identifier}')
-        shutil.copy2(pdf, seed / 'classifier' / pdf.name)
+    snapshot(source_db, seed / 'business.sqlite3')
+    prepare_databases(backend, seed, resources / 'templates/worklogs.sqlite3', profile=args.db_profile)
+    copy_seed_attachments(backend, seed)
+    validate_seed_attachments(seed)
     config = {'python': str(backend / '.venv/Scripts/python.exe'), 'ollama': shutil.which('ollama'),
               'classifierModel': 'qwen3:4b-instruct', 'chatModel': 'qwen2.5:7b'}
     local = DESKTOP / 'runtime.local.json'
     if local.exists():
         config.update(json.loads(local.read_text(encoding='utf-8')))
+    config['databaseProfile'] = args.db_profile
     config['embeddingModel'] = json.loads((backend / 'RAG/data/index/index_info.json').read_text(encoding='utf-8'))['embedding_model']
     if not config['ollama'] or not Path(config['python']).is_file():
         raise RuntimeError('Python/Ollama not installed; set desktop/runtime.local.json')
@@ -172,7 +95,10 @@ def main():
     for name in ('processed/laws.jsonl', 'index/embeddings.npy', 'index/index_info.json'):
         if not (target / 'RAG/data' / name).exists():
             raise RuntimeError(f'RAG data missing: resources/backend/RAG/data/{name}')
-    manifest = {'builtAt': stamp, 'initialState': 'snapshot of the business database (includes classifier submissions)',
+    manifest = {'builtAt': stamp, 'offlineBuild': True,
+                'databaseProfile': args.db_profile, 'databaseSource': source_db.relative_to(ROOT).as_posix(),
+                'databaseStartupMode': 'validate',
+                'initialState': 'prepared business database snapshot (includes classifier submissions)',
                 'includedPublicFiles': included, 'excludedPublicFiles': excluded, 'warnings': warnings}
     (resources / 'build-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     out = ROOT / 'dist-desktop' / stamp
