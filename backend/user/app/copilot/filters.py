@@ -14,12 +14,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from user.app.copilot.common import TRANSFER_REGISTRATION, Branch, Category, Rank, josa, squad_label
+from user.app.copilot.common import TRANSFER_REGISTRATION, Branch, Category, Rank, josa
+from user.app.services.organization_labels import squad_label
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.services.person_status import assignment_blockers
 from user.app.services.person_search import PersonSearch, search_people, squad_ids_for_platoon
 from user.app.services.training_summary import YearHours, current_year_hours, prosecution_reasons
+from user.app.services.training import load_training_inputs
 
 Training = Literal["shortfall", "prosecution"]
 
@@ -75,13 +77,15 @@ class Resolved:
 
 def squad_scope(db: Session, platoon: str | None, squad: str) -> tuple[list[int], str] | str:
 	nodes = list(db.scalars(select(OrganizationNode).where(OrganizationNode.kind == "squad", OrganizationNode.name == squad)).all())
-	parents = {node.id: db.get(OrganizationNode, node.parent_id) if node.parent_id else None for node in nodes}
+	parent_ids = {node.parent_id for node in nodes if node.parent_id is not None}
+	parents = {parent.id: parent for parent in db.scalars(select(OrganizationNode).where(
+		OrganizationNode.id.in_(parent_ids)))} if parent_ids else {}
 	if platoon:
-		nodes = [node for node in nodes if parents[node.id] is not None and parents[node.id].name == platoon]
+		nodes = [node for node in nodes if node.parent_id in parents and parents[node.parent_id].name == platoon]
 	if not nodes:
 		return f"'{' '.join(part for part in (platoon, squad) if part)}'을 편제에서 찾지 못했어요."
 	if len(nodes) > 1:
-		where = ", ".join(parents[node.id].name for node in nodes[:6] if parents[node.id] is not None)
+		where = ", ".join(parents[node.parent_id].name for node in nodes[:6] if node.parent_id in parents)
 		return (f"{squad}{josa(squad, '은', '는')} 여러 소대에 있어요({where} …). "
 			f"어느 소대인지 함께 말씀해 주세요. 예: \"1소대 {squad} …\"")
 	return [node.squad_id for node in nodes if node.squad_id is not None], squad_label(db, nodes[0].squad_id)
@@ -118,18 +122,19 @@ def resolve_people(db: Session, condition: PersonFilter) -> Resolved:
 		people = [person for person in people if person.squad_id in squad_ids]
 	if condition.service_year is not None:
 		people = [person for person in people if person.service_year == condition.service_year]
+	inputs = load_training_inputs(db, people) if condition.not_assignable or condition.training else None
 	if condition.not_assignable:
-		blocked = assignment_blockers(db, people)
+		blocked = assignment_blockers(db, people, inputs=inputs)
 		people = [person for person in people if person.military_number in blocked]
 
 	result = Resolved(people=people, notes=notes, applied=condition)
 	if condition.training:
-		result.hours = current_year_hours(db, people)
+		result.hours = current_year_hours(db, people, inputs=inputs)
 		if condition.training == "shortfall":
 			result.people = sorted((person for person in people
 				if person.military_number in result.hours and result.hours[person.military_number].remaining > 0),
 				key=lambda person: -result.hours[person.military_number].remaining)
 		else:
-			result.reasons = prosecution_reasons(db, people, result.hours)
+			result.reasons = prosecution_reasons(db, people, inputs=inputs)
 			result.people = [person for person in people if person.military_number in result.reasons]
 	return result

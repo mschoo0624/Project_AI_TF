@@ -14,18 +14,8 @@ _configured_data_dir = os.getenv("RESERVE_FORCES_DATA_DIR")
 if _configured_data_dir:
     BASE = Path(_configured_data_dir).expanduser()
 else:
-    _data_dirs = (Path("/mnt/user-data/outputs"), PROJECT_DIR / "dataset", PROJECT_DIR / "data")
+    _data_dirs = (PROJECT_DIR / "dataset", PROJECT_DIR / "data")
     BASE = next((path for path in _data_dirs if path.is_dir()), _data_dirs[-1])
-
-
-def csv_path(filename: str) -> Path:
-    path = BASE / filename
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"데이터셋을 찾을 수 없습니다: {path}\n"
-            "CSV 파일을 dataset/ 폴더에 넣거나 RESERVE_FORCES_DATA_DIR 환경변수로 데이터셋 폴더를 지정하세요."
-        )
-    return path
 
 
 np.random.seed(42)
@@ -67,9 +57,9 @@ if "성별" not in pop.columns:
 
 
 def _weighted_bin_sum(df, value_col):
-    """20-24/25-29/30-34세 인구(또는 순이동)를 23-30세 근사 가중치로 합산."""
+    """Configured age-bin population or migration totals by region and year."""
     sub = df[df["연령별"].isin(AGE_BIN_WEIGHT.keys())].copy()
-    sub["가중값"] = sub.apply(lambda r: r[value_col] * AGE_BIN_WEIGHT[r["연령별"]], axis=1) 
+    sub["가중값"] = sub[value_col] * sub["연령별"].map(AGE_BIN_WEIGHT)
     return sub.groupby(["지역", "연도"])["가중값"].sum(min_count=1)
 
 
@@ -113,15 +103,6 @@ def init_params():
     return {"Wc": np.random.randn(KERNEL * len(CHANNELS), FILTERS) * 0.3, "bc": np.zeros(FILTERS),
             "W1": np.random.randn(out_len * FILTERS, HID) * 0.3, "b1": np.zeros(HID),
             "W2": np.random.randn(HID, 1) * 0.3, "b2": np.zeros(1)}
-
-def flatten_params(p):
-    return np.concatenate([p[k].flatten() for k in ["Wc", "bc", "W1", "b1", "W2", "b2"]])
-
-def unflatten_params(flat, shapes):
-    p, i = {}, 0
-    for k, shp in shapes.items():
-        n = int(np.prod(shp)); p[k] = flat[i:i + n].reshape(shp); i += n
-    return p
 
 def train_cnn(X, y, iters=250, lr=0.08, seed=42):
     """Train the small CNN with analytic backpropagation + Adam.

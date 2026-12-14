@@ -25,11 +25,14 @@ from user.app.copilot import work_log
 from user.app.services import prosecution_documents
 from user.app.copilot.approvals import TYPE_NAMES, PendingPostponementsArgs, pending_items
 from user.app.copilot.changes import ChangeKind, Period, changed_people, clock, label_for
-from user.app.copilot.common import ToolResult, josa, squad_label
+from user.app.copilot.common import ToolResult, josa
+from user.app.services.organization_labels import squad_labels
 from user.app.copilot.filters import PersonFilter, resolve_people
 from user.app.copilot.insights import KST, collect_status
 from user.app.copilot.schemas import Download
 from user.app.models.person import Person
+from user.app.models.user import User
+from user.app.services.prosecution_defaults import require_document_actor
 from user.app.services.assignment import personnel_category
 from user.app.services.person_status import operational_status_labels, operational_statuses
 
@@ -97,11 +100,6 @@ def lookup(token: str) -> tuple[str, bytes, int] | None:
 		return found[0], found[1], found[3]
 
 
-def fetch(token: str) -> tuple[str, bytes] | None:
-	found = lookup(token)
-	return (found[0], found[1]) if found else None
-
-
 def content_disposition(filename: str) -> str:
 	return f"attachment; filename=\"export.csv\"; filename*=UTF-8''{quote(filename)}"
 
@@ -154,7 +152,7 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 		return ToolResult(f"{label}{len(people)}명은 한 번에 내보내기엔 많아요. 조건을 좁혀 주세요.", conditions=chips)
 
 	people.sort(key=lambda person: person.military_number)
-	squads: dict[int, str] = {}
+	squads = squad_labels(db, (person.squad_id for person in people))
 	headers = ["군번", "이름", "군별", "계급", "구분", "연차", "직책", "소속", "동원 상태", "상태"]
 	statuses = operational_statuses(db, people)
 	extra: list[str] = []
@@ -164,8 +162,6 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 		extra = ["고발 검토 사유"]
 	rows: list[list[object]] = []
 	for person in people:
-		if person.squad_id is not None and person.squad_id not in squads:
-			squads[person.squad_id] = squad_label(db, person.squad_id)
 		row: list[object] = [
 			person.military_number, person.name, person.branch, person.rank, personnel_category(person.rank),
 			person.service_year, person.position, squads.get(person.squad_id, "미편성") if person.squad_id is not None else "미편성",
@@ -243,19 +239,20 @@ def _work_log(db: Session, args: ExportArgs) -> ToolResult:
 	return _done(f"{period} 처리한 업무", ["업무", "건수", "마지막 처리", "처리한 사람"], rows, [period, "처리한 업무"])
 
 
-def _prosecution_documents(db: Session) -> ToolResult:
+def _prosecution_documents(db: Session, actor: User | None) -> ToolResult:
 	"""저장된 고발장 현황. 고발장 본문(범죄사실·주민번호 앞자리 등)은 담지 않고 목록 정보만 넣는다."""
-	items = prosecution_documents.list_documents(db)
+	actor = require_document_actor(actor)
+	items = prosecution_documents.list_documents(db, unit_code=actor.unit_code)
 	if not items:
 		return ToolResult("저장된 고발장이 없어서 파일을 만들지 않았어요.", conditions=["고발장"])
-	rows = [[item["person_id"], item["name"], item["document_number"], item["version"], item["created_at"][:10], item["updated_at"][:10]]
+	rows = [[item["military_number"], item["name"], item["document_number"], item["version"], item["created_at"][:10], item["updated_at"][:10]]
 		for item in items]
 	return _done("저장된 고발장 현황", ["군번", "이름", "문서번호", "저장 횟수", "만든 날", "수정한 날"], rows, ["고발장", "저장됨"])
 
 
-def export_list(db: Session, args: ExportArgs) -> ToolResult:
+def export_list(db: Session, args: ExportArgs, *, actor: User | None = None) -> ToolResult:
 	if args.subject == "prosecution_documents":
-		return _prosecution_documents(db)
+		return _prosecution_documents(db, actor)
 	if args.subject == "work_log":
 		return _work_log(db, args)
 	if args.subject == "status":

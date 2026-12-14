@@ -30,12 +30,13 @@ def load_attendance_log() -> list[dict[str, Any]]:
 
 def round_average_rates(log: list[dict[str, Any]]) -> dict[str, float]:
     """Average attended/final rate per round type (e.g. "1차"), across all logged years."""
-    totals: dict[str, list[float]] = {}
+    totals: dict[str, tuple[float, int]] = {}
     for entry in log:
         round_id = entry["session"].split("-", 1)[1]
         rate = entry["attended_count"] / entry["final_count"]
-        totals.setdefault(round_id, []).append(rate)
-    return {round_id: sum(rates) / len(rates) for round_id, rates in totals.items()}
+        total, count = totals.get(round_id, (0.0, 0))
+        totals[round_id] = total + rate, count + 1
+    return {round_id: total / count for round_id, (total, count) in totals.items()}
 
 
 def generate_attendance_forecast() -> dict[str, Any]:

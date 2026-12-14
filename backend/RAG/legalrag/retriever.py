@@ -15,8 +15,11 @@ search(question) does:
 from __future__ import annotations
 
 import datetime as dt
+from heapq import nlargest
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from functools import lru_cache
+from types import MappingProxyType
+from typing import Dict, List, Mapping, NamedTuple, Optional, Tuple
 
 import numpy as np
 from rank_bm25 import BM25Okapi
@@ -34,6 +37,12 @@ logger = get_logger(__name__)
 CURRENT, UPCOMING, SUPERSEDED = "현행", "시행 예정", "종전"
 
 
+def _rank_passages(indices, scores, limit, *, positive_only=False):
+    """Select only the requested candidates, preserving original order on ties."""
+    candidates = (i for i in indices if scores[i] > 0) if positive_only else indices
+    return nlargest(limit, candidates, key=lambda i: scores[i])
+
+
 def _law_rank(law_type: str) -> int:
     """Lower = higher authority. Python's sort is stable, so relevance order is kept inside one level."""
     if "훈령" in law_type or "예규" in law_type:
@@ -43,6 +52,11 @@ def _law_rank(law_type: str) -> int:
     if "대통령령" in law_type:
         return 1
     return 2   # 부령 (시행규칙 등)
+
+
+class _VersionIndex(NamedTuple):
+    status: tuple[str, ...]
+    cited_by: Mapping[int, tuple[int, ...]]
 
 
 @dataclass
@@ -96,6 +110,8 @@ class Retriever:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.articles = load_articles(cfg.processed_file)
+        self.index_of = {article.id: i for i, article in enumerate(self.articles)}
+        self.cleaned_text = {article.id: clean_text(article.text) for article in self.articles}
         self.chunks = build_chunks(self.articles)
         self.chunk_article = np.array([c.article_idx for c in self.chunks], dtype=int)
         self.chunks_of: Dict[int, List[int]] = {}
@@ -107,12 +123,12 @@ class Retriever:
         self.bm25 = BM25Okapi([
             tokenize(chunk_search_text(self.articles[c.article_idx], c.label, c.text)) for c in self.chunks
         ])
-        self.status = self._version_status()
         self.by_key: Dict[Tuple[str, str, bool], List[int]] = {}
         for i, a in enumerate(self.articles):
             self.by_key.setdefault((a.law_name, a.article_no, a.is_addendum), []).append(i)
         self.law_names = sorted({a.law_name for a in self.articles})
-        self.cited_by = self._reverse_references()
+        # A search keeps one immutable version index even if the calendar changes mid-request.
+        self._versions = lru_cache(maxsize=2)(self._version_index)
         self.reranker = None
         if cfg.enable_rerank:
             from sentence_transformers import CrossEncoder
@@ -126,9 +142,8 @@ class Retriever:
     def reference_date(self) -> str:
         return self.cfg.reference_date or dt.date.today().isoformat()
 
-    def _version_status(self) -> List[str]:
+    def _version_status(self, today: str) -> tuple[str, ...]:
         """For each law: newest version already in force = 현행, later ones = 시행 예정, older = 종전."""
-        today = self.reference_date()
         versions: Dict[str, set] = {}
         for a in self.articles:
             versions.setdefault(a.law_name, set()).add((a.effective_date, a.promulgation_no))
@@ -141,13 +156,14 @@ class Retriever:
             v = (a.effective_date, a.promulgation_no)
             cur = current[a.law_name]
             out.append(CURRENT if v == cur else (UPCOMING if v > cur else SUPERSEDED))
-        return out
+        return tuple(out)
 
-    def _resolve(self, law: Optional[str], article_no: str, prefer_version: Optional[str] = None) -> List[int]:
+    def _resolve(self, law: Optional[str], article_no: str, status: tuple[str, ...],
+                 prefer_version: Optional[str] = None) -> List[int]:
         """Article indices for (law, 제N조), current (and upcoming) versions only."""
         laws = [law] if law else self.law_names
         idx = [i for name in laws for i in self.by_key.get((name, article_no, False), [])
-               if self.status[i] != SUPERSEDED]
+               if status[i] != SUPERSEDED]
         if prefer_version:
             # a reference inside one version of a law points to that same version
             same = [i for i in idx if self.articles[i].promulgation_no == prefer_version]
@@ -155,19 +171,20 @@ class Retriever:
                 return same
         return idx
 
-    def _reverse_references(self) -> Dict[int, List[int]]:
+    def _version_index(self, reference_date: str) -> _VersionIndex:
+        status = self._version_status(reference_date)
         cited_by: Dict[int, List[int]] = {}
         for i, a in enumerate(self.articles):
             for ref in a.refs:
                 prefer = a.promulgation_no if ref["law"] == a.law_name else None
-                for j in self._resolve(ref["law"], ref["article"], prefer):
+                for j in self._resolve(ref["law"], ref["article"], status, prefer):
                     cited_by.setdefault(j, []).append(i)
-        return cited_by
+        return _VersionIndex(status, MappingProxyType({key: tuple(value) for key, value in cited_by.items()}))
 
     # ------------------------------------------------------------------ search
-    def _searchable(self, i: int) -> bool:
+    def _searchable(self, i: int, status: tuple[str, ...]) -> bool:
         a = self.articles[i]
-        if self.status[i] == SUPERSEDED or a.is_deleted:
+        if status[i] == SUPERSEDED or a.is_deleted:
             return False
         return self.cfg.include_addenda or not a.is_addendum
 
@@ -193,6 +210,7 @@ class Retriever:
 
     def search(self, question: str, top_k: Optional[int] = None) -> List[Hit]:
         cfg = self.cfg
+        versions = self._versions(self.reference_date())
         top_k = top_k or cfg.top_k # 관련 조문 수
         n_cand = max(cfg.candidates, top_k) * 2   # candidates are passages, so take more of them
         per_art = max(1, cfg.passages_per_article)
@@ -204,10 +222,10 @@ class Retriever:
         # 2) keyword : 각 항의 BM25 점수
         bm25_c = self.bm25.get_scores(tokenize(question))
 
-        ok_art = {i for i in range(n_art) if self._searchable(i)}
+        ok_art = {i for i in range(n_art) if self._searchable(i, versions.status)}
         ok = [ci for ci in range(len(self.chunks)) if self.chunks[ci].article_idx in ok_art]
-        dense_rank = sorted(ok, key=lambda ci: -dense_c[ci])[:n_cand]
-        bm25_rank = [ci for ci in sorted(ok, key=lambda ci: -bm25_c[ci]) if bm25_c[ci] > 0][:n_cand]
+        dense_rank = _rank_passages(ok, dense_c, n_cand)
+        bm25_rank = _rank_passages(ok, bm25_c, n_cand, positive_only=True)
 
         # 3) weighted reciprocal rank fusion (passage level)
         fused: Dict[int, float] = {}
@@ -229,14 +247,14 @@ class Retriever:
 
         hits: Dict[int, Hit] = {}
         for i, sc in scores.items():
-            hits[i] = Hit(self.articles[i], sc, self.status[i], "검색",
+            hits[i] = Hit(self.articles[i], sc, versions.status[i], "검색",
                           {"dense": float(dense[i]), "bm25": float(bm25[i])},
                           self._select(i, cscores, dense_c, per_art))
 
         # 4) explicitly mentioned articles always come first (more passages: the user asked for it)
         for mention in find_article_mentions(question, self.law_names):
-            for i in self._resolve(mention["law"], mention["article"]):
-                hits[i] = Hit(self.articles[i], 1.0 + scores.get(i, 0.0), self.status[i], "조문 지정",
+            for i in self._resolve(mention["law"], mention["article"], versions.status):
+                hits[i] = Hit(self.articles[i], 1.0 + scores.get(i, 0.0), versions.status[i], "조문 지정",
                               {"dense": float(dense[i]), "bm25": float(bm25[i])},
                               self._select(i, cscores, dense_c, per_art * 2))
 
@@ -255,22 +273,22 @@ class Retriever:
                 pool.sort(key=lambda h: -h.score)
             ranked = pinned + pool
 
-        ranked = self._drop_duplicate_versions(ranked)
+        ranked = self._drop_duplicate_versions(ranked, versions.status)
         top = ranked[:top_k]
 
         # 6) reference expansion (법 <-> 시행령 <-> 시행규칙)
         if cfg.expand_references and cfg.max_reference_hits > 0:
-            top += self._expand(top, scores, dense, cscores, dense_c)
+            top += self._expand(top, scores, dense, cscores, dense_c, versions)
         # 법령 위계 순서(법률 > 시행령 > 시행규칙 > 훈령)로 정렬: 작은 모델이 하위 규정을 근거로 삼는 것을 막는다
         return sorted(top, key=lambda h: _law_rank(h.article.law_type))
 
-    def _drop_duplicate_versions(self, ranked: List[Hit]) -> List[Hit]:
+    def _drop_duplicate_versions(self, ranked: List[Hit], status: tuple[str, ...]) -> List[Hit]:
         """Keep an upcoming version only if its text differs from the current one."""
         current_text = {}
         for h in ranked:
             if h.status == CURRENT:
                 a = h.article
-                current_text[(a.law_name, a.article_no, a.is_addendum)] = clean_text(a.text)
+                current_text[(a.law_name, a.article_no, a.is_addendum)] = self.cleaned_text[a.id]
         out = []
         for h in ranked:
             a = h.article
@@ -278,38 +296,37 @@ class Retriever:
                 key = (a.law_name, a.article_no, a.is_addendum)
                 if a.is_addendum:
                     pass  # addenda of different versions are different texts anyway
-                elif key in current_text and current_text[key] == clean_text(a.text):
+                elif key in current_text and current_text[key] == self.cleaned_text[a.id]:
                     continue
                 elif key not in current_text:
-                    cur_idx = [i for i in self.by_key.get(key, []) if self.status[i] == CURRENT]
-                    if cur_idx and clean_text(self.articles[cur_idx[0]].text) == clean_text(a.text):
+                    cur_idx = [i for i in self.by_key.get(key, []) if status[i] == CURRENT]
+                    if cur_idx and self.cleaned_text[self.articles[cur_idx[0]].id] == self.cleaned_text[a.id]:
                         continue
             out.append(h)
         return out
 
     def _expand(self, top: List[Hit], scores: Dict[int, float], dense: np.ndarray,
-                cscores: Dict[int, float], dense_c: np.ndarray) -> List[Hit]:
-        index_of = {a.id: i for i, a in enumerate(self.articles)}
+                cscores: Dict[int, float], dense_c: np.ndarray, versions: _VersionIndex) -> List[Hit]:
         have = {h.article.id for h in top}
         cand: Dict[int, float] = {}
         for h in top:
-            src = index_of[h.article.id]
+            src = self.index_of[h.article.id]
             linked = []
             for ref in h.article.refs:  # articles this hit cites
                 prefer = h.article.promulgation_no if ref["law"] == h.article.law_name else None
-                linked += self._resolve(ref["law"], ref["article"], prefer)
-            linked += self.cited_by.get(src, [])  # articles citing this hit
+                linked += self._resolve(ref["law"], ref["article"], versions.status, prefer)
+            linked += versions.cited_by.get(src, ())  # articles citing this hit
             for j in linked:
-                if self.articles[j].id in have or not self._searchable(j):
+                if self.articles[j].id in have or not self._searchable(j, versions.status):
                     continue
                 # prefer linked articles that are also relevant to the question
                 cand[j] = max(cand.get(j, 0.0), float(dense[j]) + scores.get(j, 0.0))
         best = sorted(cand, key=lambda j: -cand[j])
         out = []
         for j in best:
-            hit = Hit(self.articles[j], scores.get(j, 0.0), self.status[j], "참조", {"dense": float(dense[j])},
+            hit = Hit(self.articles[j], scores.get(j, 0.0), versions.status[j], "참조", {"dense": float(dense[j])},
                       self._select(j, cscores, dense_c, max(1, self.cfg.passages_per_article)))
-            if self._drop_duplicate_versions([hit]):
+            if self._drop_duplicate_versions([hit], versions.status):
                 out.append(hit)
             if len(out) >= self.cfg.max_reference_hits:
                 break

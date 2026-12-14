@@ -1,11 +1,21 @@
 /dist-desktop/
 /desktop/.stage/
+/desktop/.offline/
 /desktop/node_modules/
 /desktop/runtime.local.json
-/desktop/__pycache__/
+__pycache__/
+*.py[cod]
+.pytest_cache/
 *.db
+# Track the curated demo dataset; keep the live debug database local.
+!/backend/project_ai_tf_demo.db
 *.db-wal
 *.db-shm
+<<<<<<< HEAD
 
 # bot failure log (collected by hand, contains user questions)
 backend/logs/
+=======
+# Preserve retired classifier uploads locally without tracking them after code removal.
+/backend/classifier_agent_old/
+>>>>>>> d89ef29a8fc776a40d337fb7a89764be20364ca4

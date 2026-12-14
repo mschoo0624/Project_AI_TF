@@ -1,12 +1,23 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { RosterHeading, RosterSummary, RosterPagination } from '../../components/PersonnelRosterParts'
 import type { FormEvent } from 'react'
-import { authenticatedFetch } from '../training/auth'
+import { authenticatedFetch, readAuth } from '../auth/auth'
 import PersonProfileFields from './PersonProfileFields'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
-import { assignmentReviewWarning, confirmProsecutionReview, operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
+import { operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
 import OperationalStatusBadges from './OperationalStatusBadges'
+import FormationCardDownloadButton from './FormationCardDownloadButton'
+import {
+  OPTIONAL_ROSTER_COLUMNS, ROSTER_COLUMN_LABELS, autoFitRosterColumnWidth, defaultRosterLayout, hasFormationMismatch,
+  isRequiredRosterColumn, moveRosterColumn, readRosterLayout, resetRosterLayout, rosterColumnWidth, toggleRosterColumn,
+  writeRosterLayout, type RosterColumn, type RosterTableLayout,
+} from './rosterColumns'
+import ColumnResizeHandle from './ColumnResizeHandle'
+import { readFormationError, reviewWarningNames } from './formationReview'
+import ReviewWarningDialog from './ReviewWarningDialog'
+import './formationReview.css'
+import '../../components/PersonnelDetailTheme.css'
 
 type Squad = {
   id: number
@@ -21,6 +32,10 @@ type ResourcePerson = {
   branch: string
   rank: string | null
   unit: string | null
+  callup_unit: string | null
+  assembly_time: string | null
+  response_time: string | null
+  address: string | null
   specialty: string | null
   specialty_name: string | null
   specialty_category: string | null
@@ -33,6 +48,11 @@ type ResourcePerson = {
   operational_statuses: string[]
   squad_id: number | null
   training_hours_summary: TrainingHoursSummary | null
+  formation_category?: string | null
+  formation_category_label?: string | null
+  squad_category?: string | null
+  squad_category_label?: string | null
+  training_type?: string | null
 }
 
 type TrainingRecord = {
@@ -44,6 +64,8 @@ type TrainingRecord = {
   training_type: string
   training_round: number
   attendance_status: string
+  effective_attendance_status?: string
+  prosecution_trigger?: boolean
   training_hours: number
   schedule_id?: number | null
   required_hours?: number | null
@@ -96,6 +118,10 @@ type CreatePersonForm = {
   branch: string
   rank: string
   unit: string
+  callup_unit: string
+  assembly_time: string
+  response_time: string
+  address: string
   specialty: string
   service_year: number
   position: string
@@ -112,18 +138,20 @@ const initialCreatePersonForm: CreatePersonForm = {
   military_number: '', name: '', branch: '육군', rank: '병장', unit: '', specialty: '',
   service_year: 1, position: '소총수', mobilization_status: '동원미지정', status: 'active',
   previous_training_hours: '',
+  callup_unit: '', assembly_time: '', response_time: '', address: '',
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
-type SortKey = 'checked' | 'number' | 'name' | 'military_number' | 'branch' | 'rank' | 'squad_id' | 'status' | 'position' | 'specialty' | 'mobilization_status' | 'service_year' | 'training_remaining'
-const rosterColumns: { key: SortKey; label: string }[] = [
-  { key: 'checked', label: '선택' }, { key: 'number', label: 'No.' },
-  { key: 'name', label: '이름' }, { key: 'military_number', label: '군번' },
-  { key: 'branch', label: '군별' }, { key: 'rank', label: '계급' },
-  { key: 'position', label: '직책' }, { key: 'specialty', label: '주특기' }, { key: 'squad_id', label: '편성 부대' },
-  { key: 'status', label: '상태' }, { key: 'mobilization_status', label: '동원 상태' },
-  { key: 'service_year', label: '연차' }, { key: 'training_remaining', label: '훈련시간' },
-]
+type SortKey = 'checked' | 'number' | RosterColumn
+const UNKNOWN_FILTER_VALUE = '__none__'
+const matchesOptionalFilter = (value: string | null | undefined, filter: string) => !filter
+  || (filter === UNKNOWN_FILTER_VALUE ? !value : value === filter)
+const formatHours = (value: number | null | undefined) => value === null || value === undefined ? '—' : `${value}`
+const trainingHoursTitle = (summary: TrainingHoursSummary) =>
+  `이수 ${formatHours(summary.credited_hours)}시간 / 필요 ${formatHours(summary.required_hours)}시간 / 잔여 ${formatHours(summary.remaining_hours)}시간`
+const mismatchTitle = (person: { formation_category_label?: string | null; squad_category_label?: string | null }) =>
+  `편성 확인 필요: 개인 구분 ${person.formation_category_label ?? '미확인'} · 분대 구분 ${person.squad_category_label ?? '미확인'}`
+const warningStatusKeys = new Set(['7년차 이상', '편성 확인 필요'])
 const rosterCollator = new Intl.Collator('ko', { numeric: true })
 
 type GroupTab = 'none' | 'year' | 'rank' | 'rankYear' | 'branch' | 'specialty' | 'specialtyCategory'
@@ -211,12 +239,14 @@ async function responseError(response: Response, fallback: string) {
   }
 }
 
-export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent }: {
+export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent, detailPersonId, onCloseDetail }: {
   revision: number
   onDataChanged: () => void
   copilotFilter?: { label: string; ids: string[] } | null
   onClearCopilotFilter?: () => void
   onOpenTrainingEvent?: (scheduleId: number) => void
+  detailPersonId?: string
+  onCloseDetail?: () => void
 }) {
   const [squads, setSquads] = useState<Squad[]>([])
   const [people, setPeople] = useState<ResourcePerson[]>([])
@@ -228,10 +258,12 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [trainingFilter, setTrainingFilter] = useState('')
   const [position, setPosition] = useState('')
   const [year, setYear] = useState('')
+  const [squadCategoryFilter, setSquadCategoryFilter] = useState('')
+  const [trainingTypeFilter, setTrainingTypeFilter] = useState('')
   // 입력 중인 검색 조건과 실제 목록에 적용된 조건을 분리합니다.
   // 검색 버튼 또는 Enter를 누르기 전에는 어떤 드롭다운도 목록을 변경하지 않습니다.
   const [appliedFilters, setAppliedFilters] = useState({
-    query: '', unit: '', status: '', position: '', year: '', training: '',
+    query: '', unit: '', status: '', position: '', year: '', training: '', squadCategory: '', trainingType: '',
   })
   const [page, setPage] = useState(1)
   const [sort, setSort] = useState<{ key: SortKey; direction: 'ascending' | 'descending' }>({ key: 'squad_id', direction: 'ascending' })
@@ -239,7 +271,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [groupValue, setGroupValue] = useState<string | null>(null)
   const [rankYearOptionsVisible, setRankYearOptionsVisible] = useState(true)
   const [checked, setChecked] = useState<Set<string>>(() => new Set())
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(detailPersonId ?? null)
   const [records, setRecords] = useState<TrainingRecord[]>([])
   const [trainingProgress, setTrainingProgress] = useState<TrainingProgress[]>([])
   const [recalculationAudit, setRecalculationAudit] = useState<RecalculationAudit[]>([])
@@ -254,6 +286,63 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [createPersonForm, setCreatePersonForm] = useState<CreatePersonForm>(initialCreatePersonForm)
   const [createPersonLoading, setCreatePersonLoading] = useState(false)
   const [createPersonError, setCreatePersonError] = useState('')
+  const [reviewPrompt, setReviewPrompt] = useState<{ names: string[]; message: string; squadId: number } | null>(null)
+  const columnOwner = readAuth()?.user.id ?? null
+  const columnStorage = typeof window === 'undefined' ? null : window.localStorage
+  const [layout, setLayout] = useState<RosterTableLayout>(() =>
+    columnStorage ? readRosterLayout(columnOwner, columnStorage) : defaultRosterLayout())
+  const visibleColumns = layout.columns
+  const [dragWidth, setDragWidth] = useState<{ key: RosterColumn; width: number } | null>(null)
+  const [columnOptionsOpen, setColumnOptionsOpen] = useState(false)
+  const tableRef = useRef<HTMLTableElement>(null)
+
+  const saveLayout = (next: RosterTableLayout) => {
+    setLayout(next)
+    writeRosterLayout(columnOwner, next, columnStorage)
+  }
+  const saveColumns = (next: RosterColumn[]) => saveLayout({ ...layout, columns: next })
+  const toggleColumn = (key: RosterColumn, checked: boolean) => saveColumns(toggleRosterColumn(visibleColumns, key, checked))
+  const moveColumn = (key: RosterColumn, offset: -1 | 1) => saveColumns(moveRosterColumn(visibleColumns, key, offset))
+  const resetColumns = () => {
+    setDragWidth(null)
+    setLayout(resetRosterLayout(columnOwner, columnStorage))
+  }
+  const columnWidth = (key: RosterColumn) => dragWidth?.key === key ? dragWidth.width : rosterColumnWidth(layout.widths, key)
+  const commitColumnWidth = (key: RosterColumn, width: number) => {
+    setDragWidth(null)
+    saveLayout({ ...layout, widths: { ...layout.widths, [key]: width } })
+  }
+  const resetColumnWidth = (key: RosterColumn) => {
+    setDragWidth(null)
+    const widths = { ...layout.widths }
+    delete widths[key]
+    saveLayout({ ...layout, widths })
+  }
+  const autoFitColumn = (key: RosterColumn) => {
+    const index = visibleColumns.indexOf(key)
+    const table = tableRef.current
+    if (index < 0 || !table) return
+    // Column 1 is the checkbox column; nth-child is 1-based.
+    const cells = table.querySelectorAll<HTMLElement>(`tr > :nth-child(${index + 2})`)
+    // scrollWidth grows with the column itself, so measure each cell's content off-screen at max-content width.
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;width:max-content'
+    document.body.appendChild(probe)
+    let content = 0
+    cells.forEach(cell => {
+      const style = window.getComputedStyle(cell)
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      const source = cell.querySelector<HTMLElement>('.rm-sort-button, .rm-cell-fit') ?? cell
+      const sourceStyle = window.getComputedStyle(source)
+      probe.style.font = sourceStyle.font
+      probe.style.letterSpacing = sourceStyle.letterSpacing
+      probe.innerHTML = source.innerHTML
+      probe.querySelectorAll<HTMLElement>('*').forEach(node => { node.style.maxWidth = 'none'; node.style.flex = 'none' })
+      content = Math.max(content, Math.ceil(probe.getBoundingClientRect().width) + padding + 8)
+    })
+    probe.remove()
+    commitColumnWidth(key, autoFitRosterColumnWidth(key, columnWidth(key), content))
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -330,6 +419,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const positions = useMemo(() => [...new Set(people.map(person => person.position).filter((name): name is string => !!name))].sort(), [people])
   const years = useMemo(() => [...new Set(people.map(person => person.service_year)
     .filter((number): number is number => number !== null))].sort((a, b) => a - b), [people])
+  const squadCategories = useMemo(() => [...new Set(people.map(person => person.squad_category_label)
+    .filter((label): label is string => !!label))].sort(rosterCollator.compare), [people])
+  const trainingTypeOptions = useMemo(() => [...new Set(people.map(person => person.training_type)
+    .filter((label): label is string => !!label))].sort(rosterCollator.compare), [people])
   const searchFiltered = useMemo(() => people.filter(person => {
     const term = appliedFilters.query.toLocaleLowerCase()
     return (!copilotIds || copilotIds.has(person.military_number))
@@ -339,7 +432,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       && (!appliedFilters.status || operationalStatusKeys(person.operational_statuses).includes(appliedFilters.status))
       && (!appliedFilters.position || person.position === appliedFilters.position)
       && (!appliedFilters.year || String(person.service_year) === appliedFilters.year)
-      && (!appliedFilters.training || (person.training_hours_summary?.unmet_required_hours ?? 0) > 0)
+      && (!appliedFilters.training || ((person.training_hours_summary?.unmet_required_hours ?? 0) > 0
+        && person.training_hours_summary?.training_status !== '훈련 예정'))
+      && matchesOptionalFilter(person.squad_category_label, appliedFilters.squadCategory)
+      && matchesOptionalFilter(person.training_type, appliedFilters.trainingType)
   }), [people, appliedFilters, copilotIds])
   const groupOptions = useMemo(() => {
     if (groupTab === 'none') return []
@@ -358,6 +454,11 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         case 'squad_id': return person.squad_id === null ? null : (squadNames.get(person.squad_id) ?? `${person.squad_id}번 분대`)
         case 'status': return operationalStatusLabels(person.operational_statuses).join(', ')
         case 'training_remaining': return person.training_hours_summary?.unmet_required_hours ?? null
+        case 'training_hours': return person.training_hours_summary?.remaining_hours ?? null
+        case 'squad_category': return person.squad_category_label ?? null
+        case 'formation_category': return person.formation_category_label ?? null
+        case 'training_type': return person.training_type ?? null
+        case 'formation_check': return Number(hasFormationMismatch(person))
         default: return person[sort.key]
       }
     }
@@ -387,6 +488,65 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     setGroupValue(values[0] ?? null)
   }
   const selectGroupValue = (value: string) => { setGroupValue(value); setPage(1) }
+  const visibleRosterColumns = visibleColumns.map(key => ({ key, label: ROSTER_COLUMN_LABELS[key] }))
+  const renderPersonCell = (person: ResourcePerson, key: RosterColumn) => {
+    switch (key) {
+      case 'name': {
+        const warnings = operationalStatusKeys(person.operational_statuses).filter(label => warningStatusKeys.has(label))
+        const mismatch = hasFormationMismatch(person) && !warnings.includes('편성 확인 필요')
+        return <td key={key} className="rm-table-name" title={person.name}>
+          <span className="rm-name-cell rm-cell-fit">
+            <span className="rm-name-text">{person.name}</span>
+            {warnings.map(label => <span key={label} className="rm-roster-warning-icon" role="img"
+              aria-label={operationalStatusLabel(label)} title={operationalStatusLabel(label)}>!</span>)}
+            {mismatch && <span className="rm-roster-warning-icon" role="img"
+              aria-label="편성 확인 필요" title={mismatchTitle(person)}>!</span>}
+          </span>
+        </td>
+      }
+      case 'squad_category': return <td key={key} className="fr-cell-text">{person.squad_category_label ?? '—'}</td>
+      case 'formation_category': return <td key={key} className="fr-cell-text">{person.formation_category_label ?? '—'}</td>
+      case 'training_type': return <td key={key} className="fr-cell-text" title={person.training_type ?? undefined}>{person.training_type ?? '—'}</td>
+      case 'training_hours': {
+        const summary = person.training_hours_summary
+        return <td key={key} className="fr-cell-text">{summary
+          ? `${formatHours(summary.credited_hours)} / ${formatHours(summary.required_hours)} / ${formatHours(summary.remaining_hours)}`
+          : <span className="fr-cell-muted">연차 미등록</span>}</td>
+      }
+      case 'formation_check': return <td key={key}>{hasFormationMismatch(person)
+        ? <span className="fr-mismatch-icon" role="img" aria-label="편성 확인 필요" title={mismatchTitle(person)}>!</span>
+        : <span className="fr-cell-muted" aria-label="해당 없음">—</span>}</td>
+      case 'military_number': return <td key={key} className="rm-num" title={person.military_number}>{person.military_number}</td>
+      case 'branch': return <td key={key}>{person.branch}</td>
+      case 'rank': return <td key={key}>{person.rank ?? '—'}</td>
+      case 'position': return <td key={key} title={person.position ?? undefined}>{person.position ?? '—'}</td>
+      case 'specialty': return <td key={key} className="rm-specialty-cell">
+        <span>{person.specialty ?? '—'}{person.specialty_name && ` · ${person.specialty_name}`}</span>
+        {person.specialty_category && <small>{person.specialty_category}</small>}
+      </td>
+      case 'squad_id': return <td key={key} title={squadLabel(person)}>{squadLabel(person)}</td>
+      case 'status': {
+        const labels = operationalStatusLabels(person.operational_statuses)
+        return <td key={key} className="rm-status-cell" title={labels.length > 0 ? labels.join(', ') : undefined}>
+          <span className="rm-cell-fit"><OperationalStatusBadges statuses={person.operational_statuses} /></span>
+        </td>
+      }
+      case 'mobilization_status': return <td key={key}>{person.mobilization_status ?? '—'}</td>
+      case 'service_year': return <td key={key}>{person.service_year === null ? '—' : `${person.service_year}년차`}</td>
+      case 'training_remaining': return <td key={key} className="rm-training-hours-cell"
+        title={person.training_hours_summary ? trainingHoursTitle(person.training_hours_summary) : '연차 미등록'}>{person.training_hours_summary
+        ? <TrainingHoursBar
+            summary={person.training_hours_summary}
+            size="compact"
+            statusLabel={person.training_hours_summary.training_status === 'NEEDS_REVIEW'
+              ? 'NEEDS_REVIEW'
+              : person.training_hours_summary.training_status}
+            onActivate={() => openPerson(person.military_number)}
+          />
+        : <span className="rm-training-summary-missing">연차 미등록</span>}</td>
+      default: return null
+    }
+  }
   const renderPersonRow = (person: ResourcePerson) => <tr key={person.military_number}
     className={selectedId === person.military_number ? 'is-selected' : ''}
     tabIndex={0} aria-selected={selectedId === person.military_number}
@@ -401,25 +561,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     <td><input type="checkbox" aria-label={`${person.name} 선택`} checked={checked.has(person.military_number)}
       onClick={event => event.stopPropagation()}
       onChange={event => toggleChecked(person.military_number, event.target.checked)} /></td>
-    <td>{personNumbers.get(person.military_number)}</td><td className="rm-table-name">{person.name}</td>
-    <td className="rm-num">{person.military_number}</td>
-    <td>{person.branch}</td><td>{person.rank ?? '—'}</td>
-    <td title={person.position ?? undefined}>{person.position ?? '—'}</td>
-    <td className="rm-specialty-cell"><span>{person.specialty ?? '—'}{person.specialty_name && ` · ${person.specialty_name}`}</span>
-      {person.specialty_category && <small>{person.specialty_category}</small>}</td>
-    <td title={squadLabel(person)}>{squadLabel(person)}</td>
-    <td><OperationalStatusBadges statuses={person.operational_statuses} /></td>
-    <td>{person.mobilization_status ?? '—'}</td><td>{person.service_year === null ? '—' : `${person.service_year}년차`}</td>
-    <td className="rm-training-hours-cell">{person.training_hours_summary
-      ? <TrainingHoursBar
-          summary={person.training_hours_summary}
-          size="compact"
-          statusLabel={person.training_hours_summary.training_status === 'NEEDS_REVIEW'
-            ? 'NEEDS_REVIEW'
-            : person.training_hours_summary.training_status}
-          onActivate={() => openPerson(person.military_number)}
-        />
-      : <span className="rm-training-summary-missing">연차 미등록</span>}</td>
+    {visibleRosterColumns.map(column => renderPersonCell(person, column.key))}
   </tr>
   const pageSize = 20
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
@@ -436,6 +578,30 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   }
   const closePerson = () => {
     setSelectedId(null); setRecords([]); setDetailError(''); setActionError(''); setRecordForm(null); setEditingRecord(null)
+    onCloseDetail?.()
+  }
+  const confirmPersonAssignment = async (person: ResourcePerson, squadId: number, reviewAcknowledged: boolean) => {
+    const response = await authenticatedFetch(`${API_BASE}/squads/assignments/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        assignments: [{ person_id: person.military_number, squad_id: squadId }],
+        review_acknowledged: reviewAcknowledged,
+      }),
+    })
+    if (response.ok) {
+      setReviewPrompt(null)
+      setActionError('')
+      onDataChanged()
+      return
+    }
+    const failure = await readFormationError(response, '자동편성에 실패했습니다.')
+    if (failure.review && !reviewAcknowledged) {
+      const names = new Map(people.map(item => [item.military_number, item.name]))
+      setReviewPrompt({ names: reviewWarningNames(failure.review.people, names), message: failure.review.message, squadId })
+      return
+    }
+    throw new Error(failure.message)
   }
   const autoAssignPerson = async () => {
     if (!selected || selected.squad_id !== null || assignmentLoading) return
@@ -446,18 +612,20 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       if (!recommendationsResponse.ok) throw new Error(await responseError(recommendationsResponse, '자동편성 추천을 불러오지 못했습니다.'))
       const recommendations = await recommendationsResponse.json() as { squad_id: number }[]
       if (recommendations.length === 0) throw new Error('호환되는 분대가 없습니다. 먼저 편제에 분대를 추가하세요.')
-      const flagged = await assignmentReviewWarning(API_BASE, [selected.military_number])
-      if (!confirmProsecutionReview(flagged, selected.name)) return
-
-      const response = await authenticatedFetch(`${API_BASE}/squads/assignments/confirm`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignments: [{ person_id: selected.military_number, squad_id: recommendations[0].squad_id }] }),
-      })
-      if (!response.ok) throw new Error(await responseError(response, '자동편성에 실패했습니다.'))
-      setActionError('')
-      onDataChanged()
+      await confirmPersonAssignment(selected, recommendations[0].squad_id, false)
     } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : '자동편성에 실패했습니다.')
+    } finally {
+      setAssignmentLoading(false)
+    }
+  }
+  const acknowledgeReviewAndAssign = async () => {
+    if (!reviewPrompt || !selected || assignmentLoading) return
+    setAssignmentLoading(true)
+    try {
+      await confirmPersonAssignment(selected, reviewPrompt.squadId, true)
+    } catch (cause) {
+      setReviewPrompt(null)
       setActionError(cause instanceof Error ? cause.message : '자동편성에 실패했습니다.')
     } finally {
       setAssignmentLoading(false)
@@ -546,6 +714,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         military_number: createPersonForm.military_number.trim(),
         name: createPersonForm.name.trim(),
         unit: createPersonForm.unit.trim() || null,
+        callup_unit: createPersonForm.callup_unit.trim() || null,
+        assembly_time: createPersonForm.assembly_time.trim() || null,
+        response_time: createPersonForm.response_time.trim() || null,
+        address: createPersonForm.address.trim() || null,
         specialty: createPersonForm.specialty.trim() || null,
         previous_training_hours: previousHours ? Number(previousHours) : null,
       }
@@ -559,7 +731,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       setCreatePersonOpen(false)
       setCreatePersonForm(initialCreatePersonForm)
       setInput(''); setUnit(''); setStatus(''); setTrainingFilter(''); setPosition(''); setYear('')
-      setAppliedFilters({ query: '', unit: '', status: '', position: '', year: '', training: '' })
+      setSquadCategoryFilter(''); setTrainingTypeFilter('')
+      setAppliedFilters({ query: '', unit: '', status: '', position: '', year: '', training: '', squadCategory: '', trainingType: '' })
       setPage(1); setChecked(new Set())
       onDataChanged()
     } catch (cause) {
@@ -575,12 +748,16 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     return next
   })
   const submitSearch = () => {
-    setAppliedFilters({ query: input.trim(), unit, status, position, year, training: trainingFilter })
+    setAppliedFilters({
+      query: input.trim(), unit, status, position, year, training: trainingFilter,
+      squadCategory: squadCategoryFilter, trainingType: trainingTypeFilter,
+    })
     setPage(1)
   }
   const reset = () => {
     setInput(''); setUnit(''); setStatus(''); setTrainingFilter(''); setPosition(''); setYear('')
-    setAppliedFilters({ query: '', unit: '', status: '', position: '', year: '', training: '' })
+    setSquadCategoryFilter(''); setTrainingTypeFilter('')
+    setAppliedFilters({ query: '', unit: '', status: '', position: '', year: '', training: '', squadCategory: '', trainingType: '' })
     setPage(1)
     setChecked(new Set())
     setGroupTab('none')
@@ -593,8 +770,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     { label: '편성 대상', number: people.filter(person => person.operational_statuses.includes('편성 가능')).length, description: '개인 자격 충족 미편성 인원', color: 'green' },
   ]
 
-  return <div className="rm-roster-layout">
-    <div className="rm-roster-main">
+  return <div className={detailPersonId ? undefined : 'rm-roster-layout'}>
+    {!detailPersonId && <div className="rm-roster-main">
       <RosterHeading>예비군 대상자 관리</RosterHeading>
       <RosterSummary metrics={metrics.map(metric => ({ ...metric, value: loading ? '—' : `${metric.number.toLocaleString('ko-KR')}명` }))} />
       <form className="rm-search-controls" onSubmit={event => { event.preventDefault(); submitSearch() }}>
@@ -616,6 +793,14 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         </select>
         <select aria-label="훈련 상태 선택" value={trainingFilter} onChange={event => setTrainingFilter(event.target.value)}>
           <option value="">훈련 상태 전체</option><option value="incomplete">훈련 미이수</option>
+        </select>
+        <select aria-label="분대 구분 선택" value={squadCategoryFilter} onChange={event => setSquadCategoryFilter(event.target.value)}>
+          <option value="">분대 구분 전체</option><option value={UNKNOWN_FILTER_VALUE}>분대 구분 없음</option>
+          {squadCategories.map(value => <option key={value} value={value}>{value}</option>)}
+        </select>
+        <select aria-label="훈련 유형 선택" value={trainingTypeFilter} onChange={event => setTrainingTypeFilter(event.target.value)}>
+          <option value="">훈련 유형 전체</option><option value={UNKNOWN_FILTER_VALUE}>훈련 유형 미확인</option>
+          {trainingTypeOptions.map(value => <option key={value} value={value}>{value}</option>)}
         </select>
         <button type="submit" className="rm-btn rm-btn-primary">검색</button>
         <button type="button" className="rm-btn" onClick={reset}>초기화</button>
@@ -672,6 +857,32 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           {copilotFilter && <span className="rm-copilot-filter">Copilot: {copilotFilter.label}
             <button type="button" onClick={onClearCopilotFilter} aria-label="Copilot 필터 해제" title="필터 해제">×</button></span>}
           <span className="rm-list-total">총 {filtered.length.toLocaleString('ko-KR')}명</span>
+          <div className="rm-column-options">
+            <button type="button" className="rm-column-options-trigger" aria-expanded={columnOptionsOpen}
+              aria-controls="rm-roster-column-options" onClick={() => setColumnOptionsOpen(open => !open)}>
+              표시 항목
+            </button>
+            {columnOptionsOpen && <div id="rm-roster-column-options" className="fr-column-panel"
+              role="group" aria-label="표시 항목">
+              <h3>표시 순서</h3>
+              <ol>{visibleColumns.map((key, index) => <li key={key}>
+                {isRequiredRosterColumn(key)
+                  ? <span className="fr-column-required">{ROSTER_COLUMN_LABELS[key]} <small>기본</small></span>
+                  : <label><input type="checkbox" checked onChange={() => toggleColumn(key, false)} />{ROSTER_COLUMN_LABELS[key]}</label>}
+                <button type="button" aria-label={`${ROSTER_COLUMN_LABELS[key]} 위로`} disabled={index === 0}
+                  onClick={() => moveColumn(key, -1)}>↑</button>
+                <button type="button" aria-label={`${ROSTER_COLUMN_LABELS[key]} 아래로`} disabled={index === visibleColumns.length - 1}
+                  onClick={() => moveColumn(key, 1)}>↓</button>
+              </li>)}</ol>
+              {OPTIONAL_ROSTER_COLUMNS.some(column => !visibleColumns.includes(column.key)) && <>
+                <h3>추가할 항목</h3>
+                <ul>{OPTIONAL_ROSTER_COLUMNS.filter(column => !visibleColumns.includes(column.key)).map(column => <li key={column.key}>
+                  <label><input type="checkbox" checked={false} onChange={() => toggleColumn(column.key, true)} />{column.label}</label>
+                </li>)}</ul>
+              </>}
+              <button type="button" className="fr-column-reset" onClick={resetColumns}>기본값으로</button>
+            </div>}
+          </div>
           <button type="button" className="rm-roster-add-button" onClick={() => {
             setCreatePersonForm(initialCreatePersonForm)
             setCreatePersonError('')
@@ -680,21 +891,39 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         </div>
         {loading ? <p className="rm-list-message">인원 목록을 불러오는 중입니다.</p>
           : error ? <p className="rm-list-message rm-error">{error}</p>
-          : <div className="rm-list-scroll"><table className="rm-person-table">
-            <colgroup>{[3, 2.5, 7, 8, 4, 4, 6, 12, 8, 6, 8, 5.5, 26].map((width, index) => <col key={rosterColumns[index].key} style={{ width: `${width}%` }} />)}</colgroup>
-            <thead><tr>{rosterColumns.map(column => <th key={column.key} scope="col"
+          : <div className="rm-list-scroll"><table className="rm-person-table rm-person-table--resizable" ref={tableRef}
+            style={{ width: 40 + visibleRosterColumns.reduce((sum, column) => sum + columnWidth(column.key), 0) }}>
+            <colgroup><col style={{ width: '40px' }} />{visibleRosterColumns.map(column =>
+              <col key={column.key} style={{ width: `${columnWidth(column.key)}px` }} />)}</colgroup>
+            <thead><tr><th scope="col" aria-label="선택" />
+              {visibleRosterColumns.map(column => <th key={column.key} scope="col"
               aria-sort={sort.key === column.key ? sort.direction : 'none'}>
-              <button type="button" className="rm-sort-button" onClick={() => changeSort(column.key)}
+              <button type="button" className="rm-sort-button" onClick={() => changeSort(column.key)} title={column.label}
                 aria-label={`${column.label}, ${sort.key === column.key && sort.direction === 'ascending' ? '내림차순' : '오름차순'} 정렬`}>
                 <span>{column.label}</span>
                 <span className="rm-sort-indicator" aria-hidden="true">{sort.key === column.key ? (sort.direction === 'ascending' ? '▼' : '▲') : ''}</span>
               </button>
+              <ColumnResizeHandle label={column.label} width={columnWidth(column.key)}
+                onPreview={width => setDragWidth({ key: column.key, width })}
+                onCommit={width => commitColumnWidth(column.key, width)}
+                onAutoFit={() => autoFitColumn(column.key)}
+                onReset={() => resetColumnWidth(column.key)} />
             </th>)}</tr></thead>
             <tbody>{pageRows.map(renderPersonRow)}</tbody>
           </table>{filtered.length === 0 && <p className="rm-list-message">검색 결과가 없습니다.</p>}</div>}
         <RosterPagination total={filtered.length} page={actualPage} pageSize={pageSize} onPageChange={setPage} label="인원 목록 페이지" />
       </section>
-    </div>
+    </div>}
+    {detailPersonId && !selected && <div className="rm-person-detail-backdrop">
+      <section className="rm-person-detail" role="dialog" aria-modal="true" aria-label="대상자 상세 정보">
+        <header className="rm-detail-heading"><h2>대상자 상세 정보</h2><div className="rm-detail-heading-actions">
+          <button type="button" onClick={closePerson}>닫기</button>
+        </div></header>
+        <div className="rm-detail-body"><p className="rm-detail-note" role={error || !loading ? 'alert' : 'status'}>
+          {loading ? '인원 정보를 불러오는 중입니다.' : error || '해당 인원을 찾을 수 없습니다.'}
+        </p></div>
+      </section>
+    </div>}
     {selected && <div className="rm-person-detail-backdrop" onMouseDown={event => {
       if (event.target === event.currentTarget) closePerson()
     }}>
@@ -730,6 +959,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         {detailLoading ? <p className="rm-detail-note">훈련 정보를 불러오는 중입니다.</p>
           : detailError ? <p className="rm-detail-note rm-error">{detailError}</p>
           : detailTab === 'progress' ? <TrainingProgressPanel
+              person={selected}
               currentYear={selected.service_year}
               progress={trainingProgress}
               records={records}
@@ -754,12 +984,16 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           <div className="rm-create-person-grid">
             <label>군번 *<input autoFocus required value={createPersonForm.military_number} onChange={event => setCreatePersonForm(form => ({ ...form, military_number: event.target.value }))} /></label>
             <label>이름 *<input required value={createPersonForm.name} onChange={event => setCreatePersonForm(form => ({ ...form, name: event.target.value }))} /></label>
-            <label>군종<select value={createPersonForm.branch} onChange={event => setCreatePersonForm(form => ({ ...form, branch: event.target.value }))}>{personBranches.map(branch => <option key={branch}>{branch}</option>)}</select></label>
+            <label>군별<select value={createPersonForm.branch} onChange={event => setCreatePersonForm(form => ({ ...form, branch: event.target.value }))}>{personBranches.map(branch => <option key={branch}>{branch}</option>)}</select></label>
             <label>계급<select value={createPersonForm.rank} onChange={event => setCreatePersonForm(form => ({ ...form, rank: event.target.value }))}>{personRanks.map(rank => <option key={rank}>{rank}</option>)}</select></label>
             <label>복무연차<input type="number" min="1" max="8" required value={createPersonForm.service_year} onChange={event => setCreatePersonForm(form => ({ ...form, service_year: Number(event.target.value) }))} /></label>
-            <label>동원상태<select value={createPersonForm.mobilization_status} onChange={event => setCreatePersonForm(form => ({ ...form, mobilization_status: event.target.value }))}>{personMobilizationStatuses.filter(status => createPersonForm.service_year > 4 || status !== '해당없음').map(status => <option key={status}>{status}</option>)}</select></label>
+            <label>동원구분<select value={createPersonForm.mobilization_status} onChange={event => setCreatePersonForm(form => ({ ...form, mobilization_status: event.target.value }))}>{personMobilizationStatuses.filter(status => createPersonForm.service_year > 4 || status !== '해당없음').map(status => <option key={status}>{status}</option>)}</select></label>
             <label>직책 *<input required value={createPersonForm.position} onChange={event => setCreatePersonForm(form => ({ ...form, position: event.target.value }))} /></label>
             <label>소속부대<input value={createPersonForm.unit} onChange={event => setCreatePersonForm(form => ({ ...form, unit: event.target.value }))} /></label>
+            <label>소집부대<input maxLength={100} value={createPersonForm.callup_unit} onChange={event => setCreatePersonForm(form => ({ ...form, callup_unit: event.target.value }))} /></label>
+            <label>집결일시<input maxLength={100} value={createPersonForm.assembly_time} onChange={event => setCreatePersonForm(form => ({ ...form, assembly_time: event.target.value }))} /></label>
+            <label>응소시간<input maxLength={100} value={createPersonForm.response_time} onChange={event => setCreatePersonForm(form => ({ ...form, response_time: event.target.value }))} /></label>
+            <label>주소<input maxLength={255} value={createPersonForm.address} onChange={event => setCreatePersonForm(form => ({ ...form, address: event.target.value }))} /></label>
             <label>주특기<input value={createPersonForm.specialty} onChange={event => setCreatePersonForm(form => ({ ...form, specialty: event.target.value }))} /></label>
             <label>이전 훈련시간<input type="number" min="0" step="1" value={createPersonForm.previous_training_hours} onChange={event => setCreatePersonForm(form => ({ ...form, previous_training_hours: event.target.value }))} /><small>이수시간이 있으면 전입 인원으로 등록됩니다.</small></label>
             <label>등록 상태<select value={createPersonForm.status} onChange={event => setCreatePersonForm(form => ({ ...form, status: event.target.value }))}><option value="active">활성</option><option value="on_leave">휴가 중</option></select></label>
@@ -771,10 +1005,14 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         </form>
       </section>
     </div>}
+    {reviewPrompt && <ReviewWarningDialog names={reviewPrompt.names} message={reviewPrompt.message}
+      busy={assignmentLoading} onCancel={() => setReviewPrompt(null)}
+      onConfirm={() => void acknowledgeReviewAndAssign()} />}
   </div>
 }
 
-function TrainingProgressPanel({ currentYear, progress, records, audit, onOpenTrainingEvent }: {
+function TrainingProgressPanel({ person, currentYear, progress, records, audit, onOpenTrainingEvent }: {
+  person: Pick<ResourcePerson, 'military_number' | 'name'>
   currentYear: number | null
   progress: TrainingProgress[]
   records: TrainingRecord[]
@@ -783,7 +1021,9 @@ function TrainingProgressPanel({ currentYear, progress, records, audit, onOpenTr
 }) {
   const years = progress.filter(item => item.service_year > 0 && (currentYear === null || item.service_year <= currentYear))
   return <div className="rm-training-panel rm-training-panel--full">
-    <div className="rm-training-panel-heading"><h4>연차별 현황</h4><span>현재 및 과거 연차</span></div>
+    <div className="rm-training-panel-heading"><h4>연차별 현황</h4>
+      <FormationCardDownloadButton key={person.military_number} militaryNumber={person.military_number} name={person.name} />
+    </div>
     <div className="training-hours-legend" aria-label="훈련 달성률 색상 범례">
       <span><i className="is-low" />0% 미이수</span>
       <span><i className="is-mid" />50% 진행</span>
@@ -864,6 +1104,7 @@ const attendanceKind = (status: string | undefined): RoundStatusKind => {
   if (['훈련 예정', 'scheduled'].includes(status)) return 'scheduled'
   return 'pending'
 }
+const effectiveAttendanceStatus = (record?: TrainingRecord | null) => record?.effective_attendance_status ?? record?.attendance_status
 type RoundCell = {
   round: number
   kind: RoundStatusKind
@@ -876,12 +1117,15 @@ const isTypeITraining = (trainingType: string) =>
   ['동원훈련Ⅰ형', '동원훈련I형', '동원훈련1형'].includes(trainingType.replace(/\s/g, ''))
 const isTypeIITraining = (trainingType: string) =>
   ['동원훈련Ⅱ형', '동원훈련II형', '동원훈련2형'].includes(trainingType.replace(/\s/g, ''))
+const prosecutionLabel = (status: string, hasCause: boolean, kind: RoundStatusKind) =>
+  !hasCause ? status : kind === 'absent' ? '무단불참 · 고발 대상' : `${status} · 무단불참 고발 사유 있음`
 
 function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
-  // Keep only the latest entry per round; earlier attempts are superseded.
   const byRound = new Map<number, TrainingRecord>()
+  const prosecutionRounds = new Set<number>()
   for (const record of records) {
     if (record.education_year !== year) continue
+    if (record.prosecution_trigger) prosecutionRounds.add(record.training_round)
     const existing = byRound.get(record.training_round)
     if (!existing || record.id > existing.id) byRound.set(record.training_round, record)
   }
@@ -894,35 +1138,34 @@ function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
       requiredHours: record?.required_hours,
       scheduleId: record?.schedule_id,
     }
-    const kind = attendanceKind(record?.attendance_status)
+    const attendanceStatus = effectiveAttendanceStatus(record)
+    const kind = attendanceKind(attendanceStatus)
+    const label = (status: string) => prosecutionLabel(status, prosecutionRounds.has(round), kind)
     if (kind === 'hold') {
       // 보류: exempt this round's training hour, do not carry it forward.
-      cells.push({ round, kind, label: '보류 (면제)', ...roundDetails })
+      cells.push({ round, kind, label: label('보류 (면제)'), ...roundDetails })
       carriedFromRound = null
       continue
     }
     if (kind === 'postponed') {
-      // 연기: push this round's obligation onto the next round.
-      cells.push({ round, kind, label: round < 3 ? `연기 (${round + 1}차로 이월)` : '연기', ...roundDetails })
-      carriedFromRound = round < 3 ? round : null
+      cells.push({ round, kind, label: label(`연기 (${round}차 유지)`), ...roundDetails })
+      carriedFromRound = null
       continue
     }
     if (kind === 'pending' && carriedFromRound !== null) {
-      cells.push({ round, kind: 'pending', label: `${carriedFromRound}차 이월분 대기`, ...roundDetails })
+      cells.push({ round, kind: 'pending', label: label(`${carriedFromRound}차 이월분 대기`), ...roundDetails })
       carriedFromRound = null
       continue
     }
-    if (kind === 'absent' && round < 3) {
-      cells.push({ round, kind, label: '무단불참 (차수 증가)', ...roundDetails })
-      carriedFromRound = round
-    } else if (kind === 'absent' && round === 3) {
-      cells.push({ round, kind, label: '3차 무단불참 · 고발 대상', ...roundDetails })
-      carriedFromRound = null
+    if (kind === 'absent') {
+      cells.push({ round, kind, label: label('무단불참'), ...roundDetails })
+      carriedFromRound = round < 3 ? round : null
     } else {
+      const status = attendanceStatus === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind]
       cells.push({
         round,
         kind,
-        label: record?.attendance_status === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind],
+        label: label(status),
         ...roundDetails,
       })
       carriedFromRound = null
@@ -932,10 +1175,10 @@ function buildYearRounds(records: TrainingRecord[], year: number): RoundCell[] {
 }
 function buildSingleStatus(records: TrainingRecord[]): RoundCell {
   const latest = records.reduce<TrainingRecord | null>((best, record) => (!best || record.id > best.id ? record : best), null)
-  const kind = attendanceKind(latest?.attendance_status)
-  const label = latest?.attendance_status === '조기퇴소'
-    ? '조기퇴소'
-    : kind === 'absent' ? '무단불참 · 즉시 고발 대상' : roundStatusLabel[kind]
+  const attendanceStatus = effectiveAttendanceStatus(latest)
+  const kind = attendanceKind(attendanceStatus)
+  const status = attendanceStatus === '조기퇴소' ? '조기퇴소' : roundStatusLabel[kind]
+  const label = prosecutionLabel(status, records.some(record => record.prosecution_trigger), kind)
   return {
     round: 0,
     kind,

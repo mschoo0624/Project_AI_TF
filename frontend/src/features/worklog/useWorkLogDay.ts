@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { apiBase, authenticatedFetch } from '../training/auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
 
 export function useWorkLogDay() {
   useEffect(() => {

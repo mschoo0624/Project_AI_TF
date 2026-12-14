@@ -1,22 +1,12 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import test from 'node:test'
-import ts from 'typescript'
+import { loadTypescript } from '../../../tests/support/load-typescript.mjs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
-const require = createRequire(import.meta.url)
-const source = readFileSync(new URL('./TrainingHoursBar.tsx', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
-})
-const module = { exports: {} }
-// Exercise the real component without adding a DOM/test runner or loading its stylesheet.
-new Function('require', 'module', 'exports', outputText)(
-  id => id.endsWith('.css') ? {} : require(id), module, module.exports,
-)
-const TrainingHoursBar = module.exports.default
+const TrainingHoursBar = loadTypescript(new URL('./TrainingHoursBar.tsx', import.meta.url), {
+  dependencies: { './TrainingHoursBar.css': {} },
+}).default
 const base = {
   required_hours: 20, counted_hours: 20, credited_hours: 0, recognized_hours: 20,
   carryover_hours: 112, unmet_required_hours: 0, remaining_hours: 112,
@@ -59,4 +49,12 @@ test('full profile still exposes historical carryover', () => {
   const html = render(base, 'full')
   assert.match(html, /이월 112시간/)
   assert.match(html, /잔여112시간/)
+})
+
+test('scheduled training stays scheduled even while its hours remain outstanding', () => {
+  const html = render({ ...base, counted_hours: 0, recognized_hours: 0,
+    unmet_required_hours: 20, training_status: '훈련 예정' })
+  assert.match(html, /올해 0\/20시간 · 잔여 20시간/)
+  assert.match(html, /훈련 예정/)
+  assert.doesNotMatch(html, /훈련 미이수/)
 })

@@ -7,10 +7,10 @@ import { useProsecutionQuery } from './useProsecutionQuery'
 import type { ProsecutionTarget } from './types'
 import './prosecution.css'
 
-export default function ProsecutionPage({ revision }: { revision: number }) {
+export default function ProsecutionPage({ revision, active = true }: { revision: number; active?: boolean }) {
   const [tab, setTab] = useState<'targets' | 'draft'>('targets')
   const targetsQuery = useProsecutionQuery<ProsecutionTarget[]>('/reservists/prosecution-targets', revision)
-  const draft = useProsecutionDraft(revision, targetsQuery)
+  const draft = useProsecutionDraft(revision)
   const openDraft = (personId: string) => {
     if (draft.selectPerson(personId)) setTab('draft')
   }
@@ -22,7 +22,7 @@ export default function ProsecutionPage({ revision }: { revision: number }) {
       <ProsecutionRoster revision={revision} targetsQuery={targetsQuery} onWrite={openDraft} writingDisabled={draft.saving} />
     </div>
     <div className="review-main-content rm-prosecution-content" hidden={tab !== 'draft'}>
-      <ProsecutionDraft draft={draft} />
+      <ProsecutionDraft draft={draft} active={active && tab === 'draft'} onShowTargets={() => setTab('targets')} />
     </div>
   </div>
 }

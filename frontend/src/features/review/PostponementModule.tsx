@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, analysisLabel, submissionTitle, formatApprovalTime, fieldValue, jsonRequest, linkSubmission, loadSubmissions, notifyReviewChanged, pdfUrl, request, verifySubmission,
-  type ApplicationType, type Fact, type FieldDefinitions, type MatchedPerson, type Rule, type RuleCatalog, type Submission } from './classifierApi'
+import { API_BASE, CLASSIFIER_BASE, analysisComplete, analysisLabel, submissionTitle, formatApprovalTime, fieldValue, jsonRequest, linkSubmission, loadCatalog, loadSubmissions, notifyReviewChanged, pdfUrl, request, verifySubmission,
+  type ApplicationType, type Fact, type FieldDefinitions, type MatchedPerson, type Rule, type RuleCatalog, type Submission, type SubmissionSummary } from './classifierApi'
+import useSubmissionDetail from './useSubmissionDetail'
 import VerificationResult from './VerificationResult'
 import './PostponementModule.css'
 
@@ -72,7 +73,7 @@ function SubmissionDetails({ item, rules, definitions, refresh }: { item: Submis
       </details>
       <p className="review-ai-notice">분석 결과를 검토함에 전달했습니다. 근거별 확인과 최종 승인·반려는 검토함에서 진행하세요.</p>
     </>}
-    {item.status !== 'pending' && item.note && <p className="review-ai-notice">검토 의견: {item.note}</p>}
+    {item.status !== 'pending' && item.note && <p className="review-ai-notice">비고: {item.note}</p>}
     {error && <p role="alert" className="review-ai-feedback error">{error}</p>}
   </section>
 }
@@ -90,7 +91,7 @@ export default function PostponementModule({ initialSelectedId, active = true }:
   const [type, setType] = useState('')
   const [rules, setRules] = useState<RuleCatalog | null>(null)
   const [definitions, setDefinitions] = useState<FieldDefinitions>({})
-  const [items, setItems] = useState<Submission[]>([])
+  const [items, setItems] = useState<SubmissionSummary[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -99,37 +100,48 @@ export default function PostponementModule({ initialSelectedId, active = true }:
   const requestId = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
   const refreshOnResume = useRef(false)
+  const listRequest = useRef(0)
+  const listController = useRef<AbortController | null>(null)
+  const [detailRevision, setDetailRevision] = useState(0)
   const selected = items.find(item => item.id === selectedId)
-  const refresh = useCallback(async () => {
-    const [loaded, types, rules, definitions] = await Promise.all([loadPendingSubmissions(), request<ApplicationType[]>(`${CLASSIFIER_BASE}/application-types`), request<RuleCatalog>(`${CLASSIFIER_BASE}/verification-rules`), request<FieldDefinitions>(`${CLASSIFIER_BASE}/field-definitions`)])
-    setItems(loaded); setTypes(types); setRules(rules); setDefinitions(definitions)
-    setSelectedId(current => loaded.some(item => item.id === current) ? current : loaded[0]?.id ?? null)
+  const detail = useSubmissionDetail(selected, detailRevision)
+  const loadList = useCallback(async (preferredId?: string | null) => {
+    const sequence = ++listRequest.current
+    listController.current?.abort()
+    const controller = new AbortController()
+    listController.current = controller
+    let loaded: SubmissionSummary[]
+    try { loaded = await loadPendingSubmissions(controller.signal) }
+    catch (error) { if (controller.signal.aborted) return; throw error }
+    if (controller.signal.aborted || sequence !== listRequest.current) return
+    setItems(loaded)
+    setSelectedId(current => loaded.some(item => item.id === (preferredId ?? current)) ? preferredId ?? current : loaded[0]?.id ?? null)
   }, [])
+  const refresh = useCallback(async () => {
+    await loadList()
+    setDetailRevision(value => value + 1)
+  }, [loadList])
   useEffect(() => {
     if (!active) { refreshOnResume.current = true; return }
     if (loading) return
-    const controller = new AbortController()
     let running = false
     const poll = () => {
       if (running) return
       running = true
-      loadPendingSubmissions(controller.signal).then(loaded => { if (!controller.signal.aborted) {
-        setItems(loaded)
-        setSelectedId(current => loaded.some(item => item.id === current) ? current : loaded[0]?.id ?? null)
-      } }).catch(() => { /* the next poll or manual refresh can recover */ }).finally(() => { running = false })
+      loadList().catch(() => { /* the next poll or manual refresh can recover */ }).finally(() => { running = false })
     }
     if (refreshOnResume.current) { refreshOnResume.current = false; poll() }
     const timer = window.setInterval(poll, 3000)
-    return () => { controller.abort(); window.clearInterval(timer) }
-  }, [active, loading])
+    return () => { listController.current?.abort(); window.clearInterval(timer) }
+  }, [active, loading, loadList])
   useEffect(() => {
     let cancelled = false
-    Promise.all([loadPendingSubmissions(), request<ApplicationType[]>(`${CLASSIFIER_BASE}/application-types`), request<RuleCatalog>(`${CLASSIFIER_BASE}/verification-rules`), request<FieldDefinitions>(`${CLASSIFIER_BASE}/field-definitions`)]).then(([submissions, types, rules, definitions]) => {
+    Promise.all([loadList(initialSelectedId), loadCatalog<ApplicationType[]>('application-types'), loadCatalog<RuleCatalog>('verification-rules'), loadCatalog<FieldDefinitions>('field-definitions')]).then(([, types, rules, definitions]) => {
       if (cancelled) return
-      setItems(submissions); setSelectedId(submissions.find(item => item.id === initialSelectedId)?.id ?? submissions[0]?.id ?? null); setTypes(types); setRules(rules); setDefinitions(definitions)
+      setTypes(types); setRules(rules); setDefinitions(definitions)
     }).catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : '연결 실패') }).finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [initialSelectedId])
+    return () => { cancelled = true; listController.current?.abort() }
+  }, [initialSelectedId, loadList])
   const findPerson = async (value: string) => {
     const id = ++requestId.current; setMilitaryNumber(value); setPerson(null); setMatching(!!value.trim())
     if (!value.trim()) return
@@ -174,7 +186,7 @@ export default function PostponementModule({ initialSelectedId, active = true }:
       {(item.analysis_state === 'failed' || (item.reanalysis && item.analysis_state === 'cancelled')) && <button type="button" onClick={() => void request(`${CLASSIFIER_BASE}/submissions/${item.id}/retry`, jsonRequest('POST', {})).then(() => refresh()).catch(e => setError(String(e)))}>다시 분석</button>}
       <span className={`review-ai-status ${item.analysis_state ?? 'completed'}`}>{analysisLabel(item)}</span></div>
     </div>)}</div></section>
-      {selected ? <SubmissionDetails key={selected.id} item={selected} rules={rules} definitions={definitions} refresh={refresh} /> : <section className="review-ai-detail review-ai-empty">왼쪽에서 제출 건을 선택하세요.</section>}
+      {selected && detail.item ? <SubmissionDetails key={selected.id} item={detail.item} rules={rules} definitions={definitions} refresh={refresh} /> : <section className="review-ai-detail review-ai-empty">{detail.loading ? '문서를 불러오는 중…' : detail.error || '왼쪽에서 제출 건을 선택하세요.'}{detail.error && <button type="button" onClick={() => setDetailRevision(value => value + 1)}>다시 불러오기</button>}</section>}
     </div>
   </div>
 }

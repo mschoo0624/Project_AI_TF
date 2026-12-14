@@ -52,6 +52,7 @@ _ROUTES = [
     ('PATCH', r'/postponements/(?P<id>\d+)/reject', 'postponement', 'reject', '보류·연기 반려'),
     ('PATCH', r'/postponements/(?P<id>\d+)/revoke', 'postponement', 'revoke', '보류·연기 승인 취소'),
     ('PATCH', r'/postponements/(?P<id>\d+)/resolve', 'postponement', 'resolve', '보류 해소 신고'),
+    ('PATCH', r'/postponements/submissions/(?P<id>[^/]+)/decision', 'postponement', 'document_revision', '보류·연기 처리 결과 수정'),
     ('POST', r'/prosecution-documents', 'prosecution', 'create', '고발장 저장'),
     ('PUT', r'/prosecution-documents/(?P<id>[^/]+)', 'prosecution', 'update', '고발장 수정 저장'),
     ('POST', r'/squads/(?P<id>\d+)/fill-positions', 'assignment', 'fill', '분대 편성'),
@@ -59,9 +60,12 @@ _ROUTES = [
     ('POST', r'/squads/assignments/reset', 'assignment', 'reset', '전체 편성 해제'),
     ('POST', r'/squads/assignments/auto', 'assignment', 'auto', '전체 자동 편성'),
     ('POST', r'/organization/(?P<id>\d+)/release-members', 'assignment', 'release', '편성 해제'),
+    ('POST', r'/organization/year-rollover/confirm', 'assignment', 'year_rollover', '연차 변경 승인'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill', 'assignment', 'auto_fill', '빈자리 자동 편성'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill/confirm', 'assignment', 'auto_fill_confirm', '빈자리 자동 편성 확정'),
     ('POST', r'/organization/(?P<id>\d+)/auto-fill/undo', 'assignment', 'auto_fill_undo', '자동 편성 되돌리기'),
+    ('PATCH', r'/organization/(?P<id>\d+)/category', 'organization', 'category', '분대 구분 변경'),
+    ('PUT', r'/organization/(?P<id>\d+)/cadre-priority', 'organization', 'cadre_priority', '간부 순위 기준 저장'),
     ('POST', r'/copilot/apply', 'assignment', 'copilot_apply', '챗봇 제안 실행'),
     ('POST', r'/copilot/undo/(?P<id>[^/]+)', 'assignment', 'copilot_undo', '챗봇 편성 변경 되돌리기'),
     ('POST', r'/organization', 'organization', 'create', '편제 추가'),
@@ -103,11 +107,13 @@ def match_operation(method: str, path: str) -> Operation | None:
 
 PERSON_FIELDS = ('military_number', 'name', 'branch', 'rank', 'unit', 'squad_id', 'position')
 PERSON_STATE = PERSON_FIELDS + ('specialty', 'origin_type', 'service_year', 'status', 'mobilization_status',
-                                 'discharge_date', 'callup_release_date', 'registration_type')
+                                 'discharge_date', 'callup_release_date', 'registration_type',
+                                 'callup_unit', 'assembly_time', 'response_time', 'address')
 LABELS = {
     'military_number': '군번', 'name': '성명', 'branch': '군별', 'rank': '계급', 'unit': '소속 부대',
     'squad_id': '편성 분대', 'position': '직책', 'specialty': '주특기', 'service_year': '연차',
     'status': '상태', 'mobilization_status': '동원 상태', 'discharge_date': '전역일',
+    'callup_unit': '소집부대', 'assembly_time': '집결일시', 'response_time': '응소시간', 'address': '주소',
     'callup_release_date': '소집 해제일', 'registration_type': '등록 구분', 'semester_completed': '학기 이수',
     'type': '신청 구분', 'reason': '사유', 'category': '신청 유형', 'start_date': '시작일', 'end_date': '종료일',
     'credited_hours': '인정 시간', 'source_file': '제출 서류', 'title': '훈련명', 'training_type': '훈련 종류',
@@ -124,6 +130,7 @@ LABELS = {
     'origin_type': '출신 구분', 'notes': '훈련 비고',
     'country': '출국 국가', 'departure_date': '출국일', 'expected_return_date': '귀국 예정일',
     'actual_return_date': '실제 귀국일',
+    'education_record_id': '대상 훈련', 'decision_reason': '수정 사유',
 }
 
 
@@ -149,6 +156,25 @@ def _identifiers(value, singular=('person_id', 'military_number'), plural=('pers
         for item in value:
             found.update(_identifiers(item, singular, plural))
     return found
+
+
+def _document_revision_fields(db, item):
+    from classifier_agent.verification import rules_catalog
+
+    scope = item.get('approval_scope')
+    if scope is None:
+        application = db.scalar(select(Postponement).where(Postponement.classifier_submission_id == item['id']))
+        scope = _values(application, ('start_date', 'end_date', 'education_record_id', 'training_year')) if application else {}
+    history = item.get('decision_history') or []
+    latest = history[-1] if history else {}
+    values = {key: scope.get(key) for key in ('start_date', 'end_date', 'education_record_id', 'training_year')}
+    values.update(review_revision=item.get('review_revision', 0),
+                  decision_reason=latest.get('reason') if latest.get('action') == 'correction' else None)
+    rules = rules_catalog()['types'].get(item.get('application_type'), {})
+    labels = {entry['id']: entry['label'] for entry in rules.get('review_items', [])}
+    for key, checked in (item.get('review_checks') or {}).items():
+        values[f'근거 확인: {labels.get(key, key)}'] = checked
+    return values
 
 
 def capture_state(session_factory, operation, payload, response=None, authorization=''):
@@ -212,6 +238,8 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
                     fields = ('filename', 'reason_category', 'application_type', 'status', 'analysis_state', 'note',
                               'confirmation_requested', 'analysis_run', 'decided_at', 'military_number', 'applicant_name')
                     entities[f'제출 {identifier}'] = {field: item.get(field) for field in fields}
+                    if action == 'document_revision':
+                        entities[f'제출 {identifier}'].update(_document_revision_fields(db, item))
                     if action == 'document_verify':
                         verification = item.get('verification') or {}
                         entities[f'제출 {identifier}']['verification_result'] = verification.get('result_label') or verification.get('result')
@@ -329,6 +357,8 @@ def build_event(operation, before, after, payload, response):
         dedupe = f"submission:{response.get('id')}"
     elif action == 'document_decision':
         dedupe = f"submission-decision:{response.get('id')}:{response.get('status')}"
+    elif action == 'document_revision':
+        dedupe = f"submission-revision:{operation.params['id']}:{response.get('review_revision')}"
     details = {'처리 내용': label, '변경 항목': changes}
     if category == 'postponement':
         for entity in (current or previous).values():

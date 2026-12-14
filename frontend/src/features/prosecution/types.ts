@@ -14,12 +14,20 @@ export type Training = {
   scheduled_hours?: number | null
   completed_hours?: number
   confirmed_at?: string | null
+  location?: string
+  delivered_at?: string | null
+  recipient?: string
+  deliverer?: string
+  absence_reason?: string
+  postponement_approved?: boolean | null
 }
 
 export type DraftSources = {
-  person: Target & { rank: string; reserve_unit: string }
+  person: Target & { rank: string; reserve_unit: string; address?: string }
+  document_defaults: Record<'number' | 'police' | 'commander' | 'complainant_address' | 'office_phone' | 'mobile_phone', string>
   is_target: boolean
   reasons: string[]
+  repeat: 'first' | 'repeat'
   records: Training[]
 }
 
@@ -27,7 +35,9 @@ export type DraftFields = Record<string, string>
 
 export type SavedDocumentSummary = {
   id: string
-  person_id: string
+  person_id: string | null
+  military_number?: string
+  mode?: 'linked' | 'manual'
   name: string
   document_number: string
   version: number
@@ -37,7 +47,8 @@ export type SavedDocumentSummary = {
 
 export type SavedDocument = {
   id: string
-  person_id: string
+  person_id: string | null
+  mode?: 'linked' | 'manual'
   fields: DraftFields
   training_record_ids: number[]
   training_snapshot: Training[]
@@ -51,7 +62,9 @@ export type ProsecutionTarget = Target & {
   rank: string | null
   service_year: number | null
   squad_id: number | null
+  reserve_unit: string
   prosecution_reason: string | null
+  prosecution_absence_count: number
   consecutive_unexcused_absences: number
   target_years: number[]
 }
@@ -82,5 +95,6 @@ export type ProsecutionTrainingRecord = {
   training_type: string
   training_round: number
   attendance_status: string
+  prosecution_trigger?: boolean
   training_hours: number
 }

@@ -1,10 +1,10 @@
 """Traceable layout sources and conservative whitespace/date normalization."""
 import re
-import json
 from pathlib import Path
 from functools import lru_cache
 import pdfplumber
 from datetime import date
+from .specification_cache import load_json
 
 
 def compact(text):
@@ -40,7 +40,7 @@ def refine_evidence_boxes(path, fields):
     """Refine display coordinates without changing extracted values or quotes."""
     if not path.is_file(): return
     modified = path.stat().st_mtime_ns
-    definitions = json.loads((Path(__file__).parent/'specifications/common_fields.json').read_text(encoding='utf-8'))['fields']
+    definitions = load_json(Path(__file__).parent/'specifications/common_fields.json')['fields']
     for key, field in fields.items():
         value = field.get('value')
         if not isinstance(value, str) or not compact(value): continue

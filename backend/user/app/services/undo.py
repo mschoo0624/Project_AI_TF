@@ -15,10 +15,9 @@ from user.app.models.assignment import Assignment
 from user.app.models.audit_log import AuditLog
 from user.app.models.person import Person
 from user.app.models.squad import Squad
-from user.app.services.assignment import _audit_assignment, formation_group
+from user.app.services.assignment import _audit_assignment
 from user.app.services.person_status import assignment_blockers
 from user.app.services.audit import record_change
-from user.app.services.formation_designation import designate_for_assignment, restore_on_release
 
 UNDOABLE = ("assign", "move", "release")
 
@@ -70,12 +69,13 @@ def _already_undone(db: Session, trace_id: str) -> set[str]:
 def plan_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoPlan:
 	"""What undoing this approval would do now. Changes nothing.
 
-	원래 분대 복귀에도 현재 편성 자격과 군별·인원 구분·직책 일치를 검사한다.
+	원래 분대 복귀에도 현재 편성 자격과 공통 편성 규칙(분대 구분·군별·인원 구분·정원)을 검사한다.
 	이후 변경된 사람, 원래 분대가 없어진 경우 및 현재 편성 불가 인원은 건너뛴다.
 	"""
 	plan = UndoPlan(changes_for(db, trace_id))
 	already = _already_undone(db, trace_id)
-	returning_groups = {}
+	returning_groups: dict[int, list[Person]] = {}
+	context = None
 	for change in plan.changes:
 		for item in _items(change):
 			number = str(item["military_number"])
@@ -101,15 +101,16 @@ def plan_undo(db: Session, trace_id: str, label: Callable[[int], str]) -> UndoPl
 			if not reason:
 				reason = assignment_blockers(db, [person]).get(number)
 			if not reason:
-				groups = returning_groups.setdefault(back, {
-					formation_group(member) for member in db.scalars(
-						select(Person).where(Person.squad_id == back))
-					if member.military_number != number
-				})
-				if groups and groups != {formation_group(person)}:
-					reason = "원래 분대와 군별 호환성·인원 구분·직책 불일치"
+				if context is None:
+					from user.app.services.formation_rules import PlacementContext
+					context = PlacementContext.load(db)
+					returning_groups.update({key: list(value) for key, value in context.members.items()})
+				context.add_people(db, [person])
+				error = context.placement_error(person, int(back), returning_groups)
+				if error:
+					reason = f"원래 분대로 되돌릴 수 없음: {error}"
 				else:
-					groups.add(formation_group(person))
+					returning_groups.setdefault(int(back), []).append(person)
 			if reason:
 				plan.skipped.append(Skipped(number, person.name, reason))
 				continue
@@ -145,9 +146,6 @@ def apply_undo(
 				returning.append(person)
 				db.add(Assignment(person_id=step.military_number, squad_id=step.to_squad_id,
 					assigned_date=date.today(), status="assigned"))
-				designate_for_assignment(db, person, step.to_squad_id, actor_user_id, actor_label)
-			elif step.from_squad_id is not None:
-				restore_on_release(db, person, step.from_squad_id, actor_user_id, actor_label)
 		record_change(db, "undo", f"되돌리기 {len(plan.steps)}명 ({', '.join(change.summary or change.action for change in plan.changes)})", [
 			{"military_number": step.military_number, "name": step.name,
 				"from_squad_id": step.from_squad_id, "squad_id": step.to_squad_id, "reverts": [change.id for change in plan.changes]}

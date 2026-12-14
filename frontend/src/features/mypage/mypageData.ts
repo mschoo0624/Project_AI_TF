@@ -6,7 +6,7 @@
 //   - 최근 접속 시각: auth_session 또는 app_user에 last_login_at (/auth/me 응답 확장)
 //   - 개인업무현황: 업무/결재/점검 항목 테이블 또는 기존 업무일지·검토함에서 집계하는 API
 //   - 이름(실명): app_user에 name 컬럼 (현재는 아이디를 이름으로 표시)
-import type { AuthUser } from '../training/auth'
+import type { AuthUser } from '../auth/auth'
 
 export type Position = AuthUser['position']
 

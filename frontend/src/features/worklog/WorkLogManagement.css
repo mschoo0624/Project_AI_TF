@@ -31,38 +31,35 @@
 .worklog-explorer-note { margin: 0; padding: 12px; border-top: 1px solid #e0e7f0; background: #f8faff; color: #7d8da2; font-size: 11px; line-height: 1.6; }
 .worklog-content-head { flex: 0 0 auto; padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e0e7f0; }
 .worklog-content-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
-.worklog-count { color: #7388a4; }
+.worklog-status { padding: 4px 8px; border-radius: 4px; background: #fff4d7; color: #8b620e; white-space: nowrap; font-size: 12px; }
+.worklog-status.is-approved { color: #236e4b; background: #eaf6ef; }
 .worklog-document-toolbar { flex: 0 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 7px 14px; border-bottom: 1px solid #e0e7f0; }
 .worklog-view-tabs { display: flex; gap: 6px; }
 .worklog-view-tabs button { padding: 7px 12px; border: 0; border-radius: 5px; color: #708199; background: transparent; }
 .worklog-view-tabs button.is-active { color: #1763b5; background: #eaf3ff; font-weight: 600; }
 .worklog-document-toolbar select { max-width: 100%; padding: 5px 8px; border: 1px solid #d6e0ed; border-radius: 5px; background: #fff; color: #45617f; }
-.worklog-events-scroll { flex: 1; min-height: 0; overflow: auto; }
-.worklog-events-table { width: 100%; min-width: 640px; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
-.worklog-events-table th { padding: 10px 9px; text-align: left; position: sticky; top: 0; z-index: 1; color: #69809d; font-weight: 500; background: #f6f9fd; box-shadow: inset 0 -1px #dfe8f1; }
-.worklog-events-table td { padding: 12px 9px; border-bottom: 1px solid #e4ebf4; vertical-align: top; overflow-wrap: anywhere; line-height: 1.65; }
-.worklog-events-table td > strong { font-weight: 500; }
-.worklog-events-table time { white-space: nowrap; }
-.worklog-category { display: inline-block; background: #edf4fc; color: #406fa2; padding: 1px 6px; border-radius: 4px; }
-.worklog-person + .worklog-person { margin-top: 7px; padding-top: 5px; border-top: 1px dashed #e1e8f1; }
-.worklog-person strong { margin-right: 8px; font-weight: 600; }
-.worklog-person span { font-variant-numeric: tabular-nums; }
-.worklog-person small { display: block; color: #798a9f; font-size: 11px; }
-.worklog-event-details { margin-top: 6px; color: #6c819c; }
-.worklog-event-details summary { cursor: pointer; width: fit-content; }
-.worklog-event-details summary { list-style: none; }
-.worklog-event-details summary::-webkit-details-marker { display: none; }
-.worklog-event-details summary::before { content: '▼'; margin-right: 5px; font-size: 9px; }
-.worklog-event-details[open] summary::before { content: '▲'; }
-.worklog-event-details dl { margin: 6px 0 0; }
-.worklog-event-details dl > div { display: grid; grid-template-columns: minmax(65px, 30%) 1fr; gap: 8px; }
-.worklog-event-details dt { color: #718297; }
-.worklog-event-details dd { margin: 0; color: #435773; white-space: pre-wrap; }
+.worklog-digital-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.worklog-population-note { margin: 0 0 12px; color: #75869a; font-size: 12px; line-height: 1.6; }
+.worklog-digital-section { margin-bottom: 16px; }
+.worklog-digital-section > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.worklog-digital-section h3 { margin: 0; color: #354d69; font-size: 14px; font-weight: 600; }
+.worklog-digital-section > header .worklog-btn { min-height: 26px; padding: 3px 8px; font-size: 11px; }
+.worklog-digital-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+.worklog-digital-table th { padding: 8px; color: #657b97; background: #f5f8fc; border: 1px solid #dce5ef; text-align: left; font-weight: 500; }
+.worklog-digital-table td { padding: 7px; border: 1px solid #dce5ef; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.worklog-digital-table textarea { display: block; width: 100%; min-height: 48px; max-height: calc(var(--screen-height, 920px) * .22); padding: 5px 7px; border: 1px solid #d7e0eb; border-radius: 4px; resize: vertical; color: inherit; background: #fff; line-height: 1.6; }
+.worklog-digital-table textarea:focus-visible,.worklog-notes textarea:focus-visible { outline: 2px solid #2380df; outline-offset: 1px; }
+.worklog-digital-table .worklog-digital-empty { color: #8191a6; }
+.worklog-delete-row { width: 26px; height: 27px; padding: 0; border: 1px solid #e1e6ed; border-radius: 4px; color: #876f6f; background: #fff; }
+.worklog-delete-row:hover:not(:disabled) { color: #ad3838; background: #fff3f3; }
+.worklog-notes { margin-top: 15px; }
+.worklog-notes label { display: block; margin-bottom: 7px; color: #354d69; font-weight: 600; }
+.worklog-notes p { margin: 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid #dce5ef; border-radius: 4px; line-height: 1.7; }
+.worklog-notes textarea { width: 100%; padding: 8px 10px; min-height: 70px; resize: vertical; border: 1px solid #ccd9e9; border-radius: 5px; color: inherit; background: #fff; }
+.worklog-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .worklog-confirm { flex: 0 0 auto; padding: 12px 16px; border-top: 1px solid #dce5f0; background: #fcfdff; }
-.worklog-confirm label { display: block; margin-bottom: 6px; font-weight: 600; }
-.worklog-confirm textarea { width: 100%; min-height: 60px; max-height: calc(var(--screen-height, 920px) * .18); padding: 8px 10px; resize: vertical; border: 1px solid #ccd9e9; border-radius: 5px; color: inherit; background: #fff; }
-.worklog-confirm > div { margin-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.worklog-confirm > div > span { color: #748ba7; font-size: 12px; }
+.worklog-confirm p { margin: 0 0 8px; color: #748ba7; font-size: 12px; }
+.worklog-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .worklog-confirm .worklog-btn { min-width: 80px; }
 .worklog-pdf-view { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .worklog-pdf-actions { display: flex; justify-content: flex-end; padding: 7px 12px; }
@@ -71,5 +68,5 @@
 .worklog-message { margin: 20px; color: #8191a6; line-height: 1.6; }
 .worklog-error, .worklog-success { margin: 0; padding: 10px 14px; border: 1px solid #f0c6c6; border-radius: 5px; background: #fff5f5; color: #b63131; font-size: 12px; }
 .worklog-success { background: #f0faf5; color: #2b8760; border-color: #c6e7d6; }
-.worklog-muted { color: #95a2b3; }
+.worklog-warning { margin: 0; padding: 10px 14px; border: 1px solid #ecd39b; border-radius: 5px; background: #fff9e9; color: #876219; font-size: 12px; }
 @media (max-width: 1200px) { .worklog-layout { grid-template-columns: 170px minmax(0, 1fr) minmax(0, 1fr); gap: 10px; } .worklog { padding: 16px 12px; } .worklog-heading h1 { font-size: 21px; } .worklog-heading p { font-size: 12px; } }

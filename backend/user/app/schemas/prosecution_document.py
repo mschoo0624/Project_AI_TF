@@ -1,7 +1,8 @@
 import re
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator, model_validator
 
 
 FIELDS = {
@@ -9,11 +10,13 @@ FIELDS = {
     'mobile_phone', 'name', 'birth_digits', 'address', 'phone', 'home_phone',
     'work_phone', 'reserve_unit', 'rank', 'military_number', 'offense', 'law',
     'period', 'location', 'delivered_at', 'deliverer', 'recipient',
-    'summary', 'reason', 'evidence', 'repeat',
+    'summary', 'reason', 'evidence', 'repeat', 'repeat_source', 'repeat_note',
 }
 FIELD_LIMITS = {
     'summary': 6000, 'reason': 6000, 'evidence': 6000,
     'period': 1500, 'reserve_unit': 1500,
+    'address': 255,
+    'repeat_note': 1000,
 }
 
 
@@ -34,6 +37,8 @@ class DraftFields(BaseModel):
             raise ValueError('주민번호 앞자리는 숫자 6자리로 입력하세요.')
         if value.get('repeat', '') not in {'', 'first', 'repeat'}:
             raise ValueError('초범·재범 선택값이 올바르지 않습니다.')
+        if value.get('repeat_source', '') not in {'', 'suggested', 'manual'}:
+            raise ValueError('초범·재범 선택 방식이 올바르지 않습니다.')
         return {key: value.get(key, '') for key in sorted(FIELDS)}
 
 
@@ -51,13 +56,29 @@ class TrainingSnapshot(BaseModel):
     scheduled_hours: int | None = None
     completed_hours: int = 0
     confirmed_at: str | None = None
+    location: str = Field(default='', max_length=200)
+    delivered_at: str | None = None
+    recipient: str = Field(default='', max_length=200)
+    deliverer: str = Field(default='', max_length=200)
+    absence_reason: str = Field(default='', max_length=6000)
+    postponement_approved: bool | None = None
 
 
 class DraftCreate(DraftFields):
     id: UUID
-    person_id: str = Field(min_length=1, max_length=50)
-    training_record_ids: list[StrictInt] = Field(min_length=1, max_length=100)
-    training_snapshot: list[TrainingSnapshot] = Field(min_length=1, max_length=100)
+    mode: Literal['linked', 'manual'] = 'linked'
+    person_id: str | None = Field(default=None, min_length=1, max_length=50)
+    training_record_ids: list[StrictInt] = Field(default_factory=list, max_length=100)
+    training_snapshot: list[TrainingSnapshot] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode='after')
+    def validate_mode(self) -> 'DraftCreate':
+        if self.mode == 'manual':
+            if self.person_id is not None or self.training_record_ids or self.training_snapshot:
+                raise ValueError('직접 작성 문서에는 대상자나 훈련 기록을 연결할 수 없습니다.')
+        elif not self.person_id or not self.training_record_ids or not self.training_snapshot:
+            raise ValueError('대상자와 작성 근거 훈련을 선택하세요.')
+        return self
 
     @field_validator('training_record_ids')
     @classmethod

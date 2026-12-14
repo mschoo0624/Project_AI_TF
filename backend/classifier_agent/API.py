@@ -14,13 +14,18 @@ import os
 import re
 import httpx
 
-from fastapi import APIRouter, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from .extraction import ModelError, catalog, extract_application, selected_fields
 from .verification import BASE, Evaluation, rules_catalog, verify_application
+from .periods import suggest_period
 from . import submissions
 from .layout import refine_evidence_boxes
+from .review_decision import apply_decision, linked_postponement, prepare_review, require_complete
+from .decision_history import actor_name
+from user.app.models.user import User
+from user.app.services.auth import get_current_user
 
 @asynccontextmanager
 async def lifespan(app):
@@ -37,11 +42,11 @@ def start_analysis_service():
 
 
 def interrupt_analysis_jobs(message):
-    for item in submissions.list_all():
+    for id in submissions.unfinished_ids():
         def interrupt(row):
             if row.get('analysis_state') in ('queued', 'analyzing'):
                 row.update(analysis_state='failed', analysis_error=message)
-        if item.get('analysis_state') in ('queued', 'analyzing'): submissions.update(item['id'], interrupt)
+        submissions.update(id, interrupt)
 
 
 def stop_analysis_service():
@@ -79,24 +84,12 @@ def review_item(item):
     except Exception:
         # Coordinate refinement must not prevent review of a damaged original.
         logging.getLogger(__name__).warning('Could not refine PDF evidence positions for %s', item['id'])
-    entry = rules_catalog()['types'][item['application_type']]
-    item['review_items'] = entry.get('review_items', [])
-    item.setdefault('analysis_state', 'completed')
-    item.setdefault('review_revision', 0)
-    if item.get('review_rules_version') != rules_catalog()['version']:
-        item['review_checks'] = {}
-    item.setdefault('review_checks', {})
-    return item
-
-
-def require_complete(item):
-    if item.get('analysis_state', 'completed') != 'completed':
-        raise HTTPException(409, '분석 완료된 문서만 검토할 수 있습니다.')
+    return prepare_review(item)
 
 
 def analyze_submission(id):
     with busy:
-        if stored(id)['analysis_state'] != 'queued': return
+        if submissions.analysis_state(id)[0] != 'queued': return
         run_id = None
         def start(row):
             if row.get('analysis_state') != 'queued': raise CancelledError()
@@ -105,8 +98,7 @@ def analyze_submission(id):
             item = submissions.update(id, start)
             run_id = item.get('analysis_run')
             def cancelled():
-                current = stored(id)
-                return current['analysis_state'] != 'analyzing' or current.get('analysis_run') != run_id
+                return submissions.analysis_state(id) != ('analyzing', run_id)
             extraction = extract_application(submissions.root()/(id+'.pdf'), item['application_type'],
                 applicant_name=item['applicant_name'] or None,
                 cancelled=cancelled)
@@ -182,10 +174,26 @@ def training_overlap(id: str, start: date, end: date):
     evaluator = Evaluation([item['extraction']], context)
     def periods(rules):
         for rule in rules:
-            if rule.get('op') in ('overlap', 'window', 'point_window') and 'context.training_start' in rule.get('fields', []):
+            if rule.get('op') in ('overlap', 'window', 'point_window', 'date_occurs_in_period') and 'context.training_start' in rule.get('fields', []):
                 yield evaluator.evaluate(rule)
             yield from periods(rule.get('children', []))
-    checks = list(periods(entry.get('common', []) + entry['checks']))
+    checks = list(periods(entry.get('common', []) + entry['checks'] + entry.get('comparison_checks', [])))
+    suggestion = suggest_period(item)
+    endpoints = [suggestion['date_evidence'][key] for key in ('start_date', 'end_date')]
+    if suggestion['status'] == 'suggested' and all(
+            point['value'] and point['evidence'] and 'created_at' not in point['fields']
+            for point in endpoints):
+        period_start, period_end = (date.fromisoformat(point['value']) for point in endpoints)
+        overlaps = period_start <= end and start <= period_end
+        checks.append({
+            'id': 'suggested_period_overlap', 'label': '문서 근거 기간과 훈련 기간 대조',
+            'status': 'pass' if overlaps else 'fail',
+            'required_fields': list(dict.fromkeys(field for point in endpoints for field in point['fields'])),
+            'evidence': [proof for point in endpoints for proof in point['evidence']],
+            'values': {'start_date': period_start.isoformat(), 'end_date': period_end.isoformat(),
+                       'context.training_start': start.isoformat(), 'context.training_end': end.isoformat()},
+            'message': suggestion['basis'],
+        })
     return {'overlaps': any(check['status'] == 'pass' for check in checks), 'checks': checks}
 
 
@@ -251,12 +259,16 @@ def field_definitions():
 
 
 @router.get('/submissions')
-def submission_list():
+def submission_list(summary: bool = False):
+    if summary:
+        return submissions.list_summaries()
     return [review_item(item) for item in submissions.list_all() if not item.get('archived')]
 
 
-def stored(id):
-    try: return review_item(submissions.get(id))
+def stored(id, *, review=True):
+    try:
+        item = submissions.get(id)
+        return review_item(item) if review else item
     except KeyError as exc: raise HTTPException(404, '제출 건을 찾을 수 없습니다.') from exc
 
 
@@ -267,7 +279,7 @@ def submission_detail(id: str):
 
 @router.get('/submissions/{id}/pdf')
 def submission_pdf(id: str, download: bool = False):
-    item = stored(id)
+    item = stored(id, review=False)
     path = submissions.root() / (item['id'] + '.pdf')
     if not path.is_file(): raise HTTPException(404, '원본 PDF를 찾을 수 없습니다.')
     return FileResponse(path, media_type='application/pdf', filename=item['filename'] if download else None,
@@ -277,23 +289,18 @@ def submission_pdf(id: str, download: bool = False):
 @router.post('/submissions', status_code=202)
 def create_submission(application_type: str = Form(...), military_number: str = Form(''),
                       applicant_name: str = Form(''), file: UploadFile = File(...)):
-    try: selected_fields(application_type)
+    try: application, _ = selected_fields(application_type)
     except ValueError as exc: raise HTTPException(422, str(exc)) from exc
     id = 'qwen_' + uuid4().hex
     path = None
     completed = False
     try:
         path = submissions.root() / (id + '.pdf')
-        size = 0
-        with path.open('xb') as stream:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > 20 * 1024 * 1024: raise HTTPException(413, 'PDF는 20MB 이하만 지원합니다.')
-                stream.write(chunk)
+        write_upload(file, path)
         item = submissions.save({'id': id, 'filename': Path(file.filename or 'document.pdf').name,
             'saved_path': f'/submissions/{id}/pdf', 'military_number': military_number.strip(),
             'applicant_name': applicant_name, 'application_type': application_type,
-            'reason_category': catalog()[1][application_type]['label'], 'extraction': {'fields': {}, 'application_type': application_type},
+            'reason_category': application['label'], 'extraction': {'fields': {}, 'application_type': application_type},
             'analysis_state': 'queued', 'analysis_error': None, 'review_checks': {}, 'review_revision': 0,
             'verification': None, 'context': {}, 'status': 'pending', 'note': None,
             'confirmation_requested': False, 'created_at': submissions.now(), 'decided_at': None})
@@ -344,7 +351,7 @@ def reanalyze_submission(id: str):
 
 @router.get('/submissions/{id}/pages/{page}/image')
 def page_image(id: str, page: int):
-    stored(id)
+    stored(id, review=False)
     with render_busy, pdfplumber.open(submissions.root()/(id+'.pdf')) as pdf:
         if page < 1 or page > len(pdf.pages): raise HTTPException(404, '해당 페이지가 없습니다.')
         image = pdf.pages[page-1].to_image(resolution=180, antialias=True).original
@@ -409,24 +416,21 @@ def verify_submission(id: str, payload: StoredVerification):
 class DecisionRequest(BaseModel):
     decision: Literal['approved', 'declined']
     note: str | None = Field(default=None, max_length=2000)
+    revision: int | None = Field(default=None, ge=0)
 
 
 @router.post('/submissions/{id}/decision')
-def submission_decision(id: str, payload: DecisionRequest):
+def submission_decision(id: str, payload: DecisionRequest, actor: User = Depends(get_current_user)):
     require_complete(stored(id))
-    def mutate(current):
-        if payload.decision == 'approved' and not current.get('military_number'):
-            raise HTTPException(422, '먼저 대상자를 연결하세요.')
-        if current['status'] == payload.decision: return
-        if current['status'] != 'pending': raise HTTPException(409, '이미 처리된 신청입니다.')
-        require_complete(current)
-        if payload.decision == 'approved':
-            current = review_item(current)
-            checks = current['review_checks']
-            if not current['review_items'] or not all(checks.get(check['id']) is True for check in current['review_items']):
-                raise HTTPException(409, '모든 근거 항목을 확인해야 최종 승인할 수 있습니다.')
-        current.update(status=payload.decision, decided_at=submissions.now(), note=payload.note, confirmation_requested=False)
-    return submissions.update(id, mutate)
+    if payload.decision == 'approved':
+        raise HTTPException(409, '적용 기간과 훈련을 지정한 업무 승인 API를 사용하세요.')
+    with submissions.connect() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        if linked_postponement(connection, id) is not None:
+            raise HTTPException(409, '연결된 신청은 업무 반려 API를 사용하세요.')
+        return submissions.update_in_transaction(connection, id,
+            lambda current: apply_decision(current, payload.decision, payload.note, payload.revision,
+                                           actor=actor_name(actor.username)))
 
 
 class ConfirmationRequest(BaseModel):
@@ -442,6 +446,17 @@ def request_confirmation(id: str, payload: ConfirmationRequest):
     return submissions.update(id, mutate)
 
 
+def write_upload(file, path):
+    """Apply the same upload size limit to stored and temporary PDF requests."""
+    size = 0
+    with path.open('xb') as stream:
+        while chunk := file.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > 20 * 1024 * 1024:
+                raise HTTPException(413, 'PDF는 20MB 이하만 지원합니다.')
+            stream.write(chunk)
+
+
 @router.post('/extract-pdf')
 def extract_pdf_endpoint(application_type: str = Form(...), file: UploadFile = File(...),
                          applicant_name: str | None = Form(None)):
@@ -454,13 +469,7 @@ def extract_pdf_endpoint(application_type: str = Form(...), file: UploadFile = F
     try:
         with TemporaryDirectory(prefix='qwen-pdf-') as folder:
             path = Path(folder) / 'document.pdf'
-            size = 0
-            with path.open('wb') as stream:
-                while chunk := file.file.read(1024 * 1024):
-                    size += len(chunk)
-                    if size > 20 * 1024 * 1024:
-                        raise HTTPException(413, 'PDF는 20MB 이하만 지원합니다.')
-                    stream.write(chunk)
+            write_upload(file, path)
             return extract_application(path, application_type, applicant_name=applicant_name)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

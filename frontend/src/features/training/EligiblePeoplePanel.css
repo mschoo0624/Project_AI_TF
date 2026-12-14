@@ -1,0 +1,22 @@
+/* 대상자 보기 panel. Minimum font size 13px. */
+.ep-toggle { min-height:34px; padding:0 12px; border:1px solid #cfd8e6; border-radius:6px; background:#fff; color:#24406b; font-size:13px; font-weight:650; cursor:pointer; }
+.ep-toggle[aria-expanded="true"] { border-color:#2260df; background:#eef4ff; }
+.ep-panel { display:grid; gap:12px; margin:12px 0; padding:14px; border:1px solid #dfe5ee; border-radius:8px; background:#fbfcfe; font-size:13px; }
+.ep-header { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; }
+.ep-header h3 { margin:0; color:#1d2a3f; font-size:15px; }
+.ep-header span { color:#5f6d82; font-size:13px; }
+.ep-note { margin:0; color:#5f6d82; font-size:13px; }
+.ep-note.is-error { color:#b42318; }
+.ep-retry { justify-self:start; min-height:32px; padding:0 12px; border:1px solid #d7dfeb; border-radius:5px; background:#fff; color:#354255; font-size:13px; cursor:pointer; }
+.ep-group h4 { margin:0 0 6px; color:#1764d2; font-size:14px; }
+.ep-group h4 small { color:#5f6d82; font-size:13px; font-weight:500; }
+.ep-table-wrap { overflow:auto; max-height:320px; border:1px solid #e3e8f0; border-radius:6px; background:#fff; }
+.ep-table { width:100%; border-collapse:collapse; font-size:13px; }
+.ep-table th, .ep-table td { padding:7px 10px; border-bottom:1px solid #edf1f6; text-align:left; white-space:nowrap; font-size:13px; }
+.ep-table th { position:sticky; top:0; background:#f4f7fb; color:#3b4a60; font-weight:700; }
+.ep-table td:last-child { white-space:normal; }
+.ep-num { font-variant-numeric:tabular-nums; }
+.ep-excluded summary { cursor:pointer; color:#344153; font-size:14px; font-weight:700; }
+.ep-chips { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; padding:0; list-style:none; }
+.ep-chips li { padding:4px 10px; border:1px solid #e5d3ad; border-radius:999px; background:#fff8ea; color:#6b4c12; font-size:13px; }
+.ep-chips strong { margin-left:4px; }

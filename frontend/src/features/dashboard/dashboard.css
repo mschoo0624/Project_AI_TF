@@ -42,3 +42,8 @@
 .dash-item.is-editing > .react-resizable-handle { display:block; position:absolute; z-index:6; left:50%; right:auto; bottom:-9px; width:56px; height:18px; margin:0 0 0 -28px; padding:0; background:none; cursor:ns-resize; transform:none; }
 .dash-item.is-editing > .react-resizable-handle::after { content:''; position:absolute; left:0; right:0; top:50%; width:auto; height:6px; margin-top:-3px; border:2px solid #fff; border-radius:4px; background:#2563eb; box-shadow:0 1px 4px #10243b40; box-sizing:border-box; transform:none; }
 .dash-item.is-editing > .react-resizable-handle:hover::after { background:#1d4ed8; }
+
+/* 바로가기를 사이드 폭(282)에 둘 때: 2열, 칸 폭은 카드에 맞춰 늘어남 */
+.dash-item > .home-shortcuts.is-side { grid-template-columns:repeat(var(--shortcut-columns,2),minmax(0,1fr)); }
+.dash-item > .home-shortcuts.is-side .home-shortcut { width:auto; min-width:0; }
+.dash-item > .home-shortcuts.is-side .home-shortcut-label { font-size:15px; }

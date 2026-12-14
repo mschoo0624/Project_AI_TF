@@ -1,7 +1,7 @@
 // 부대관리 화면 권한. 기존 auth의 role(approver=동대장, scheduler=상근예비역, viewer=감사실)을 따릅니다.
 // 화면에서 버튼을 숨기는 용도일 뿐이므로, 백엔드를 연결할 때 서버에서도 같은 검사가 필요합니다.
-import { readAuth } from '../training/auth'
-import type { AuthUser } from '../training/auth'
+import { readAuth } from '../auth/auth'
+import type { AuthUser } from '../auth/auth'
 
 export type UnitPermissions = {
   schedule: boolean

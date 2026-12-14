@@ -1,18 +1,33 @@
 """Person request and response schemas."""
 
 from datetime import date
-from typing import Literal
+from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 OperationalStatus = Literal[
 	"보류", "편성 가능", "편성 완료", "연기", "고발대상자", "학생예비군",
-	"동원미지정", "동원지정 대상 아님", "0년차", "비활성", "휴가 중", "국외 체류",
+	"동원미지정", "동원지정 대상 아님", "0년차", "9년차 이상", "비활성", "휴가 중", "국외 체류",
 	"연차 미등록", "연차 확인 필요", "직책 미등록", "동원 상태 미등록", "동원 상태 확인 필요",
+	"동원 구분 미등록", "동원 구분 확인 필요",
 	"등록 상태 확인 필요", "편성 확인 필요",
 ]
 
-class PersonBase(BaseModel):
+class PersonMobilizationFields(BaseModel):
+	callup_unit: str | None = Field(default=None, max_length=100)
+	assembly_time: str | None = Field(default=None, max_length=100)
+	response_time: str | None = Field(default=None, max_length=100)
+	address: str | None = Field(default=None, max_length=255)
+
+	@field_validator("callup_unit", "assembly_time", "response_time", "address", mode="before")
+	@classmethod
+	def empty_to_none(cls, value):
+		if isinstance(value, str):
+			return value.strip() or None
+		return value
+
+
+class PersonBase(PersonMobilizationFields):
 	name: str
 	branch: str
 	rank: str | None = None
@@ -28,9 +43,15 @@ class PersonBase(BaseModel):
 	status: str = "active"
 	squad_id: int | None = None
 
+	# Inputs must declare a designation for 동원 연차; read schemas render stored data
+	# as-is so people with 동원 구분 미등록 appear in lists with that blocker instead
+	# of breaking the response.
+	_require_mobilization: ClassVar[bool] = True
+
 	@model_validator(mode="after")
 	def validate_training_category(self) -> "PersonBase":
-		if 1 <= self.service_year <= 4 and self.mobilization_status not in {
+		if type(self)._require_mobilization and 1 <= self.service_year <= 4 \
+				and self.mobilization_status not in {
 			"지정",
 			"동원지정",
 			"미지정",
@@ -55,7 +76,7 @@ class PersonCreate(PersonBase):
 		description="이전 부대 이수 훈련 시간 (null이면 신규, > 0 이면 예비군 전입)",
 	)
 
-class PersonUpdate(BaseModel):
+class PersonUpdate(PersonMobilizationFields):
 	name: str | None = None
 	branch: str | None = None
 	rank: str | None = None
@@ -70,7 +91,7 @@ class PersonUpdate(BaseModel):
 	status: str | None = None
 	squad_id: int | None = None
 
-class PersonProfileUpdate(BaseModel):
+class PersonProfileUpdate(PersonMobilizationFields):
 	model_config = ConfigDict(extra="forbid")
 	military_number: str
 	name: str
@@ -86,8 +107,18 @@ class PersonProfileUpdate(BaseModel):
 class PersonRead(PersonBase):
 	model_config = ConfigDict(from_attributes=True)
 
+	_require_mobilization: ClassVar[bool] = False
+
 	military_number: str
+	service_year: int | None = None
+	position: str | None = None
+	mobilization_status: str | None = None
 	operational_statuses: list[OperationalStatus] = Field(default_factory=list)
+
+	@model_validator(mode="after")
+	def validate_training_category(self) -> "PersonRead":
+		# Stored incomplete records are readable; status badges explain missing facts.
+		return self
 
 
 class TrainingHoursSummary(BaseModel):
@@ -111,3 +142,8 @@ class PersonRosterRead(PersonRead):
 	specialty_name: str | None = None
 	specialty_category: str | None = None
 	training_hours_summary: TrainingHoursSummary | None = None
+	formation_category: str | None = None
+	formation_category_label: str | None = None
+	squad_category: str | None = None
+	squad_category_label: str | None = None
+	training_type: str | None = None

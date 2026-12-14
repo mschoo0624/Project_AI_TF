@@ -13,7 +13,6 @@ position = sys.argv[4] if len(sys.argv) > 4 else "동대장"
 if position not in POSITION_ROLES:
     sys.exit("구분은 동대장 / 상근예비역 / 감사실 중 하나여야 합니다.")
 
-
 init_db()  # unit_code, position 컬럼이 없으면 추가
 db = SessionLocal()
 user = db.scalar(select(User).where(User.username == username))

@@ -37,7 +37,6 @@ from user.app.database import get_db
 from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
 from user.app.models.person import Person
-from user.app.models.postpoment import Postponement
 from user.app.models.user import User
 from user.app.models.training_recalculation import (
 	TrainingCarryover,
@@ -51,6 +50,7 @@ from user.app.schemas.education import (
 	TrainingRecordUpdate,
 )
 from user.app.services.training import (
+	_approved_deferral_record_ids,
 	all_training_progress,
     ATTENDANCE_HOURS_REQUIRED,
     ATTENDANCE_ZERO_HOURS,
@@ -58,6 +58,9 @@ from user.app.services.training import (
 	ROUND_POSTPONED,
 	ROUND_SCHEDULED,
 	UNEXCUSED_ABSENCE,
+    load_training_inputs,
+    effective_attendance_status,
+    training_absence_assessment,
     mobilization_status_for_year,
     training_record_required_hours,
 	training_round_sequence_error,
@@ -78,31 +81,6 @@ def _get_person_or_404(military_number: str, db: Session) -> Person:
 	if person is None:
 		raise HTTPException(status_code=404, detail="Reservist not found")
 	return person
-
-
-def _approved_deferral_record_ids(
-	db: Session, person_id: str, records: list[Education]
-) -> set[int]:
-	rows = db.scalars(select(Postponement).where(
-		Postponement.person_id == person_id,
-		Postponement.status == "approved",
-		Postponement.type.in_({"delay", "연기"}),
-	)).all()
-	approved: set[int] = set()
-	for record in records:
-		for item in rows:
-			linked = item.education_record_id == record.id
-			in_period = (
-				record.scheduled_date is not None
-				and item.start_date is not None
-				and item.end_date is not None
-				and item.start_date <= record.scheduled_date <= item.end_date
-				and (item.training_year is None or item.training_year == record.training_year)
-			)
-			if linked or in_period:
-				approved.add(record.id)
-				break
-	return approved
 
 
 def _validate_session_date(
@@ -292,13 +270,9 @@ def get_training_hours(
 	db: Session = Depends(get_db),
 ) -> dict[str, object]:
 	person = _get_person_or_404(military_number, db)
-	derived_exists = db.scalar(select(TrainingYearResult.id).where(
-		TrainingYearResult.person_id == military_number
-	).limit(1))
-	if derived_exists is None:
-		recalculate_person(db, military_number, 1, "initial_backfill", "system")
-		db.commit()
-	progress = all_training_progress(db, person)
+	inputs = load_training_inputs(db, [person])[military_number]
+	progress = all_training_progress(db, person, inputs=inputs)
+	trigger_ids = {item['record_id'] for item in training_absence_assessment(db, person, inputs=inputs).triggers}
 	year_results = db.scalars(
 		select(TrainingYearResult).where(TrainingYearResult.person_id == military_number)
 		.order_by(TrainingYearResult.service_year, TrainingYearResult.training_type)
@@ -387,23 +361,21 @@ def get_training_hours(
 				),
 				"schedule_id": record.schedule_id,
 				"attendance_status": record.attendance_status,
+				"effective_attendance_status": effective_attendance_status(record, inputs),
+				"prosecution_trigger": record.id in trigger_ids,
 				"training_hours": record.training_hours,
 				"source_kind": record.source_kind,
 				"confirmed_by": record.confirmed_by,
 				"version": record.version,
 				"required_hours": training_record_required_hours(
 					record.training_type, record.education_year,
-					mobilization_status_for_year(db, person, record.education_year),
+					mobilization_status_for_year(db, person, record.education_year, inputs=inputs),
 					person.branch, person.rank, person.position,
 					bool(progress[record.education_year]["officer_type_ii_makeup"]),
 				),
 				"notes": record.notes,
 			}
-			for record in db.scalars(
-				select(Education)
-				.where(Education.person_id == military_number)
-				.order_by(Education.education_year, Education.training_year, Education.id)
-			).all()
+			for record in sorted(inputs.records, key=lambda row: (row.education_year, row.training_year or 0, row.id))
 		],
 	}
 

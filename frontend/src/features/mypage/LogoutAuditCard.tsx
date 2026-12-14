@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiBase, authenticatedFetch } from '../training/auth'
+import { apiBase, authenticatedFetch } from '../auth/auth'
 import { dongdaesOfAudit, unitName } from './orgData'
 
 // 감사실용: 확인할 일이 남은 채 로그아웃한 기록. 서버가 로그아웃 때 남긴 audit_log를 보여 줍니다.

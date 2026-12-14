@@ -105,14 +105,14 @@ export default function ResourceManagement(
       </div>
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'organization'}>
-      <OrganizationPage revision={revision} onDataChanged={refreshResourceData} />
+      <OrganizationPage revision={revision} onDataChanged={refreshResourceData} onOpenTrainingEvent={onOpenTrainingEvent} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
       <ReviewManagement active={activeTab === 'hold'} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'travel'}><TravelManagementPage active={activeTab === 'travel'} revision={revision} onDataChanged={refreshResourceData} /></div>
     <div id="resource-prosecution" className="rm-tab-pane" hidden={activeTab !== 'prosecution'}>
-      <ProsecutionPage revision={revision} />
+      <ProsecutionPage revision={revision} active={activeTab === 'prosecution'} />
     </div>
   </section>
 }

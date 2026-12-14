@@ -5,7 +5,7 @@ import type { Layout, LayoutItem } from 'react-grid-layout'
 import { absoluteStrategy } from 'react-grid-layout/core'
 import 'react-grid-layout/css/styles.css'
 import './features/dashboard/dashboard.css'
-import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SIZE_OPTIONS, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
+import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SHORTCUT_SIDE_COLUMNS, SIZE_OPTIONS, currentSizeKey, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
 import type { SizeKey, WidgetId } from './features/dashboard/dashboardLayout'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
@@ -34,7 +34,8 @@ import { resourceTabs } from './features/resource/resourceTabs'
 import type { ResourceTabId } from './features/resource/resourceTabs'
 import WorkLogManagement from './features/worklog/WorkLogManagement'
 import { useWorkLogDay } from './features/worklog/useWorkLogDay'
-import LogoutGuard, { performLogout, requestLogout } from './features/training/LogoutGuard'
+import LogoutGuard from './features/auth/LogoutGuard'
+import { performLogout, requestLogout } from './features/auth/logout'
 import ChatLauncher from './features/chatbot/ChatLauncher'
 import LegalChatbot from './features/chatbot/LegalChatbot'
 import OnnuriPage from './features/chatbot/OnnuriPage'
@@ -55,8 +56,8 @@ import type { Conversation } from './features/messenger/messengerData'
 import { trainingTabs } from './features/training/trainingtabs'
 import type { TrainingTabId } from './features/training/trainingtabs'
 import PersonQuickSearch from './features/quicksearch/PersonQuickSearch'
-import TrainingAuthControl, { TrainingLoginPage } from './features/training/TrainingAuthControl'
-import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, touchActivity, apiBase, authenticatedFetch, clearAuth, readAuth } from './features/training/auth'
+import TrainingAuthControl, { TrainingLoginPage } from './features/auth/TrainingAuthControl'
+import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, touchActivity, apiBase, authenticatedFetch, clearAuth, readAuth } from './features/auth/auth'
 
 
 const featurePages = [
@@ -148,12 +149,13 @@ function isComposition(value: unknown): value is Composition {
     && data.positions.every(item => !!item && typeof item.label === 'string' && isCount(item.count))
 }
 
-function CompositionPanel({ data, error }: { data: Composition | null; error: string }) {
+function CompositionPanel({ data, error, mode = 'all' }: { data: Composition | null; error: string; mode?: 'all' | 'summary' | 'positions' }) {
   const colors = ['#2162e5', '#619eef', '#b8d5fc', '#c4cbd5']
   const years = Object.entries(data?.service_years ?? {})
   const maximum = Math.max(1, ...(data?.positions.map(item => item.count) ?? []))
   return <section className="home-composition" aria-label="DB 대상자 구성" aria-busy={!data && !error}>
     <h2>대상자 구성</h2>
+    {mode !== 'positions' && <>
     <div className="home-composition-head">
       <div className="home-composition-tile"><span>간부</span><strong>{data?.officers.toLocaleString('ko-KR') ?? '—'} <small>명</small></strong></div>
       <div className="home-composition-tile"><span>일반 병사</span><strong>{data?.soldiers.toLocaleString('ko-KR') ?? '—'} <small>명</small></strong></div>
@@ -164,13 +166,16 @@ function CompositionPanel({ data, error }: { data: Composition | null; error: st
       {years.map(([label, count], index) => <span key={label} style={{ flex: `${count} 1 0%`, backgroundColor: colors[index] }} />)}
     </div>
     <div className="home-service-legend">{years.filter(([, count], index) => index < 3 || count > 0).map(([label, count]) => <span key={label}><i style={{ backgroundColor: colors[years.findIndex(([key]) => key === label)] }} />{label} {count.toLocaleString('ko-KR')}명</span>)}</div>
-    <div className="home-composition-divider" />
+    </>}
+    {mode === 'all' && <div className="home-composition-divider" />}
+    {mode !== 'summary' && <>
     <h3>보직별 인원</h3>
     <div className="home-category-list">{data?.positions.map(item => <div className="home-category-row" key={item.label}>
       <span title={item.label}>{item.label}</span>
       <div className="home-category-track"><i style={{ width: `${item.count / maximum * 100}%` }} /></div>
       <strong>{item.count.toLocaleString('ko-KR')}명</strong>
     </div>)}</div>
+    </>}
     {!data && <p className="home-data-note" role={error ? 'alert' : 'status'}>{error || '대상자 구성 조회 중…'}</p>}
     {data && data.positions.length === 0 && <p className="home-data-note">등록된 인원이 없습니다.</p>}
   </section>
@@ -236,7 +241,7 @@ function UserCard({ onNavigate, onCustomize, editing = false }: { onNavigate: (p
     </dl>
     <div className="home-user-actions">
       <button type="button" onClick={() => onNavigate('mypage')}>마이페이지</button>
-      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '대시보드 커스텀'}</button>
+      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '홈 편집'}</button>
       <button type="button" className="is-logout" onClick={() => void requestLogout()}>로그아웃</button>
     </div>
   </section>
@@ -349,8 +354,8 @@ function App() {
     <div className="system-body">
       <aside className={`sidebar${activePage === 'onnuri' ? ' chat-launcher-away' : ''}`} aria-label="주 메뉴">
         <SidebarClock />
-        <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="대시보드로 이동" title="대시보드로 이동">
-          <Icon name="dashboard" size={20} />대시보드
+        <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈으로 이동" title="홈으로 이동">
+          <Icon name="dashboard" size={20} />홈
         </button>
         {featurePages.map(page => {
           const hasSubmenus = page.id === 'reserve' || page.id === 'resource' || page.id === 'worklog' || page.id === 'training'
@@ -396,8 +401,8 @@ function App() {
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />
-  : activePage === 'reserve' ? <UnitManagement key={readAuth()?.user.username ?? ''} selectedTab={unitLanding} onTabChange={setUnitLanding} forecast={<HomeForecastSection />} onOpenTraining={openTrainingEvent} />
-  : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
+            : activePage === 'reserve' ? <UnitManagement key={readAuth()?.user.username ?? ''} selectedTab={unitLanding} onTabChange={setUnitLanding} forecast={<HomeForecastSection />} onOpenTraining={openTrainingEvent} />
+            : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
             : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void requestLogout()} onGoWorklog={() => navigate('worklog')} />
             : activePage === 'onnuri' ? <OnnuriPage onCopilotAction={runCopilotAction} onDataChanged={() => setDataRevision(value => value + 1)} revision={dataRevision} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
@@ -590,12 +595,16 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   const [editing, setEditing] = useState(startEditing)
   const visibleShortcuts = shortcuts.filter(item => !config.hiddenShortcuts.includes(item.id))
   // 높이 조절은 커스텀(편집) 중에만 가능합니다.
-  const layout = buildLayout(config, visibleShortcuts.length).map(item => item.i === 'contact' && contactAlerts.length === 0
-    ? { ...item, h: 56, minH: 56, maxH: 56, isResizable: false } // 연락이 없으면 한 줄짜리 얇은 카드
-    : { ...item, isResizable: editing && item.isResizable })
+  const layout = buildLayout(config, visibleShortcuts.length).map(item => ({ ...item, isResizable: editing && item.isResizable }))
   const toggleWidget = (id: WidgetId) => update(current => ({ ...current, hidden: current.hidden.includes(id) ? current.hidden.filter(item => item !== id) : [...current.hidden, id] }))
   const toggleShortcut = (id: string) => update(current => ({ ...current, hiddenShortcuts: current.hiddenShortcuts.includes(id) ? current.hiddenShortcuts.filter(item => item !== id) : [...current.hiddenShortcuts, id] }))
-  const setWidgetSize = (id: WidgetId, key: SizeKey) => update(current => ({ ...current, sizes: { ...current.sizes, [id]: key } }))
+  // 주요 일정의 작게/보통/크게는 높이 프리셋이라, 고르면 끌어서 정한 높이는 지웁니다.
+  const setWidgetSize = (id: WidgetId, key: SizeKey) => update(current => {
+    const heights = { ...current.heights }
+    if (id === 'schedule') delete heights.schedule
+    return { ...current, sizes: { ...current.sizes, [id]: key }, heights }
+  })
+  const shortcutsSide = config.sizes.shortcuts === 'side'
   const commitLayout = (_next: Layout, _old: LayoutItem | null, moved: LayoutItem | null) => {
     if (!moved || LOCKED_WIDGETS.includes(moved.i as WidgetId)) return
     const snapped = snapPosition(layout, moved.i, moved.x, moved.y)
@@ -619,20 +628,25 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     const rowMates = layout.filter(item => item.i !== id && inRow(item))
     const target = rowMates.map(item => item.h).sort((x, y) => Math.abs(x - resized.h) - Math.abs(y - resized.h))[0]
     const height = clamp(target !== undefined && Math.abs(target - resized.h) <= SNAP ? target : resized.h)
-    // 높이를 끌 수 있는 같은 줄 위젯은 함께 같은 높이로 맞춰 줄이 어긋나지 않게 합니다.
-    const matched = rowMates.filter(item => HEIGHT_RESIZABLE.includes(item.i as WidgetId))
-    const row = [before, ...matched]
-    const oldBottom = Math.max(...layout.filter(inRow).map(item => item.y + item.h))
-    const newBottom = Math.max(...layout.filter(inRow).map(item => item.y + (item.i === id || matched.includes(item) ? height : item.h)))
-    const delta = newBottom - oldBottom
-    // 이 줄 아래에서 가로로 겹치는 위젯은 줄이 늘고 준 만큼 따라 내려갑니다.
-    const below = (item: LayoutItem) => !inRow(item) && item.y >= oldBottom - 1 && !item.static
-      && layout.filter(inRow).some(mate => item.x < mate.x + mate.w && item.x + item.w > mate.x)
+    // 끌어 놓은 위젯의 높이만 바꿉니다. 같은 줄의 다른 위젯은 각자 정한 높이를 유지합니다.
+    // 높이가 바뀐 위젯의 바로 아래(가로로 겹치는) 위젯만 따라 움직입니다. 다른 열은 그대로 둡니다.
+    const overlapsX = (a: LayoutItem, b: LayoutItem) => a.x < b.x + b.w && a.x + a.w > b.x
+    const delta = height - before.h
+    const nextY = new Map(layout.map(item => [item.i, item.y]))
+    const moved = new Set<string>([id])
+    for (const item of [...layout].sort((a, b) => a.y - b.y)) {
+      if (item.i === id || item.static) continue
+      const above = layout.filter(other => other.i !== item.i && other.y + other.h <= item.y + 1 && overlapsX(other, item))
+      if (!above.some(other => moved.has(other.i))) continue
+      const floor = Math.max(0, ...above.map(other => nextY.get(other.i)! + (other.i === id ? height : other.h)))
+      const y = delta > 0 ? Math.max(item.y, floor) : Math.max(floor, item.y + delta)
+      if (y !== item.y) { nextY.set(item.i, y); moved.add(item.i) }
+    }
     update(current => {
       const positions = { ...current.positions }
-      for (const item of layout) if (!item.static) positions[item.i as WidgetId] = { x: item.x, y: below(item) ? Math.max(0, item.y + delta) : item.y }
+      for (const item of layout) if (!item.static) positions[item.i as WidgetId] = { x: item.x, y: nextY.get(item.i)! }
       const heights = { ...current.heights }
-      for (const item of row) heights[item.i as WidgetId] = height
+      heights[id] = height
       return { ...current, positions, heights }
     })
   }
@@ -794,19 +808,17 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
       </section>
     </>,
     contact: <>
-      {contactAlerts.length === 0 ? <section className="home-panel is-notify is-contact is-empty" aria-label="연락 알림">
-        <span className="home-panel-chip"><Icon name="inbox" size={14} />연락 알림</span>
-        <span className="home-empty-line">새 연락이 없습니다</span>
-      </section> : <section className="home-panel is-notify is-contact" aria-label="연락 알림">
+      <section className="home-panel is-notify is-contact" aria-label="연락 알림">
         <span className="home-panel-chip"><Icon name="inbox" size={14} />연락 알림</span>
         <div className="home-bubble-list">
+          {contactAlerts.length === 0 && <p className="home-empty-line">새 연락이 없습니다</p>}
           {contactAlerts.slice(0, NOTIFY_LIMIT).map(a => <button type="button" className="home-bubble" key={a.id} onClick={() => onOpenMessenger(a.id)}><strong>{a.title}</strong><span>{a.time}</span></button>)}
         </div>
         <button type="button" className="home-panel-more is-link" onClick={() => onOpenMessenger()}>전체 보기 ›</button>
-      </section>}
+      </section>
     </>,
     shortcuts: <>
-<nav className="home-shortcuts" aria-label="바로가기" style={{ '--shortcut-columns': Math.min(SHORTCUT_MAX_COLUMNS, visibleShortcuts.length) } as CSSProperties}>
+<nav className={`home-shortcuts${shortcutsSide ? ' is-side' : ''}`} aria-label="바로가기" style={{ '--shortcut-columns': shortcutsSide ? SHORTCUT_SIDE_COLUMNS : Math.min(SHORTCUT_MAX_COLUMNS, visibleShortcuts.length) } as CSSProperties}>
   {visibleShortcuts.map(item => <button type="button" className="home-shortcut" key={item.label} onClick={() => item.onClick ? item.onClick() : onNavigate(item.page)}>
     <span className="home-shortcut-icon">
       {/[/:]/.test(item.icon)
@@ -817,7 +829,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   </button>)}
 </nav>
     </>,
-    composition: <CompositionPanel data={summary?.composition ?? null} error={summaryError} />,
+    composition: <CompositionPanel data={summary?.composition ?? null} error={summaryError} mode={config.sizes.composition as 'all' | 'summary' | 'positions' | undefined} />,
     briefing: <>
       <section className="home-panel is-notify is-todo" aria-label="오늘 확인할 일">
         <span className="home-panel-chip"><Icon name="bell" size={14} />오늘 확인할 일{briefingLoaded && !(briefingError && briefingItems.length === 0) ? ` ${taskCount(briefingItems)}건` : ''}</span>
@@ -839,10 +851,10 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     </>,
   }
 
-  return <section className="home-dashboard" aria-label="홈 대시보드">
+  return <section className="home-dashboard" aria-label="홈">
     {editing && <div className="dash-toolbar">
       <div className="dash-toolbar-head">
-        <strong>대시보드 편집</strong>
+        <strong>홈 편집</strong>
         <span>위젯을 끌어서 옮기고, 표시 여부와 크기를 고르세요. 변경은 자동 저장됩니다.</span>
         <div className="dash-toolbar-buttons">
           <button type="button" onClick={reset}>기본값으로 되돌리기</button>
@@ -869,7 +881,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
           {editing && !item.static && <div className="dash-edit-overlay">
             <span className="dash-edit-label">{WIDGET_LABELS[id]}</span>
             <div className="dash-edit-controls">
-              {options?.map(option => <button type="button" key={option.key} aria-pressed={option.w === item.w && (HEIGHT_RESIZABLE.includes(id) || option.h === item.h)} onClick={() => setWidgetSize(id, option.key)}>{option.label}</button>)}
+              {options?.map(option => <button type="button" key={option.key} aria-pressed={currentSizeKey(id, config) === option.key} onClick={() => setWidgetSize(id, option.key)}>{option.label}</button>)}
               <button type="button" className="is-hide" onClick={() => toggleWidget(id)}>숨기기</button>
             </div>
           </div>}
@@ -1096,9 +1108,11 @@ function PopulationForecast() {
 
 function AuthGate() {
   const [auth, setAuth] = useState(readAuth)
-  const [checking, setChecking] = useState(() => readAuth() !== null)
-  const [sessionError, setSessionError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [session, setSession] = useState<{ token: string; retry: number; error: string } | null>(null)
+  const token = auth?.token
+  const checking = Boolean(token && (session?.token !== token || session.retry !== retry))
+  const sessionError = !token || checking ? '' : session?.error ?? ''
 
   useEffect(() => {
     const refresh = () => setAuth(readAuth())
@@ -1108,21 +1122,20 @@ function AuthGate() {
 
   // 저장된 토큰이 아직 유효한지 서버에 확인
   useEffect(() => {
-    if (!auth) { setChecking(false); return }
+    if (!token) return
     let cancelled = false
-    setChecking(true)
-    setSessionError('')
     authenticatedFetch(`${apiBase()}/auth/me`)
       .then(async res => {
         if (!res.ok) throw new Error('서버에 연결할 수 없습니다.')
         const me = await res.json() as { username: string }
+        if (cancelled) return
         // 개발 모드에선 만료 토큰도 200 + 'unauthenticated'로 와서 직접 걸러줌
         if (me.username === 'unauthenticated') clearAuth()
+        setSession({ token, retry, error: '' })
       })
-      .catch(e => { if (!cancelled) setSessionError(e instanceof Error ? e.message : '세션 확인에 실패했습니다.') })
-      .finally(() => { if (!cancelled) setChecking(false) })
+      .catch(e => { if (!cancelled) setSession({ token, retry, error: e instanceof Error ? e.message : '세션 확인에 실패했습니다.' }) })
     return () => { cancelled = true }
-  }, [auth?.token, retry])
+  }, [token, retry])
 
   if (!auth || checking || sessionError) {
     return <TrainingLoginPage checkingSession={checking} sessionError={sessionError} onRetry={() => setRetry(v => v + 1)} />

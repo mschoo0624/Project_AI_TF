@@ -1,5 +1,5 @@
 {
-  "version": "1.4.3",
+  "version": "1.5.0",
   "basis": "provided_pdf",
   "common": [
     {
@@ -108,6 +108,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -185,6 +206,29 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "실제 출입국 여부와 보류의 계속 365일 이상 체류 요건을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "travel",
+            "label": "출국부터 귀국까지",
+            "op": "range",
+            "fields": [
+              "departure_date",
+              "return_date"
+            ],
+            "start_field": "departure_date",
+            "end_field": "return_date"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -274,6 +318,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "onboard",
+            "label": "승선부터 하선까지",
+            "op": "range",
+            "fields": [
+              "onboard_start",
+              "onboard_end"
+            ],
+            "start_field": "onboard_start",
+            "end_field": "onboard_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -365,6 +430,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -455,6 +541,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -536,6 +643,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -622,6 +750,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -710,6 +859,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -799,6 +969,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -888,6 +1079,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -978,6 +1190,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1067,6 +1300,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1146,6 +1400,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "designation",
+            "label": "지정·임명·등록 효력 기간",
+            "op": "range",
+            "fields": [
+              "designation_start",
+              "designation_end"
+            ],
+            "start_field": "designation_start",
+            "end_field": "designation_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1229,6 +1504,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1323,6 +1619,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1413,6 +1730,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1501,6 +1839,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1576,6 +1935,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "onboard",
+            "label": "승선부터 하선까지",
+            "op": "range",
+            "fields": [
+              "onboard_start",
+              "onboard_end"
+            ],
+            "start_field": "onboard_start",
+            "end_field": "onboard_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1665,6 +2045,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1739,6 +2140,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "공적으로 확인된 생년월일·간부 신분으로 적용 연도를 확인합니다. 세기가 불명확한 생년월일이나 임의 종료일을 사용하지 않습니다."
+        ],
+        "children": [
+          {
+            "id": "cadre_period",
+            "label": "만 41세가 되는 해의 1월 1일 및 간부 신분 해소일 확인",
+            "op": "manual",
+            "fields": [
+              "context.applicant_birth_date",
+              "context.rank_group"
+            ]
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1825,6 +2247,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1909,6 +2352,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -1997,6 +2461,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2073,6 +2558,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "designation",
+            "label": "지정·임명·등록 효력 기간",
+            "op": "range",
+            "fields": [
+              "designation_start",
+              "designation_end"
+            ],
+            "start_field": "designation_start",
+            "end_field": "designation_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2147,6 +2653,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "designation",
+            "label": "지정·임명·등록 효력 기간",
+            "op": "range",
+            "fields": [
+              "designation_start",
+              "designation_end"
+            ],
+            "start_field": "designation_start",
+            "end_field": "designation_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2221,6 +2748,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "designation",
+            "label": "지정·임명·등록 효력 기간",
+            "op": "range",
+            "fields": [
+              "designation_start",
+              "designation_end"
+            ],
+            "start_field": "designation_start",
+            "end_field": "designation_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2300,6 +2848,29 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "학교 규칙과 학적 증명에 따른 재학·교육 기간을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "enrollment",
+            "label": "확인된 재학·교육 기간",
+            "op": "range",
+            "fields": [
+              "enrollment_start",
+              "enrollment_end"
+            ],
+            "start_field": "enrollment_start",
+            "end_field": "enrollment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2375,6 +2946,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "designation",
+            "label": "지정·임명·등록 효력 기간",
+            "op": "range",
+            "fields": [
+              "designation_start",
+              "designation_end"
+            ],
+            "start_field": "designation_start",
+            "end_field": "designation_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2461,6 +3053,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2559,6 +3172,65 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조 제1항 제3호 라목 2) 라): 치료기간의 기준일 및 보류원서 제출일부터 치료 종료일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "treatment_dates",
+            "label": "문서에 명시된 치료 기간",
+            "op": "range",
+            "fields": [
+              "treatment_end"
+            ],
+            "start_field": null,
+            "end_field": "treatment_end",
+            "start_source": "submitted"
+          },
+          {
+            "id": "treatment_duration",
+            "label": "치료 소견에 명시된 기간",
+            "op": "duration",
+            "fields": [
+              "treatment_opinion",
+              "diagnosis_date",
+              "issued_on",
+              "admission_date",
+              "discharge_date",
+              "surgery_date",
+              "injury_date",
+              "onset_date",
+              "treatment_start"
+            ],
+            "text_field": "treatment_opinion",
+            "anchor_field": "diagnosis_date",
+            "anchor_fields": {
+              "진단일": "diagnosis_date",
+              "발급일": "issued_on",
+              "발행일": "issued_on",
+              "작성일": "issued_on",
+              "입원일": "admission_date",
+              "퇴원일": "discharge_date",
+              "수술일": "surgery_date",
+              "부상일": "injury_date",
+              "수상일": "injury_date",
+              "발병일": "onset_date",
+              "사고일": "injury_date",
+              "수술한날": "surgery_date",
+              "진단한날": "diagnosis_date",
+              "치료시작일": "treatment_start"
+            },
+            "duration_pattern": "(?<![\\d.,])(?P<count>\\d+)\\s*(?P<unit>일|주|개월|년)(?:간)?(?:의)?\\s*(?:(?:안정|입원|통원)\\s*(?:및\\s*)?)?(?:치료|가료|요양|안정)(?:가|를|이)?\\s*(?:필요|요함|요한다|하여야|해야)",
+            "exclude_pattern": "(?:치료|가료|요양|안정).{0,30}(?:필요하지|불필요|종료|완료|않|경우|필요\\s*없)|(?:경우|만약|가정|예정이라면)|\\d+\\s*(?:일|주|개월|년)(?:간)?\\s*(?:이상|이하|이내|내외|정도)|(?<![\\d.,/년월-])\\d{1,3}\\s*(?:일|주|개월|년)?\\s*[~～–-]\\s*\\d{1,3}\\s*(?:일|주|개월|년)",
+            "split_pattern": "(?<=[.!?])\\s+|\\n",
+            "start_source": "submitted"
+          }
+        ]
+      },
       "common": [
         {
           "id": "identity",
@@ -2709,6 +3381,29 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "사회봉사 6개월 요건과 처분 종류를 별도로 확인합니다. 모든 수감에 6개월을 일괄 적용하지 않습니다."
+        ],
+        "children": [
+          {
+            "id": "custody",
+            "label": "구속·수감·사회봉사·가석방 해당 처분 기간",
+            "op": "range",
+            "fields": [
+              "custody_start",
+              "custody_end"
+            ],
+            "start_field": "custody_start",
+            "end_field": "custody_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2782,6 +3477,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 기초생활수급자·차상위계층 한부모가족 가장은 보류원서 제출일부터 보류사유 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "registration_submission",
+            "label": "보류 신청 접수일부터 자격 해소일까지",
+            "op": "range",
+            "fields": [
+              "designation_end"
+            ],
+            "start_field": null,
+            "end_field": "designation_end",
+            "start_source": "submitted"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2857,6 +3573,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 기초생활수급자·차상위계층 한부모가족 가장은 보류원서 제출일부터 보류사유 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "registration_submission",
+            "label": "보류 신청 접수일부터 자격 해소일까지",
+            "op": "range",
+            "fields": [
+              "designation_end"
+            ],
+            "start_field": null,
+            "end_field": "designation_end",
+            "start_source": "submitted"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2928,6 +3665,32 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "분기별 법정 기간과 사유 해소일을 담당자가 확인합니다. 다른 분기의 날짜를 합치거나 임의 종료일을 만들지 않습니다."
+        ],
+        "children": [
+          {
+            "id": "female_period",
+            "label": "임신·출산·유산·자녀·배우자·난임치료별 기간 확인",
+            "op": "manual",
+            "fields": [
+              "pregnancy_status",
+              "birth_date",
+              "pregnancy_loss_date",
+              "gestation_weeks",
+              "child_birth_date",
+              "spouse_service_category",
+              "infertility_treatment"
+            ]
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -2991,6 +3754,26 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "진단서 발급일·진단일만으로 병역 변경 효력일이나 보류 종료일을 확정하지 않습니다. 관련 공적 이력·공문 확인이 필요합니다."
+        ],
+        "children": [
+          {
+            "id": "service_change_period",
+            "label": "공적 병역 변경 이력과 해당 지시의 적용 기간 확인",
+            "op": "manual",
+            "fields": [
+              "context.medical_service_history_confirmed"
+            ]
+          }
+        ]
+      },
       "common": [
         {
           "id": "identity",
@@ -3150,6 +3933,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3239,6 +4043,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3323,6 +4148,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3397,6 +4243,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3487,6 +4354,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3563,6 +4451,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "designation",
+            "label": "지정·임명·등록 효력 기간",
+            "op": "range",
+            "fields": [
+              "designation_start",
+              "designation_end"
+            ],
+            "start_field": "designation_start",
+            "end_field": "designation_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3656,6 +4565,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3756,6 +4686,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3901,6 +4852,29 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "학교 규칙과 학적 증명에 따른 재학·교육 기간을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "enrollment",
+            "label": "확인된 재학·교육 기간",
+            "op": "range",
+            "fields": [
+              "enrollment_start",
+              "enrollment_end"
+            ],
+            "start_field": "enrollment_start",
+            "end_field": "enrollment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -3980,6 +4954,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4063,6 +5058,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4147,6 +5163,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4238,6 +5275,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4327,6 +5385,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4412,6 +5491,29 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "학교 규칙과 학적 증명에 따른 재학·교육 기간을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "enrollment",
+            "label": "확인된 재학·교육 기간",
+            "op": "range",
+            "fields": [
+              "enrollment_start",
+              "enrollment_end"
+            ],
+            "start_field": "enrollment_start",
+            "end_field": "enrollment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4499,6 +5601,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4596,6 +5719,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4688,6 +5832,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4780,6 +5945,29 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [
+          "학교 규칙과 학적 증명에 따른 재학·교육 기간을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "enrollment",
+            "label": "확인된 재학·교육 기간",
+            "op": "range",
+            "fields": [
+              "enrollment_start",
+              "enrollment_end"
+            ],
+            "start_field": "enrollment_start",
+            "end_field": "enrollment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4870,6 +6058,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -4947,6 +6156,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "onboard",
+            "label": "승선부터 하선까지",
+            "op": "range",
+            "fields": [
+              "onboard_start",
+              "onboard_end"
+            ],
+            "start_field": "onboard_start",
+            "end_field": "onboard_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -5040,6 +6270,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -5124,6 +6375,27 @@
         }
       ],
       "document_options": [],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "warnings": [],
+        "children": [
+          {
+            "id": "employment",
+            "label": "해당 직위·직무 재직 기간",
+            "op": "range",
+            "fields": [
+              "employment_start",
+              "employment_end"
+            ],
+            "start_field": "employment_start",
+            "end_field": "employment_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -5333,6 +6605,75 @@
         "장애인등록증 사본",
         "입원확인서 사본"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7 제1호: 입원·질병·심신장애 사유 기간",
+        "warnings": [],
+        "children": [
+          {
+            "id": "admission",
+            "label": "입원부터 퇴원까지",
+            "op": "range",
+            "fields": [
+              "admission_date",
+              "discharge_date"
+            ],
+            "start_field": "admission_date",
+            "end_field": "discharge_date"
+          },
+          {
+            "id": "treatment_dates",
+            "label": "문서에 명시된 치료 기간",
+            "op": "range",
+            "fields": [
+              "treatment_start",
+              "treatment_end"
+            ],
+            "start_field": "treatment_start",
+            "end_field": "treatment_end"
+          },
+          {
+            "id": "treatment_duration",
+            "label": "치료 소견에 명시된 기간",
+            "op": "duration",
+            "fields": [
+              "treatment_opinion",
+              "diagnosis_date",
+              "issued_on",
+              "admission_date",
+              "discharge_date",
+              "surgery_date",
+              "injury_date",
+              "onset_date",
+              "treatment_start"
+            ],
+            "text_field": "treatment_opinion",
+            "anchor_field": "diagnosis_date",
+            "anchor_fields": {
+              "진단일": "diagnosis_date",
+              "발급일": "issued_on",
+              "발행일": "issued_on",
+              "작성일": "issued_on",
+              "입원일": "admission_date",
+              "퇴원일": "discharge_date",
+              "수술일": "surgery_date",
+              "부상일": "injury_date",
+              "수상일": "injury_date",
+              "발병일": "onset_date",
+              "사고일": "injury_date",
+              "수술한날": "surgery_date",
+              "진단한날": "diagnosis_date",
+              "치료시작일": "treatment_start"
+            },
+            "duration_pattern": "(?<![\\d.,])(?P<count>\\d+)\\s*(?P<unit>일|주|개월|년)(?:간)?(?:의)?\\s*(?:(?:안정|입원|통원)\\s*(?:및\\s*)?)?(?:치료|가료|요양|안정)(?:가|를|이)?\\s*(?:필요|요함|요한다|하여야|해야)",
+            "exclude_pattern": "(?:치료|가료|요양|안정).{0,30}(?:필요하지|불필요|종료|완료|않|경우|필요\\s*없)|(?:경우|만약|가정|예정이라면)|\\d+\\s*(?:일|주|개월|년)(?:간)?\\s*(?:이상|이하|이내|내외|정도)|(?<![\\d.,/년월-])\\d{1,3}\\s*(?:일|주|개월|년)?\\s*[~～–-]\\s*\\d{1,3}\\s*(?:일|주|개월|년)",
+            "split_pattern": "(?<=[.!?])\\s+|\\n"
+          }
+        ]
+      },
       "common": [
         {
           "id": "identity",
@@ -5637,6 +6978,38 @@
         "위독: 의료기관 진단서",
         "사망: 사망확인서 및 관계증명 자료"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [],
+        "children": [
+          {
+            "id": "death",
+            "label": "사망일을 포함한 7일",
+            "op": "window",
+            "fields": [
+              "death_date"
+            ],
+            "field": "death_date",
+            "before": 0,
+            "after": 6
+          },
+          {
+            "id": "care",
+            "label": "위독 가족 간호 필요 기간",
+            "op": "range",
+            "fields": [
+              "care_start",
+              "care_end"
+            ],
+            "start_field": "care_start",
+            "end_field": "care_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -5747,6 +7120,27 @@
       "document_options": [
         "행정관서 사실확인서"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [],
+        "children": [
+          {
+            "id": "recovery",
+            "label": "재난·재해 수습 기간",
+            "op": "range",
+            "fields": [
+              "recovery_start",
+              "recovery_end"
+            ],
+            "start_field": "recovery_start",
+            "end_field": "recovery_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -5829,6 +7223,29 @@
       "document_options": [
         "국방동원정보체계 출입국자 명부"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [
+          "예정 출국·귀국은 사후 실제 출입국 확인이 필요합니다."
+        ],
+        "children": [
+          {
+            "id": "travel",
+            "label": "출국부터 귀국까지",
+            "op": "range",
+            "fields": [
+              "departure_date",
+              "return_date"
+            ],
+            "start_field": "departure_date",
+            "end_field": "return_date"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -5899,7 +7316,8 @@
                 "exam_date",
                 "context.training_start",
                 "context.training_end"
-              ]
+              ],
+              "end_select": "max"
             },
             {
               "id": "multi_stage_exam",
@@ -5935,6 +7353,58 @@
         "승진시험: 직장확인서",
         "시험일 미기재: 시행기관 확인 근거"
       ],
+      "comparison_checks": [
+        {
+          "id": "exam_dates_overlap",
+          "label": "문서에 기재된 시험일과 화면 훈련기간 대조",
+          "op": "date_occurs_in_period",
+          "fields": [
+            "exam_date",
+            "context.training_start",
+            "context.training_end"
+          ]
+        }
+      ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7 제5호: 각종 시험응시",
+        "warnings": [
+          "다단계 시험은 이전 단계 합격 또는 합격 발표 대기 여부를 확인하세요. 제2차·제3차 표기만으로 합격일·발표일을 확정하지 않습니다.",
+          "최초 훈련 부과일 기준 6개월 이후의 다음 단계 시험은 연기 대상에서 제외됩니다.",
+          "시험 응시 증빙과 통산 연기 횟수 제한(6회, 병무청 동원훈련 포함)을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "exam",
+            "label": "시험 응시 기간: 응시원서 접수일부터 시험 완료일까지",
+            "op": "range",
+            "fields": [
+              "registration_date",
+              "exam_date"
+            ],
+            "start_field": "registration_date",
+            "end_field": "exam_date",
+            "end_select": "max",
+            "start_source": "submitted_if_missing",
+            "start_source_label": "연기 신청일",
+            "start_fallback_label": "시험 응시 기간 초깃값: 원서 접수일 미기재 시 연기 신청일부터 시험 완료일까지"
+          },
+          {
+            "id": "multistage_exam",
+            "label": "다단계 시험의 이전 단계 합격·발표 대기와 최초 훈련 부과일은 별도 확인",
+            "op": "manual",
+            "fields": [
+              "exam_stage"
+            ]
+          }
+        ],
+        "missing_messages": {
+          "start_date": "응시원서 접수일과 연기 신청일을 확인할 수 없습니다. 시작일을 직접 확인하여 입력하세요."
+        }
+      },
       "review_items": [
         {
           "id": "identity",
@@ -6025,6 +7495,27 @@
         "출석수업 통지명단 또는 학사일정",
         "재학증명서 및 시험 일정"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [],
+        "children": [
+          {
+            "id": "attendance",
+            "label": "출석수업·시험 일정",
+            "op": "range",
+            "fields": [
+              "event_start",
+              "event_end"
+            ],
+            "start_field": "event_start",
+            "end_field": "event_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -6199,6 +7690,203 @@
         "예식장계약서 등 증빙",
         "진단서 또는 임신확인서"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [],
+        "children": [
+          {
+            "id": "own_wedding",
+            "label": "본인 결혼일 전후 14일",
+            "op": "window",
+            "fields": [
+              "event_date",
+              "event_kind"
+            ],
+            "field": "event_date",
+            "before": 14,
+            "after": 14,
+            "when": {
+              "field": "event_kind",
+              "accepted": [
+                "본인 결혼",
+                "본인 결혼식"
+              ]
+            }
+          },
+          {
+            "id": "spouse_birth",
+            "label": "배우자 출산일 전후 30일",
+            "op": "window",
+            "fields": [
+              "birth_date",
+              "relationship",
+              "event_kind"
+            ],
+            "field": "birth_date",
+            "before": 30,
+            "after": 30,
+            "when": {
+              "any": [
+                {
+                  "field": "relationship",
+                  "accepted": [
+                    "배우자",
+                    "처",
+                    "아내",
+                    "남편"
+                  ]
+                },
+                {
+                  "field": "event_kind",
+                  "accepted": [
+                    "배우자 출산",
+                    "배우자 출산 예정",
+                    "배우자 출산예정"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "id": "spouse_expected_birth",
+            "label": "배우자 출산예정일 전후 30일",
+            "op": "window",
+            "fields": [
+              "expected_birth_date",
+              "relationship",
+              "event_kind"
+            ],
+            "field": "expected_birth_date",
+            "before": 30,
+            "after": 30,
+            "when": {
+              "any": [
+                {
+                  "field": "relationship",
+                  "accepted": [
+                    "배우자",
+                    "처",
+                    "아내",
+                    "남편"
+                  ]
+                },
+                {
+                  "field": "event_kind",
+                  "accepted": [
+                    "배우자 출산",
+                    "배우자 출산 예정",
+                    "배우자 출산예정"
+                  ]
+                }
+              ]
+            },
+            "fallback_for": "birth_date"
+          },
+          {
+            "id": "parental_leave",
+            "label": "육아휴직 기간",
+            "op": "range",
+            "fields": [
+              "parental_leave_start",
+              "parental_leave_end"
+            ],
+            "start_field": "parental_leave_start",
+            "end_field": "parental_leave_end"
+          },
+          {
+            "id": "family_event_day",
+            "label": "본인·배우자 형제자매 결혼 및 부모·처부모 회갑 해당일",
+            "op": "window",
+            "fields": [
+              "event_date",
+              "event_kind",
+              "relationship"
+            ],
+            "field": "event_date",
+            "before": 0,
+            "after": 0,
+            "when": {
+              "any": [
+                {
+                  "field": "event_kind",
+                  "accepted": [
+                    "형제자매 결혼",
+                    "형제자매 결혼식",
+                    "배우자 형제자매 결혼",
+                    "배우자 형제자매 결혼식",
+                    "부모 회갑",
+                    "부모 회갑연",
+                    "처부모 회갑",
+                    "처부모 회갑연"
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "field": "event_kind",
+                      "accepted": [
+                        "결혼",
+                        "결혼식"
+                      ]
+                    },
+                    {
+                      "field": "relationship",
+                      "accepted": [
+                        "형제자매",
+                        "형",
+                        "동생",
+                        "누나",
+                        "오빠",
+                        "언니",
+                        "남동생",
+                        "여동생",
+                        "배우자의 형제자매",
+                        "배우자 형제자매",
+                        "처남",
+                        "처제",
+                        "처형",
+                        "시동생",
+                        "시누이",
+                        "시아주버니"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "field": "event_kind",
+                      "accepted": [
+                        "회갑",
+                        "회갑연"
+                      ]
+                    },
+                    {
+                      "field": "relationship",
+                      "accepted": [
+                        "부",
+                        "모",
+                        "부친",
+                        "모친",
+                        "아버지",
+                        "어머니",
+                        "부모",
+                        "처부모",
+                        "장인",
+                        "장모"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -6281,6 +7969,49 @@
         "주요업무수행 확인서",
         "개인사유서"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [
+          "합숙교육 5일 이상 여부와 해당 분기를 확인하지 않고 전후 1일을 추가하지 않습니다. 별도 대회·합숙 특례는 담당자가 확인합니다."
+        ],
+        "children": [
+          {
+            "id": "work",
+            "label": "확인된 주요 업무 수행 기간",
+            "op": "range",
+            "fields": [
+              "work_start",
+              "work_end"
+            ],
+            "start_field": "work_start",
+            "end_field": "work_end"
+          },
+          {
+            "id": "event",
+            "label": "확인된 회의·행사·대회 기간",
+            "op": "range",
+            "fields": [
+              "event_start",
+              "event_end"
+            ],
+            "start_field": "event_start",
+            "end_field": "event_end"
+          },
+          {
+            "id": "training_camp",
+            "label": "5일 이상 합숙교육 전후 1일 및 대회 합숙훈련 특례는 원본 확인",
+            "op": "manual",
+            "fields": [
+              "work_description",
+              "event_kind"
+            ]
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -6376,6 +8107,27 @@
         "후계농업·어업경영인 선정확인서",
         "농지대장(원부)·어업허가증 등"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [],
+        "children": [
+          {
+            "id": "busy",
+            "label": "농번기·성어기 기간",
+            "op": "range",
+            "fields": [
+              "busy_start",
+              "busy_end"
+            ],
+            "start_field": "busy_start",
+            "end_field": "busy_end"
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",
@@ -6439,6 +8191,63 @@
         "병무청 접수증",
         "선발부대 심사확인서"
       ],
+      "period": {
+        "basis": "예비군 교육훈련 훈령(국방부훈령 제3216호, 2026.10.14. 시행)",
+        "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
+        "effective_date": "2026-10-14",
+        "order_number": "국방부훈령 제3216호",
+        "provision": "제24조 및 별표 7의 해당 연기사유 기간",
+        "warnings": [
+          "대체역 편입 신청 이외의 사유는 해당 업무지시로 기간을 확인하세요."
+        ],
+        "children": [
+          {
+            "id": "alternative_service",
+            "label": "대체역 편입 신청 접수부터 결정까지",
+            "op": "range",
+            "fields": [
+              "receipt_date",
+              "decision_date",
+              "application_status",
+              "designation_kind"
+            ],
+            "start_field": "receipt_date",
+            "end_field": "decision_date",
+            "when": {
+              "any": [
+                {
+                  "field": "application_status",
+                  "accepted": [
+                    "대체역 신청",
+                    "대체역 편입 신청",
+                    "대체역 신청 접수",
+                    "대체역 편입 심사 중",
+                    "대체역 심사 중",
+                    "대체역 편입 결정"
+                  ]
+                },
+                {
+                  "field": "designation_kind",
+                  "accepted": [
+                    "대체역",
+                    "대체역 편입",
+                    "대체역 편입 신청"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "id": "other_period",
+            "label": "군동원업체 필수요원 심사 등 기타 사유는 관련 업무지시로 확인",
+            "op": "manual",
+            "fields": [
+              "application_status",
+              "designation_status"
+            ]
+          }
+        ]
+      },
       "review_items": [
         {
           "id": "identity",

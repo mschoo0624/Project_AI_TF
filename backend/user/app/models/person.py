@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, ForeignKey, Integer, String
+from sqlalchemy import Boolean, Date, ForeignKey, Integer, String, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from user.app.database import Base
@@ -25,6 +25,10 @@ class Person(Base):
     branch: Mapped[str] = mapped_column(String(50), default="육군", nullable=False)
     rank: Mapped[str | None] = mapped_column(String(50), nullable=True)
     unit: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    callup_unit: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    assembly_time: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    response_time: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
     specialty: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Populate from verified personnel records; this task does not infer origin.
     origin_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
@@ -36,6 +40,10 @@ class Person(Base):
     status: Mapped[str] = mapped_column(String(50), default="active")
     squad_id: Mapped[int | None] = mapped_column(ForeignKey("squad.id"), nullable=True)
     registration_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # 운전병 면허 등급(대형/중형/소형); 순위 2순위 정렬에만 사용한다.
+    driver_license_class: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    # Explicit marker for generated test people; 군번 format no longer identifies them.
+    is_test_data: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
     squad: Mapped["Squad | None"] = relationship(back_populates="persons")
     assignments: Mapped[list["Assignment"]] = relationship(back_populates="person")

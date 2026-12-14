@@ -29,14 +29,3 @@ def verify_documents(documents: list[dict], context: dict, submission_id: str | 
     response = httpx.post(url, json=payload, timeout=30)
     response.raise_for_status()
     return response.json()
-
-
-def decide_submission(submission_id: str, decision: str, note: str | None = None) -> dict:
-    validate_submission_id(submission_id)
-    response = httpx.post(
-        f"{VERIFICATION_URL}/submissions/{submission_id}/decision",
-        json={"decision": decision, "note": note},
-        timeout=10,
-    )
-    response.raise_for_status()
-    return response.json()
