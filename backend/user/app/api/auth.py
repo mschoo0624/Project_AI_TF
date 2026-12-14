@@ -22,6 +22,7 @@ from user.app.models.user import User
 from user.app.schemas.auth import (
     AuthTokenRead,
     BootstrapRequest,
+    CurrentUserRead,
     LoginRequest,
     PasswordResetRequest,
     UserCreate,
@@ -144,9 +145,14 @@ def login(
     return _token_response(user, token, expires_at)
 
 
-@router.get("/me", response_model=UserRead)
-def who_am_i(user: User = Depends(get_current_user)) -> User:
-    return user
+@router.get("/me", response_model=CurrentUserRead)
+def who_am_i(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> CurrentUserRead:
+    profile = CurrentUserRead.model_validate(user, from_attributes=True)
+    if user.id is not None:
+        latest = db.scalar(select(func.max(AuthSession.created_at)).where(AuthSession.user_id == user.id))
+        if latest is not None:
+            profile.last_login_at = latest.replace(tzinfo=timezone.utc)
+    return profile
 
 
 class LogoutRequest(BaseModel):

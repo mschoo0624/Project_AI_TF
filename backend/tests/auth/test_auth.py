@@ -113,7 +113,9 @@ def test_bearer_authentication_is_optional_for_api_identity() -> None:
     assert valid_token_response.status_code == 200
     assert valid_token_response.json()["username"] == "first-approver"
     assert valid_token_response.json()["id"] is not None
-    assert client.get("/auth/me").json()["username"] == "unauthenticated"
+    anonymous = client.get("/auth/me").json()
+    assert anonymous["username"] == "unauthenticated"
+    assert anonymous["last_login_at"] is None
     assert client.post("/auth/logout").status_code == 204
 
     session = db.get(AuthSession, hashlib.sha256(token.encode("ascii")).hexdigest())
@@ -123,8 +125,28 @@ def test_bearer_authentication_is_optional_for_api_identity() -> None:
     expired = client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert expired.status_code == 200
     assert expired.json()["username"] == "unauthenticated"
+    assert expired.json()["last_login_at"] is None
     app.dependency_overrides.clear()
     db.close()
+
+
+def test_me_returns_latest_login_only_for_authenticated_account(monkeypatch) -> None:
+    with make_session() as db:
+        owner = User(username="owner", password_hash="unused", role="viewer")
+        other = User(username="other", password_hash="unused", role="viewer")
+        db.add_all([owner, other])
+        db.flush()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        token, _ = issue_session(db, owner, now - timedelta(hours=2))
+        latest = now - timedelta(hours=1)
+        issue_session(db, owner, latest)
+        issue_session(db, other, now)
+        db.commit()
+        monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
+
+        response = TestClient(app).get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
+        assert datetime.fromisoformat(response.json()["last_login_at"]) == latest.replace(tzinfo=timezone.utc)
 
 
 def test_login_rate_limits_repeated_failures_per_client() -> None:

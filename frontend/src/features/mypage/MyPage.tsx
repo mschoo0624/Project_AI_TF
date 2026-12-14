@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, getLastActivity, readAuth } from '../auth/auth'
+import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, formatLastLogin, getLastActivity, readAuth } from '../auth/auth'
 import { dongdaesOfAudit, unitName } from './orgData'
 import { DEFAULT_SECURITY_INFO, EMPTY_PROFILE_EXTRA, PROFILE_EXTRA, SECURITY_INFO, WORK_STATUS } from './mypageData'
 import MyPlanner from './MyPlanner'
@@ -56,7 +56,7 @@ export default function MyPage({ onCustomize, onLogout, onGoWorklog }: {
         <p>{work.description}</p>
       </div>
       <div className="mp-actions">
-        <button type="button" className="mp-button is-primary" onClick={onCustomize}>대시보드 커스텀</button>
+        <button type="button" className="mp-button is-primary" onClick={onCustomize}>사용자 구성</button>
         <button type="button" className="mp-button" onClick={onLogout}>로그아웃</button>
       </div>
     </header>
@@ -151,7 +151,7 @@ export default function MyPage({ onCustomize, onLogout, onGoWorklog }: {
     <MyPlanner userKey={user.username} />
 
     <section className="mp-security" aria-label="계정 보안">
-      <div className="mp-card"><span>최근 접속</span><strong>{security.lastLogin}</strong></div>
+      <div className="mp-card"><span>최근 접속</span><strong>{formatLastLogin(user)}</strong></div>
       <div className="mp-card"><span>자동 로그아웃까지</span><strong><AutoLogoutRemaining /></strong></div>
       <div className="mp-card"><span>비밀번호 변경일</span><strong>{security.passwordChangedAt}</strong></div>
     </section>

@@ -5,8 +5,17 @@ export type AuthUser = {
   unit_code: string
   position: '동대장' | '상근예비역' | '감사실'
   service_number: string
+  last_login_at?: string | null
 }
 export type AuthState = { token: string; user: AuthUser }
+
+export function formatLastLogin(user?: AuthUser): string {
+  if (!user?.last_login_at) return '-'
+  return new Date(user.last_login_at).toLocaleString('ko-KR', {
+    timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  })
+}
 
 export const AUTO_LOGOUT_ENABLED = false // 개발 모드: 꺼짐
 export const AUTO_LOGOUT_MS = 3 * 60 * 60 * 1000 // 무활동 3시간

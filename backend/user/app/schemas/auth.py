@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -45,6 +46,10 @@ class UserRead(BaseModel):
     @classmethod
     def none_to_empty_string(cls, value):
         return "" if value is None else value
+
+
+class CurrentUserRead(UserRead):
+    last_login_at: datetime | None = None
 
 
 class AuthTokenRead(BaseModel):

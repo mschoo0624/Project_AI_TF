@@ -2,7 +2,7 @@
 
 예비군 업무체계 AITF의 웹 화면입니다. React, TypeScript, Vite를 사용합니다.
 
-페이지별 상세 설명: [대시보드](src/features/dashboard/README.md), [보류·연기](src/features/review/README.md), [일일 업무일지](src/features/worklog/README.md), [고발대상자 관리·고발장 작성](src/features/prosecution/README.md).
+페이지별 상세 설명: [홈 화면](src/features/dashboard/README.md), [보류·연기](src/features/review/README.md), [일일 업무일지](src/features/worklog/README.md), [고발대상자 관리·고발장 작성](src/features/prosecution/README.md).
 
 ## 개발 환경 실행 (Windows PowerShell)
 
@@ -66,7 +66,7 @@ cd .\backend
 
 ```text
 src/
-├── App.tsx                 주 메뉴·화면 조합·대시보드
+├── App.tsx                 주 메뉴·화면 조합·홈 화면
 ├── components/             여러 화면에서 사용하는 시각적 구성 요소
 ├── shared/http.ts          HTTP 오류 본문·상태·JSON 요청의 공통 처리
 ├── features/
@@ -77,7 +77,7 @@ src/
 │   ├── prosecution/        고발 검토·고발장·증거자료
 │   ├── worklog/            일일업무일지 편집·PDF·결재
 │   ├── unit/               부대 일정·점검·장비·양식 자료실
-│   ├── dashboard/          대시보드 배치·개인 일정·할 일 저장
+│   ├── dashboard/          홈 화면 배치·개인 일정·할 일 저장
 │   ├── chatbot/            법령 검색·업무 챗봇
 │   ├── mypage/             개인 정보·개인 일정
 │   ├── messenger/          화면 내 메시지 시연
@@ -87,4 +87,4 @@ src/
 
 업무별 API 경로·오류 문구·반환형은 해당 기능의 API 모듈이 관리합니다. 공통 HTTP 처리를 바꿀 때는 `shared/http.ts`, 세션과 인증 헤더를 바꿀 때는 `features/auth/auth.ts`를 수정합니다. 편제의 부모·자식·하위 범위 탐색은 `resource/organizationTree.ts`에서 일괄 처리합니다.
 
-부대 일정·인원·훈련·문서 업무는 서버 API를 사용합니다. 개인 일정·할 일·대시보드 배치는 계정별 브라우저 저장소를 사용하며, 점검·장비·양식 자료실은 브라우저 공용 저장소와 초기 시연 자료를 사용합니다. 메시지 화면과 일부 마이페이지 정보도 시연 데이터이므로 DB에 저장되는 업무 기록과 구분해야 합니다.
+부대 일정·인원·훈련·문서 업무는 서버 API를 사용합니다. 개인 일정·할 일·홈 화면 배치는 계정별 브라우저 저장소를 사용하며, 점검·장비·양식 자료실은 브라우저 공용 저장소와 초기 시연 자료를 사용합니다. 메시지 화면과 일부 마이페이지 정보도 시연 데이터이므로 DB에 저장되는 업무 기록과 구분해야 합니다.

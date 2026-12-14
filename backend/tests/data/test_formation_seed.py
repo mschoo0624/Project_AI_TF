@@ -27,7 +27,7 @@ def engine(tmp_path):
     Base.metadata.create_all(engine)
     with Session(engine) as db:
         # The live layout before restructuring: 3 소대 × 4 squads, no 중대 node.
-        root = OrganizationNode(kind="root", name="삼각동대")
+        root = OrganizationNode(kind="root", name=seed.UNIT)
         db.add(root)
         db.flush()
         for platoon_number in range(1, 4):
@@ -42,9 +42,9 @@ def engine(tmp_path):
                                         squad_id=squad.id, planned_strength=11))
         db.add(User(username="chief", password_hash="x", role="approver"))
         db.add(Person(military_number="REAL-1", name="실제인원", branch="육군", rank="병장",
-                      unit="삼각동대", service_year=2, position="소총수", mobilization_status="동원미지정"))
+                      unit=seed.UNIT, service_year=2, position="소총수", mobilization_status="동원미지정"))
         db.add(Person(military_number="TEST-0001", name="가상예전1", branch="육군", rank="병장",
-                      unit="삼각동대", service_year=2, position="소총수",
+                      unit=seed.UNIT, service_year=2, position="소총수",
                       mobilization_status="동원미지정", is_test_data=True))
         db.flush()
         db.add(AnnualStatus(person_id="TEST-0001", service_year=2, mobilization_status="동원미지정"))
@@ -105,7 +105,7 @@ def test_regenerate_replaces_only_synthetic_people_and_rebuilds_the_tree(engine)
 
         report = seed.run_auto_fill(db)
         placed = {row["military_number"] for row in report["result"]["assigned"]}
-        controls = {person.military_number for person in people if person.unit != "삼각동대"}
+        controls = {person.military_number for person in people if person.unit != seed.UNIT}
         assert len(controls) == 8 and not placed & controls
         assert report["result"]["excluded_by_reason"]["소속 불일치"] == len(controls)
         assert report["result"]["total_assigned"] == 132  # every seat fills from the 390-person pool
