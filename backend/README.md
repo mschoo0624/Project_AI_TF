@@ -44,8 +44,8 @@
 
 | 인원 | 원본 PDF | 신청 유형 | 실제 Qwen 추출 자료 | 예시 인원 ID |
 | --- | --- | --- | --- | --- |
-| 홍길동 | [홍길동.pdf](../frontend/public/pdfs/홍길동.pdf) | `postponement.illness` | [illness_application.json](demo_data/illness_application.json) | `DEMO-HONG-ILLNESS` |
-| 홍진호 | [홍진호.pdf](../frontend/public/pdfs/홍진호.pdf) | `postponement.exam` | [exam_application.json](demo_data/exam_application.json) | `DEMO-HONG-EXAM` |
+| 홍길동 | [홍길동.pdf](../frontend/public/pdfs/보류연기자예시/홍길동.pdf) | `postponement.illness` | [illness_application.json](demo_data/illness_application.json) | `DEMO-HONG-ILLNESS` |
+| 홍진호 | [홍진호.pdf](../frontend/public/pdfs/보류연기자예시/홍진호.pdf) | `postponement.exam` | [exam_application.json](demo_data/exam_application.json) | `DEMO-HONG-EXAM` |
 
 공통 등록 코드는 [demo_postponement.py](user/app/seeds/demo_postponement.py)입니다. 초기화는 같은 신청 유형·성명·PDF 해시의 기존 제출이 있으면 재사용하고 인원과 신청을 연결합니다. 같은 파일 해시의 분석 결과만 재사용하며 초기화·빌드 과정에서 Ollama를 호출하지 않습니다. 질병 예시의 병명·소견 불일치와 시험 예시의 접수일·확인 정보 누락 등 검토할 사항도 그대로 남깁니다.
 
