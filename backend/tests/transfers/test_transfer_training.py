@@ -1,13 +1,15 @@
 """Training history validation and carryover imported with a transfer."""
 
 from datetime import date
+
 from fastapi import HTTPException
 from pydantic import ValidationError
 import pytest
 from sqlalchemy import select
-from user.app.api.transfers import confirm_transfer_intake, submit_transfer_intake
+
+from backend.tests.support.formation import ROOT
+from user.app.api.transfers import submit_transfer_intake
 from user.app.models.person import Person
-from user.app.models.squad import Squad
 from user.app.models.training_recalculation import (
 	TrainingCarryover,
 	TrainingRoundState,
@@ -19,6 +21,7 @@ from user.app.schemas.transfer_intake import (
 	TransferTrainingRecord,
 )
 from backend.tests.support.database import make_session
+from backend.tests.support.transfers import add_squad, confirm
 
 
 def test_officer_type_two_round_accepts_28_hours() -> None:
@@ -167,7 +170,7 @@ def test_officer_type_two_carryover_uses_32_hour_target() -> None:
 
 def test_transfer_preserves_confirmed_round_one_absence_and_current_year_completion() -> None:
 	db = make_session()
-	db.add(Squad(id=1, name="육군 병사 1분대"))
+	add_squad(db, 1, "동원미지정", name="육군 병사 1분대")
 	db.commit()
 	payload = TransferIntakeCreate(
 		person=TransferPersonDetails(
@@ -178,6 +181,7 @@ def test_transfer_preserves_confirmed_round_one_absence_and_current_year_complet
 			service_year=2,
 			position="소총수",
 			mobilization_status="동원미지정",
+			unit=ROOT,
 		),
 		training_records=[
 			TransferTrainingRecord(
@@ -208,7 +212,8 @@ def test_transfer_preserves_confirmed_round_one_absence_and_current_year_complet
 		],
 	)
 	transfer = submit_transfer_intake(payload, db)
-	confirm_transfer_intake(transfer.id, db)
+	confirmed = confirm(db, transfer.id)
+	assert confirmed.assigned_squad_id == 1
 
 	carryover = db.scalars(select(TrainingCarryover).where(
 		TrainingCarryover.person_id == payload.person.military_number,
@@ -218,15 +223,20 @@ def test_transfer_preserves_confirmed_round_one_absence_and_current_year_complet
 		TrainingRoundState.person_id == payload.person.military_number,
 		TrainingRoundState.training_type == "동원훈련Ⅱ형",
 	)).one()
+	# Formation never changes designation, so the current year stays on the 동원미지정 (Ⅱ형) plan.
 	current_result = db.scalars(select(TrainingYearResult).where(
 		TrainingYearResult.person_id == payload.person.military_number,
 		TrainingYearResult.service_year == 2,
-		TrainingYearResult.training_type == "동원훈련Ⅰ형",
+		TrainingYearResult.training_type == "동원훈련Ⅱ형",
 	)).one()
 	assert carryover.current_round == 3
 	assert round_state.current_round == 3
 	assert current_result.unmet_hours == 0
-	assert db.get(Person, payload.person.military_number).mobilization_status == "동원지정"
+	assert db.scalars(select(TrainingYearResult).where(
+		TrainingYearResult.person_id == payload.person.military_number,
+		TrainingYearResult.training_type == "동원훈련Ⅰ형",
+	)).all() == []
+	assert db.get(Person, payload.person.military_number).mobilization_status == "동원미지정"
 	db.close()
 
 

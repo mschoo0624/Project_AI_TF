@@ -1,11 +1,28 @@
 from sqlalchemy import select
 
+import pytest
+from pydantic import ValidationError
+
 from user.app.models.education import Education
 from user.app.models.squad import Squad
-from user.app.schemas.person import PersonCreate
+from user.app.schemas.person import PersonCreate, PersonRead, PersonRosterRead
 from user.app.services.person import create_person
 from user.app.services.training import completed_training_hours
+from backend.tests.support.formation import attach_squads
 from backend.tests.support.database import make_session
+
+
+def test_read_schemas_accept_unregistered_mobilization_but_create_still_rejects_it() -> None:
+    """Stored people without a designation stay visible (동원 구분 미등록 blocker), not a 500."""
+    stored = dict(
+        military_number="22-40000001", name="김미등", branch="육군", rank="병장",
+        unit="삼각동대", position="소총수", service_year=2, mobilization_status="",
+    )
+
+    assert PersonRead.model_validate(stored).mobilization_status == ""
+    assert PersonRosterRead.model_validate(stored).mobilization_status == ""
+    with pytest.raises(ValidationError, match="mobilization status"):
+        PersonCreate(**stored)
 
 
 def test_add_new_person_null_previous_hours() -> None:
@@ -34,6 +51,8 @@ def test_add_new_person_null_previous_hours() -> None:
 def test_add_new_person_zero_previous_hours() -> None:
     db = make_session()
     db.add(Squad(id=1, name="test"))
+    db.flush()
+    attach_squads(db, {1: "동원지정"}, root_name="300연대")
     db.commit()
     payload = PersonCreate(
         military_number="24-70000003",
@@ -55,6 +74,7 @@ def test_add_new_person_zero_previous_hours() -> None:
     person = create_person(db, payload)
 
     assert person.registration_type == "신규"
+    assert person.squad_id == 1
     records = db.scalars(select(Education).where(Education.person_id == "24-70000003")).all()
     assert len(records) == 0
     db.close()

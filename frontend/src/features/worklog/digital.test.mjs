@@ -16,7 +16,9 @@ function load(file, overrides = {}) {
   return module.exports
 }
 const helpers = load('./digital.ts')
-const DigitalEditor = load('./WorkLogDigitalEditor.tsx').default
+const DigitalEditor = load('./WorkLogDigitalEditor.tsx', {
+  './WorkLogPopulationTable': load('./WorkLogPopulationTable.tsx'),
+}).default
 const digital = () => ({ schema_version: 1, sections: [
   { key: 'resource_status', title: '자원현황', rows: [{ id: 'r1', item: '육군 / 병장', content: '12명' }] },
   { key: 'references', title: '주요참고사항', rows: [] },
@@ -64,12 +66,30 @@ test('digital document limits count Korean UTF-8 bytes rather than characters', 
 test('approved digital tables expose stored content without editable controls', () => {
   const props = { digital: digital(), onChange() {}, onAdd() {}, onRemove() {} }
   const editable = renderToStaticMarkup(React.createElement(DigitalEditor, { ...props, readOnly: false }))
-  assert.match(editable, /textarea/)
-  assert.match(editable, /행 추가/)
+  assert.match(editable, /내역 수정/)
+  assert.match(editable, /role="tab"[^>]+aria-selected="true"[^>]*>자원현황/)
+  assert.match(editable, /role="tab"[^>]+aria-selected="false"[^>]*>주요참고사항/)
   const locked = renderToStaticMarkup(React.createElement(DigitalEditor, { ...props, readOnly: true }))
   assert.match(locked, /육군 \/ 병장/)
   assert.match(locked, /12명/)
-  assert.doesNotMatch(locked, /textarea|button|행 추가|행 삭제/)
+  assert.doesNotMatch(locked, /textarea|내역 수정|행 추가|행 삭제/)
+})
+
+test('population tables sum counts by branch and retain free text outside the totals', () => {
+  const rows = [
+    { id: 'a', item: '육군 · 병장', content: '12명' },
+    { id: 'b', item: '해군 · 병장', content: '3명' },
+    { id: 'c', item: '육군 · 중사', content: '2명' },
+    { id: 'd', item: '참고', content: '추가 확인 중' },
+  ]
+  const render = key => renderToStaticMarkup(React.createElement(DigitalEditor, {
+    digital: { sections: [{ key, title: '현황', rows }] }, readOnly: true,
+  }))
+  const status = render('resource_status')
+  assert.match(status, /병장<\/th><td>12<\/td><td>3<\/td><td>15<\/td>/)
+  assert.match(status, /<tfoot>.*<td>14<\/td><td>3<\/td><td>17<\/td>/)
+  assert.match(status, /추가 확인 중/)
+  assert.doesNotMatch(render('unavailable'), /<tfoot>/)
 })
 
 test('a remotely approved record displays approved digital content and its matching PDF, never unsaved edits', () => {

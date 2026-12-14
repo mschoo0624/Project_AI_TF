@@ -6,6 +6,7 @@ import { hasTrainingRounds } from './trainingRounds'
 import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours } from './trainingHours.mjs'
 import { MonthCalendar, MonthList, PageHeading, SummaryCards } from '../unit/ScheduleBoard'
 import type { CalendarEvent, ListItem } from '../unit/ScheduleBoard'
+import EligiblePeoplePanel from './EligiblePeoplePanel'
 import './TrainingManagementPage.css'
 
 type Session = { id: number; day_number: number; session_date: string; credited_hours: number }
@@ -573,6 +574,7 @@ function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialS
   const [review, setReview] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [eligibleOpen, setEligibleOpen] = useState(false)
   const activeSchedule = schedules.find(schedule => String(schedule.id) === activeScheduleId)
 
   if (rosterScheduleId !== activeScheduleId) {
@@ -665,7 +667,10 @@ function AssignmentWorkspace({ schedules, people, canWrite, onAssigned, initialS
     <div className="training-toolbar">
       {!lockSchedule && <label className="training-field">일정<select value={activeScheduleId} onChange={event => { setScheduleId(event.target.value); setSelected(new Set()); setGroup('all'); setGroupValue(null); setReview(false); setError('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.service_year}년차{hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>}
       <label className="training-field training-search">군번 또는 이름 검색<input value={query} onChange={event => { setQuery(event.target.value); setGroupValue(null) }} /></label>
+      {activeScheduleId && <button type="button" className="ep-toggle" aria-expanded={eligibleOpen}
+        onClick={() => setEligibleOpen(open => !open)}>{eligibleOpen ? '대상자 닫기' : '대상자 보기'}</button>}
     </div>
+    {eligibleOpen && activeScheduleId && <EligiblePeoplePanel key={activeScheduleId} scheduleId={activeScheduleId} />}
     {activeSchedule && <div className="training-assignment-summary"><strong>{activeSchedule.training_type} · {activeSchedule.service_year}년차{hasTrainingRounds(activeSchedule.training_type) ? ` · ${activeSchedule.training_round}차` : ''}</strong>{hasTrainingRounds(activeSchedule.training_type) && <span>선택한 차수와 대상자의 현재 차수가 일치하는 경우에만 부과할 수 있습니다.</span>}<span>훈련 대상 {cohort.length}명</span><span>목록 선택 가능 {cohort.length}명</span><span>부과 가능 {assignableCount}명</span><span>이미 부과 {assignedIds.size}명</span></div>}
     {activeScheduleId && <nav className="training-assignment-groups" aria-label="대상자 분류">
       {assignmentGroupOptions.map(option => <button key={option.key} type="button" className={group === option.key ? 'is-active' : ''} aria-pressed={group === option.key} onClick={() => addGroup(option.key)}>{option.label}</button>)}

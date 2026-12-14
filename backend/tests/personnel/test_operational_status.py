@@ -17,6 +17,7 @@ from user.app.services.person_status import assignment_blockers, operational_sta
 from user.app.services.assignment import confirm_assignment_selections
 from user.app.services.training_recalculation import _today_korea
 from sqlalchemy.pool import StaticPool
+from backend.tests.support.formation import attach_squads
 
 
 @pytest.fixture
@@ -34,6 +35,12 @@ def database():
 
 def make_client(engine):
     return api_client(engine, reservists.persons_router, squads.router)
+
+
+def place_old_under_root(db):
+    attach_squads(db, {db.scalar(select(Squad.id)): "동원지정"})
+    db.get(Person, "OLD").unit = "삼각동대"
+    db.flush()
 
 
 def test_badges_use_current_approved_period_and_canonical_prosecution(database):
@@ -57,6 +64,7 @@ def test_badges_use_current_approved_period_and_canonical_prosecution(database):
         assert operational_statuses(db, [person])["OLD"] == ["연기"]
 
 
+
 @pytest.mark.parametrize(("changes", "expected"), [
     ({"mobilization_status": "학생예비군"}, ["학생예비군"]),
     ({"mobilization_status": "동원미지정"}, ["동원미지정", "편성 가능"]),
@@ -75,6 +83,7 @@ def test_operational_status_describes_real_conditions(database, changes, expecte
         assert operational_statuses(db, [person])["OLD"] == expected
 
 
+
 def test_student_badge_uses_current_annual_status_and_flags_invalid_membership(database):
     engine = database
     with Session(engine) as db:
@@ -88,6 +97,7 @@ def test_student_badge_uses_current_annual_status_and_flags_invalid_membership(d
         assert operational_statuses(db, [person])["OLD"] == ["학생예비군", "동원 상태 확인 필요", "편성 확인 필요"]
 
 
+
 def test_profile_and_squad_status_refresh_after_registration_change(database):
     engine = database
     with Session(engine) as db:
@@ -95,6 +105,7 @@ def test_profile_and_squad_status_refresh_after_registration_change(database):
         person.mobilization_status = "동원지정"
         person.specialty = "1111"
         db.flush()
+        place_old_under_root(db)
         confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
     client = make_client(engine)
     profile = get_json(client, "/persons/OLD")
@@ -113,6 +124,7 @@ def test_profile_and_squad_status_refresh_after_registration_change(database):
     assert not any(squad["roster"] for squad in get_json(client, "/squads"))
 
 
+
 @pytest.mark.parametrize(("stored", "annual", "blocker"), [
     ("동원지정", "학생예비군", "학생예비군"),
     ("학생예비군", "동원지정", "학생예비군"),
@@ -122,29 +134,46 @@ def test_profile_and_squad_status_refresh_after_registration_change(database):
     ("동원지정", "일부보류", "보류"),
 ])
 def test_conflicting_designations_and_real_exclusions_block_assignment(database, stored, annual, blocker):
+    from user.app.services.person_status import assignment_blockers
+
     engine = database
     with Session(engine) as db:
         person = db.get(Person, "OLD")
         person.mobilization_status = stored
         db.add(AnnualStatus(person_id="OLD", service_year=1, mobilization_status=annual))
         db.flush()
+        place_old_under_root(db)
         db.commit()
         labels = operational_statuses(db, [person])["OLD"]
         assert "동원 상태 확인 필요" in labels
         blocked = assignment_blockers(db, [person])
-        assert "편성 가능" not in labels
-        assert blocker in blocked["OLD"]
-        if blocker == "동원 상태 확인 필요":
-            with pytest.raises(ValueError, match="not eligible for assignment"):
-                confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
+        assert ("편성 가능" in labels) == (blocker is None)
+        if blocker:
+            assert blocker in blocked["OLD"]
+            if blocker == "동원 상태 확인 필요":
+                assert "동원 상태 확인 필요" in labels
+                with pytest.raises(ValueError, match="편성 자격 제외: 동원 상태 확인 필요"):
+                    confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
+        else:
+            assert "OLD" not in blocked
+            confirm_assignment_selections(db, [("OLD", db.scalar(select(Squad.id)))])
+            assert "편성 완료" in operational_statuses(db, [person])["OLD"]
+            assert "편성 확인 필요" not in operational_statuses(db, [person])["OLD"]
+            assert "동원 상태 확인 필요" not in operational_statuses(db, [person])["OLD"]
+        # Formation never changes designation.
         assert person.mobilization_status == stored
 
 
-@pytest.mark.parametrize(("stored", "annual"), [
-    (None, "동원지정"), ("", "동원지정"), ("동원지정", None),
-    ("동원지정", ""), ("unknown", None), (None, None),
+
+@pytest.mark.parametrize(("stored", "annual", "expected"), [
+    (None, "동원지정", ["편성 가능"]), ("", "동원지정", ["편성 가능"]), ("동원지정", None, ["편성 가능"]),
+    ("동원지정", "", ["편성 가능"]),
+    # In 동원 years the squad category comes from the designation, so it must be known.
+    ("unknown", None, ["동원 구분 확인 필요"]), (None, None, ["동원 구분 미등록"]),
 ])
-def test_missing_designation_sources_are_not_conflicts_or_formation_blockers(database, stored, annual):
+def test_missing_designation_sources_are_not_conflicts_but_category_needs_one(database, stored, annual, expected):
+    from user.app.services.person_status import assignment_blockers
+
     engine = database
     with Session(engine) as db:
         person = db.get(Person, "OLD")
@@ -152,8 +181,10 @@ def test_missing_designation_sources_are_not_conflicts_or_formation_blockers(dat
         if annual is not None:
             db.add(AnnualStatus(person_id="OLD", service_year=1, mobilization_status=annual))
         db.flush()
-        assert operational_statuses(db, [person])["OLD"] == ["편성 가능"]
-        assert assignment_blockers(db, [person]) == {}
+        assert operational_statuses(db, [person])["OLD"] == expected
+        assert "동원 상태 확인 필요" not in assignment_blockers(db, [person]).get("OLD", "")
+        assert ("OLD" in assignment_blockers(db, [person])) == (expected != ["편성 가능"])
+
 
 
 def test_equivalent_designation_aliases_do_not_create_conflict(database):
@@ -164,6 +195,7 @@ def test_equivalent_designation_aliases_do_not_create_conflict(database):
         db.add(AnnualStatus(person_id="OLD", service_year=1, mobilization_status="designated"))
         db.flush()
         assert operational_statuses(db, [person])["OLD"] == ["편성 가능"]
+
 
 
 def test_warning_endpoint_and_csv_use_review_only_labels_without_assigning(database):
@@ -192,7 +224,10 @@ def test_warning_endpoint_and_csv_use_review_only_labels_without_assigning(datab
         assert db.get(Person, "OLD").squad_id is None
 
 
+
 def test_partial_hold_has_a_visible_hold_reason(database):
+    from user.app.services.person_status import assignment_blockers
+
     engine = database
     with Session(engine) as db:
         person = db.get(Person, "OLD")

@@ -3,10 +3,11 @@
 /desktop/.offline/
 /desktop/node_modules/
 /desktop/runtime.local.json
-/desktop/__pycache__/
+__pycache__/
+*.py[cod]
 .pytest_cache/
 *.db
-# Keep the curated demo dataset alongside the already tracked debug database.
+# Track the curated demo dataset; keep the live debug database local.
 !/backend/project_ai_tf_demo.db
 *.db-wal
 *.db-shm

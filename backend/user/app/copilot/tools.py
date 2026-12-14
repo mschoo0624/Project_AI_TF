@@ -33,7 +33,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
 from user.app.services.assignment import (
-	formation_group, personnel_category, recommend_squads_for,
+	personnel_category, recommend_squads_for, squad_recommendation_failure_reason,
 )
 from user.app.services.person_status import assignment_blockers
 from user.app.services.organization import plan_vacancies, root_node_id
@@ -164,9 +164,10 @@ def _preview_pending(db: Session, transfer: TransferIntake, pending_total: int) 
 		                  actions)
 	options = _options(db, recommend_squads_for(db, person))
 	if not options:
+		reason = squad_recommendation_failure_reason(db, person) or "호환 분대 없음"
 		return ToolResult(
-			f"{_who(person)} 전입 확인 대기 중인데, 호환되는 분대가 없어서 지금 확인하면 실패해요. "
-			f"편제에 분대를 먼저 추가해 주세요.{waiting}",
+			f"{_who(person)} 전입 확인 대기 중인데, 지금은 들어갈 분대가 없어요 ({reason}). "
+			f"확인하면 미편성(편성 대상)으로 등록됩니다.{waiting}",
 			actions,
 		)
 	others = ", ".join(f"{option.squad_name}(현재 {option.current_count}명)" for option in options[1:])
@@ -187,8 +188,9 @@ def _propose_for_person(db: Session, person: Person) -> ToolResult:
 		return ToolResult(f"{_who(person)} 편성 대상이 아니에요 ({blocked[person.military_number]}).")
 	options = _options(db, recommend_squads_for(db, person))
 	if not options:
-		return ToolResult(f"{_who(person)} 편성할 수 있는 {person.branch} {personnel_category(person.rank)} 분대가 없어요 "
-			"(같은 군별·구분·직책·연차 구간이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
+		reason = squad_recommendation_failure_reason(db, person) or "호환 분대 없음"
+		return ToolResult(f"{_who(person)} 편성할 수 있는 분대가 없어요 ({reason}). "
+			"편제 화면에서 분대 구분을 지정하거나 분대를 추가한 뒤 다시 요청해 주세요.")
 	return ToolResult(
 		f"{_who(person, ('의', '의'))} 추천 분대 {len(options)}곳이에요. 카드에서 분대를 고르고 [승인]을 누르면 편성됩니다.",
 		proposal=Proposal(
@@ -320,7 +322,7 @@ def propose_move(db: Session, args: MoveArgs) -> ToolResult:
 	where = f"{', '.join(sorted(avoid))}를 뺀 " if avoid else ""
 	if not options:
 		return ToolResult(f"{who} {where}옮길 수 있는 {person.branch} {personnel_category(person.rank)} 분대가 없어요 "
-			"(같은 군별·구분·직책·연차 구간이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
+			"(같은 분대 구분·군별·인원 구분이면서 빈자리가 있는 분대가 없음). 편제 화면에서 분대를 추가한 뒤 다시 요청해 주세요.")
 	return ToolResult(
 		f"{who} {where}옮길 수 있는 분대 {len(options)}곳이에요. 카드에서 분대를 고르고 [승인]하면 옮겨집니다.",
 		[UiAction(type="navigate", tab="roster", subtab="people"),
@@ -350,28 +352,33 @@ SQUAD_SIZE = 11
 
 def _plan_bulk(db: Session, people: list[Person]) -> tuple[list[dict[str, object]], dict[str, int], dict[str, int]] | None:
 	"""(편성안, 제외 사유별 인원, 빈자리 없는 군별·구분별 인원). 편제가 없으면 None."""
-	# 편제 화면의 [자동 편성]과 같은 규칙(직책·특기 우선순위, 군별·간부/병사 분리, 정원)으로 계획만 세운다.
+	# 편제 화면의 [자동편성 미리보기]와 같은 규칙(분대 구분·군별·인원 구분, 1/2/3순위, 정원)으로 계획만 세운다.
 	root_id = root_node_id(db)
 	if root_id is None:
 		return None
+	plan = plan_vacancies(db, root_id, people)
 	planned = [
 		{"military_number": person.military_number, "name": person.name, "squad_id": squad_id}
-		for person, squad_id in plan_vacancies(db, root_id, people)["planned"]
+		for person, squad_id in plan["planned"]
 	]
 	placed = {item["military_number"] for item in planned}
 	reasons: dict[str, int] = {}
 	no_room: dict[str, int] = {}
-	blocked = assignment_blockers(db, people)
+	context = plan["context"]
 	for person in people:
 		if person.military_number in placed:
 			continue
-		if person.military_number in blocked:
-			reason = f"편성 대상 아님 ({blocked[person.military_number]})"
+		if person.military_number in plan["excluded"]:
+			reason = f"편성 대상 아님 ({plan['excluded'][person.military_number]})"
 		else:
-			branch, category, position, band = formation_group(person)
-			group = f"{branch} {category} {position} {band}"
-			no_room[group] = no_room.get(group, 0) + 1
-			reason = f"{group} 분대에 빈자리 없음"
+			branch, category, squad_category = context.group(person)
+			group = f"{branch} {category} {squad_category or '구분 미정'}"
+			rule = plan["unplaced"].get(person.military_number, "정원 초과")
+			if rule == "정원 초과":
+				no_room[group] = no_room.get(group, 0) + 1
+				reason = f"{group} 분대에 빈자리 없음"
+			else:
+				reason = f"{group}: {rule}"
 		reasons[reason] = reasons.get(reason, 0) + 1
 	return planned, reasons, no_room
 

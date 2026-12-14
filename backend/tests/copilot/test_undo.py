@@ -23,15 +23,15 @@ OTHER = "browser-bbbb2222"
 
 def add_person(db: Session, number: str, squad_id: int | None, service_year: int = 5, branch: str = "육군") -> None:
 	db.add(Person(military_number=number, name=f"이름{number}", branch=branch, rank="병장", service_year=service_year,
-		position="소총수", mobilization_status="동원지정", status="active", squad_id=squad_id))
+		position="소총수", mobilization_status="동원지정", status="active", squad_id=squad_id, unit="전투편성"))
 	if squad_id is not None:
 		db.add(Assignment(person_id=number, squad_id=squad_id, assigned_date=date.today(), status="assigned"))
 
 
 def seed(db: Session) -> None:
-	"""1소대 1·2분대. 1분대에 a·b, 미편성 u."""
+	"""1소대 1·2분대('5~6년차'). 1분대에 a·b, 미편성 u (모두 육군 병장 5년차)."""
 	db.add(User(id=1, username="scheduler", password_hash="unused", unit_code="TEST", position="test"))
-	db.add_all([Squad(id=1, name="1분대"), Squad(id=2, name="2분대")])
+	db.add_all([Squad(id=1, name="1분대", category="5~6년차"), Squad(id=2, name="2분대", category="5~6년차")])
 	db.add_all([
 		OrganizationNode(id=1, kind="root", name="전투편성"),
 		OrganizationNode(id=10, parent_id=1, kind="platoon", name="1소대"),
@@ -83,13 +83,14 @@ def test_undo_release_puts_people_back_after_preview(db) -> None:
 
 
 def test_undo_assignment_releases_people(db) -> None:
+	"""편성도 되돌리기도 동원 구분은 바꾸지 않는다 (5~6년차는 동원 구분과 무관)."""
 	seed(db)
 	db.get(Person, "u").mobilization_status = "동원미지정"
 	db.commit()
 	trace = approved(db, "미편성 인원들 편성해줘",
 		ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
 	assert squad_of(db, "u") == 2
-	assert db.get(Person, "u").mobilization_status == "동원지정"
+	assert db.get(Person, "u").mobilization_status == "동원미지정"
 
 	assert undo(trace, UndoRequest(client_id=ME), db).message == "1명을 되돌렸습니다."
 	assert squad_of(db, "u") is None
@@ -105,7 +106,6 @@ def test_undo_requires_scheduler_and_records_the_actor(db):
 	from user.app.services.auth import issue_session
 
 	seed(db)
-	db.get(Person, "u").mobilization_status = "동원미지정"
 	db.get(User, 1).role = "scheduler"
 	viewer = User(username="viewer", password_hash="unused", role="viewer", unit_code="TEST", position="test")
 	db.add(viewer)
@@ -113,8 +113,7 @@ def test_undo_requires_scheduler_and_records_the_actor(db):
 	scheduler_token, _ = issue_session(db, db.get(User, 1))
 	viewer_token, _ = issue_session(db, viewer)
 	db.commit()
-	trace = approved(db, "미편성 인원들 편성해줘",
-		ApplyRequest(kind="assign_bulk", assignments=[AssignmentSelection(person_id="u", squad_id=2)]))
+	trace = approved(db, "1소대 1분대 비워줘", ApplyRequest(kind="release", person_ids=["a", "b"]))
 	app = FastAPI()
 	app.include_router(router)
 	app.dependency_overrides[get_db] = lambda: db
@@ -123,10 +122,12 @@ def test_undo_requires_scheduler_and_records_the_actor(db):
 	assert client.post(url, json={"client_id": ME}).status_code == 401
 	assert client.post(url, json={"client_id": ME},
 	                   headers={"Authorization": f"Bearer {viewer_token}"}).status_code == 403
+	assert squad_of(db, "a") is None
 	response = client.post(url, json={"client_id": ME},
 	                       headers={"Authorization": f"Bearer {scheduler_token}"})
 	assert response.status_code == 200, response.text
-	log = db.scalars(select(AuditLog).where(AuditLog.action == "assignment.designation_restore")).one()
+	assert squad_of(db, "a") == 1
+	log = db.scalars(select(AuditLog).where(AuditLog.action == "assignment.undo")).one()
 	assert log.user_id == 1 and log.actor_label == "scheduler"
 	db.close()
 
@@ -136,7 +137,10 @@ def test_review_warning_does_not_block_undo_and_is_audited_only_on_return(db):
 	from user.app.models.education import Education
 
 	seed(db)
+	# 1년차 동원지정은 '동원지정' 분대 구분이라 1분대 구분도 맞춘다.
+	db.get(Squad, 1).category = "동원지정"
 	db.get(Person, "a").service_year = 1
+	db.get(Person, "b").service_year = 1
 	db.add(Education(person_id="a", education_year=1, training_year=date.today().year,
 	                 training_type="동원훈련Ⅰ형", training_hours=0,
 	                 attendance_status="무단불참", confirmed_by="unit-test"))
@@ -203,10 +207,13 @@ def test_undo_skips_currently_ineligible_people(db) -> None:
 	db.commit()
 
 	preview = preview_undo(trace, client_id=ME, db=db)
-	assert sorted(step.person_id for step in preview.steps) == ["a", "b"]
-	assert [item.person_id for item in preview.skipped] == ["z"]
-	assert undo(trace, UndoRequest(client_id=ME), db).message == "2명을 되돌렸습니다. 1명은 건너뛰었습니다."
-	assert [squad_of(db, number) for number in ("a", "b", "z")] == [1, 1, None]
+	assert [step.person_id for step in preview.steps] == ["a"]
+	skipped = {item.person_id: item.reason for item in preview.skipped}
+	assert sorted(skipped) == ["b", "z"]
+	assert "정원 초과" in skipped["b"]
+	assert "0년차" in skipped["z"]
+	assert undo(trace, UndoRequest(client_id=ME), db).message == "1명을 되돌렸습니다. 2명은 건너뛰었습니다."
+	assert [squad_of(db, number) for number in ("a", "b", "z")] == [1, None, None]
 
 
 def test_partly_undone_change_can_be_finished(db) -> None:

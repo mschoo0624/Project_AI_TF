@@ -73,4 +73,3 @@ def test_chunk_index_build_reuse_and_content_change(tmp_path, monkeypatch):
     store.save_articles(cfg.processed_file, articles)
     build_index.main()
     assert len(calls) == 2
-

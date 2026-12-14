@@ -130,6 +130,11 @@ export async function linkSubmission(item: Submission): Promise<number> {
   notifyReviewChanged()
   return linked.id
 }
+export async function requestConfirmation(id: string, note: string) {
+  await request(`${CLASSIFIER_BASE}/submissions/${encodeURIComponent(id)}/request-confirmation`, jsonRequest('POST', { note }))
+  notifyReviewChanged()
+}
+
 export async function decide(item: Submission, decision: 'approved' | 'declined', note?: string, scope?: ApprovalScope) {
   if (decision === 'approved') {
     if (!item.military_number) throw new Error('먼저 대상자를 연결하세요.')

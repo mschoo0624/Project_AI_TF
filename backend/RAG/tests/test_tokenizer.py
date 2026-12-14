@@ -6,4 +6,3 @@ def test_tokenizer_and_clean():
     assert "예비군대원" in toks and "훈련비" in toks and "훈련" in toks
     assert tokenize("제6조의2") == ["제6조의2"]
     assert clean_text("목적으로 한다. <개정 2016. 5. 29.>\n[전문개정 2010. 1. 25.]").strip() == "목적으로 한다."
-

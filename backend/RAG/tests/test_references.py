@@ -19,4 +19,3 @@ def test_article_mentions():
     assert find_article_mentions("예비군법 시행령 제14조 알려줘", laws) == [{"law": "예비군법 시행령", "article": "제14조"}]
     assert find_article_mentions("「예비군법」 제6조의2", laws) == [{"law": "예비군법", "article": "제6조의2"}]
     assert find_article_mentions("제10조 내용", laws) == [{"law": None, "article": "제10조"}]
-

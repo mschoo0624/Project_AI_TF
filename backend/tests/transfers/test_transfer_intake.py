@@ -1,14 +1,16 @@
-"""Transfer registration, assignment and rollback."""
+"""Transfer registration, placement choices and rollback."""
 
 from datetime import date
+
 from fastapi import HTTPException
 import pytest
 from sqlalchemy import select
-from user.app.api.transfers import confirm_transfer_intake, pending_assignment_review_warning, submit_transfer_intake
+
+from backend.tests.support.formation import ROOT
+from user.app.api.transfers import pending_assignment_review_warning, submit_transfer_intake, transfer_assignment_options
 from user.app.models.assignment import Assignment
 from user.app.models.education import Education
 from user.app.models.person import Person
-from user.app.models.squad import Squad
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.training_recalculation import TrainingCarryover, TrainingYearResult
 from user.app.schemas.transfer_intake import (
@@ -17,6 +19,8 @@ from user.app.schemas.transfer_intake import (
 	TransferTrainingRecord,
 )
 from backend.tests.support.database import make_session
+from backend.tests.support.formation import _person
+from backend.tests.support.transfers import add_squad, confirm
 
 
 def transfer_payload() -> TransferIntakeCreate:
@@ -29,6 +33,7 @@ def transfer_payload() -> TransferIntakeCreate:
 			service_year=2,
 			position="소총수",
 			mobilization_status="동원지정",
+			unit=ROOT,
 		),
 		training_records=[
 			TransferTrainingRecord(
@@ -54,7 +59,7 @@ def test_pending_review_warning_is_readonly_and_matches_assignment_audit(trainin
 	from user.app.models.audit_log import AuditLog
 
 	with make_session() as db:
-		db.add(Squad(id=1, name="review transfer"))
+		add_squad(db, 1, name="review transfer")
 		db.commit()
 		payload = transfer_payload()
 		payload.training_records = [TransferTrainingRecord(
@@ -65,7 +70,7 @@ def test_pending_review_warning_is_readonly_and_matches_assignment_audit(trainin
 		assert pending_assignment_review_warning(transfer.id, db) == {"flagged": expected_flag}
 		assert db.get(Person, transfer.military_number) is None
 		assert list(db.scalars(select(Education))) == []
-		confirmed = confirm_transfer_intake(transfer.id, db)
+		confirmed = confirm(db, transfer.id, review_acknowledged=True)
 		assert confirmed.assigned_squad_id == 1
 		assert ("고발대상자" in confirmed.operational_statuses) == expected_flag
 		assert any(json.loads(row.after_data).get("review_only") for row in db.scalars(select(AuditLog)) if row.after_data) == expected_flag
@@ -73,7 +78,7 @@ def test_pending_review_warning_is_readonly_and_matches_assignment_audit(trainin
 
 def test_transfer_stays_out_of_roster_until_confirmed() -> None:
 	db = make_session()
-	db.add(Squad(id=1, name="육군 병사 1분대"))
+	add_squad(db, 1, name="육군 병사 1분대")
 	db.commit()
 	transfer = submit_transfer_intake(transfer_payload(), db)
 
@@ -82,7 +87,7 @@ def test_transfer_stays_out_of_roster_until_confirmed() -> None:
 	assert db.get(Person, "26-70000030") is None
 	assert db.scalars(select(Education)).all() == []
 
-	confirmed = confirm_transfer_intake(transfer.id, db)
+	confirmed = confirm(db, transfer.id)
 	person = db.get(Person, "26-70000030")
 	records = db.scalars(
 		select(Education).where(Education.person_id == "26-70000030")
@@ -106,19 +111,103 @@ def test_transfer_stays_out_of_roster_until_confirmed() -> None:
 def test_transfer_confirmation_without_compatible_squad_registers_unassigned_with_reason() -> None:
 	with make_session() as db:
 		transfer = submit_transfer_intake(transfer_payload(), db)
-		confirmed = confirm_transfer_intake(transfer.id, db)
+		confirmed = confirm(db, transfer.id)
 		person = db.get(Person, transfer.military_number)
 		assert confirmed.status == "confirmed"
 		assert confirmed.assigned_squad_id is None
-		assert confirmed.assignment_reason == "분대가 없습니다."
+		assert confirmed.assignment_reason.startswith("분대 없음")
 		assert person is not None and person.squad_id is None
+		assert person.mobilization_status == "동원지정"
+
+
+def test_transfer_with_incompatible_chosen_squad_is_rejected_and_nothing_is_registered() -> None:
+	with make_session() as db:
+		add_squad(db, 1, "동원지정")
+		add_squad(db, 2, "5~6년차")
+		db.commit()
+		transfer = submit_transfer_intake(transfer_payload(), db)
+
+		with pytest.raises(HTTPException) as error:
+			confirm(db, transfer.id, squad_id=2)
+		assert error.value.status_code == 409
+		assert "분대 구분 불일치" in error.value.detail
+		assert db.get(TransferIntake, transfer.id).status == "pending"
+		assert db.get(Person, transfer.military_number) is None
+		assert db.scalars(select(Education)).all() == []
+		assert db.scalars(select(Assignment)).all() == []
+
+		confirmed = confirm(db, transfer.id, squad_id=1)
+		assert confirmed.assigned_squad_id == 1
+
+
+def test_flagged_transfer_needs_review_acknowledgement_before_placement() -> None:
+	with make_session() as db:
+		add_squad(db, 1)
+		db.commit()
+		payload = transfer_payload()
+		payload.training_records = [TransferTrainingRecord(
+			service_year=1, training_year=date.today().year - 1, training_type="동원훈련Ⅰ형",
+			training_round=1, training_hours=0, attendance_status="무단불참", confirmed_by="unit-test",
+		)]
+		transfer = submit_transfer_intake(payload, db)
+
+		with pytest.raises(HTTPException) as error:
+			confirm(db, transfer.id)
+		assert error.value.status_code == 409
+		assert error.value.detail["code"] == "review_warning_unacknowledged"
+		assert error.value.detail["people"] == [transfer.military_number]
+		assert db.get(TransferIntake, transfer.id).status == "pending"
+		assert db.get(Person, transfer.military_number) is None
+		assert db.scalars(select(Education)).all() == []
+
+		confirmed = confirm(db, transfer.id, review_acknowledged=True)
+		assert confirmed.assigned_squad_id == 1
+		assert "고발대상자" in confirmed.operational_statuses
+
+
+def test_transfer_can_be_registered_unassigned_on_request() -> None:
+	with make_session() as db:
+		add_squad(db, 1)
+		db.commit()
+		transfer = submit_transfer_intake(transfer_payload(), db)
+		confirmed = confirm(db, transfer.id, leave_unassigned=True)
+		assert confirmed.status == "confirmed"
+		assert confirmed.assigned_squad_id is None
+		assert confirmed.assignment_reason
+		assert db.scalars(select(Assignment)).all() == []
+
+
+def test_transfer_assignment_options_list_ranked_squads_or_the_failed_rule() -> None:
+	with make_session() as db:
+		add_squad(db, 1, "동원지정")
+		add_squad(db, 2, "동원지정")
+		add_squad(db, 3, "5~6년차")
+		db.add(_person("member", squad_id=2))
+		db.commit()
+		transfer = submit_transfer_intake(transfer_payload(), db)
+
+		options = transfer_assignment_options(transfer.id, db)
+		assert (options["eligible"], options["category"], options["reason"], options["failed_rule"]) == (
+			True, "동원지정", None, None)
+		assert [(item["squad_id"], item["priority"], item["priority_label"]) for item in options["recommendations"]] == [
+			(2, 1, "1순위"), (1, 2, "2순위")]
+		assert db.get(Person, transfer.military_number) is None
+
+		other = transfer_payload().model_copy(deep=True)
+		other.person.military_number = "26-70000039"
+		other.person.unit = "이전동대"
+		other.training_records = []
+		pending = submit_transfer_intake(other, db)
+		options = transfer_assignment_options(pending.id, db)
+		assert options["recommendations"] == []
+		assert options["failed_rule"] == "소속 불일치"
 
 
 def test_transfer_assignment_failure_rolls_back_registration_and_training(monkeypatch: pytest.MonkeyPatch) -> None:
 	import user.app.api.transfers as transfer_api
 
 	with make_session() as db:
-		db.add(Squad(id=1, name="squad"))
+		add_squad(db, 1, name="squad")
 		db.commit()
 		transfer = submit_transfer_intake(transfer_payload(), db)
 
@@ -128,7 +217,7 @@ def test_transfer_assignment_failure_rolls_back_registration_and_training(monkey
 
 		monkeypatch.setattr(transfer_api, "confirm_assignment_selections", fail_assignment)
 		with pytest.raises(HTTPException) as error:
-			confirm_transfer_intake(transfer.id, db)
+			confirm(db, transfer.id)
 		assert error.value.status_code == 409
 		assert db.get(TransferIntake, transfer.id).status == "pending"
 		assert db.get(Person, transfer.military_number) is None
@@ -141,7 +230,7 @@ def test_transfer_assignment_preserves_carryover_and_annual_history(monkeypatch:
 
 	original_assign = transfer_api.confirm_assignment_selections
 	with make_session() as db:
-		db.add(Squad(id=1, name="squad"))
+		add_squad(db, 1, name="squad")
 		db.commit()
 		transfer = submit_transfer_intake(transfer_payload(), db)
 		stored = db.get(TransferIntake, transfer.id)
@@ -171,7 +260,7 @@ def test_transfer_assignment_preserves_carryover_and_annual_history(monkeypatch:
 			return result
 
 		monkeypatch.setattr(transfer_api, "confirm_assignment_selections", check_preserved)
-		confirmed = confirm_transfer_intake(transfer.id, db)
+		confirmed = confirm(db, transfer.id)
 		assert confirmed.assigned_squad_id == 1
 		assert snapshots["carryovers_before"] == snapshots["carryovers_after"]
 		assert snapshots["history_before"]
@@ -181,31 +270,34 @@ def test_transfer_assignment_preserves_carryover_and_annual_history(monkeypatch:
 @pytest.mark.parametrize("mobilization", ["학생예비군", "일부보류"])
 def test_non_assignable_transfer_is_confirmed_without_a_squad_or_designation_change(mobilization):
 	with make_session() as db:
+		add_squad(db, 1)
+		db.commit()
 		payload = transfer_payload().model_copy(deep=True)
 		payload.person.mobilization_status = mobilization
 		payload.training_records = []
 		transfer = submit_transfer_intake(payload, db)
-		result = confirm_transfer_intake(transfer.id, db)
+		result = confirm(db, transfer.id)
 		person = db.get(Person, payload.person.military_number)
 		assert result.status == "confirmed"
 		assert result.assigned_squad_id is None
+		assert result.assignment_reason
 		assert person.squad_id is None
 		assert person.mobilization_status == mobilization
 		assert db.scalars(select(Assignment)).all() == []
 
 
-def test_undesignated_transfer_becomes_designated_when_assigned():
+def test_undesignated_transfer_is_placed_in_undesignated_squad_and_stays_undesignated():
 	with make_session() as db:
-		db.add(Squad(id=1, name="mixed designation"))
-		db.add(Person(military_number="existing", name="existing", branch="육군", rank="병장",
-		              service_year=2, position="소총수", mobilization_status="동원지정", status="active", squad_id=1))
+		add_squad(db, 1, "동원지정", name="designated")
+		add_squad(db, 2, "동원미지정", name="undesignated")
+		db.add(_person("existing", squad_id=1))
 		db.commit()
 		payload = transfer_payload().model_copy(deep=True)
 		payload.person.mobilization_status = "동원미지정"
 		payload.training_records = []
 		transfer = submit_transfer_intake(payload, db)
-		result = confirm_transfer_intake(transfer.id, db)
-		assert result.assigned_squad_id == 1
-		assert result.operational_statuses == ["편성 완료"]
+		result = confirm(db, transfer.id)
+		assert result.assigned_squad_id == 2
+		assert result.operational_statuses == ["동원미지정", "편성 완료"]
 		assert db.get(Person, "existing").squad_id == 1
-		assert db.get(Person, payload.person.military_number).mobilization_status == "동원지정"
+		assert db.get(Person, payload.person.military_number).mobilization_status == "동원미지정"

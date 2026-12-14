@@ -51,4 +51,3 @@ def test_real_files_parse():
         assert len(main) >= 15, p.name
         assert main[0].article_no == "제1조"
         assert len({a.id for a in arts}) == len(arts)
-

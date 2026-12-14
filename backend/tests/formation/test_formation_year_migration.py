@@ -2,6 +2,7 @@ import sqlite3
 from hashlib import sha256
 
 from migrate_formation_year_bands import inspect_database
+from user.app.services.formation_year import formation_year_band
 
 
 def test_read_only_migration_report(tmp_path):
@@ -34,3 +35,9 @@ def test_read_only_migration_report(tmp_path):
         ("대위", 6, "동원훈련Ⅰ형", 28),
     }
     assert sha256(path.read_bytes()).digest() == before
+    assert formation_year_band(4, "병장") == "1~4년차"
+    assert formation_year_band(5, "중사") == "5~6년차"
+    assert formation_year_band(7, "대위") == "7~8년차"
+    assert formation_year_band(8, "병장") == "7~8년차"
+    assert formation_year_band(9, "대위") is None
+    assert formation_year_band(None, "병장") is None

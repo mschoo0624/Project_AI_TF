@@ -7,14 +7,6 @@ class AssignmentSelection(BaseModel):
 
 
 class AssignmentConfirmation(BaseModel):
-    assignments: list[AssignmentSelection]
-
-
-class AutomaticAssignmentPlan(BaseModel):
-    limit: int | None = None
-
-
-class AssignmentPlan(BaseModel):
-    position_quotas: dict[str, int | dict[str, int]]
-    branch_order: list[str] = Field(default_factory=lambda: ["육군", "해군", "해병대", "공군"])
-    allow_branch_merge: bool = True
+    assignments: list[AssignmentSelection] = Field(min_length=1)
+    # 고발 검토 대상은 편성을 막지 않지만, 수동 편성 시 사용자가 경고를 확인해야 한다.
+    review_acknowledged: bool = False

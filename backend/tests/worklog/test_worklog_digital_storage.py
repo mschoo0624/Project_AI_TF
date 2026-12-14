@@ -189,7 +189,8 @@ def test_population_refresh_preserves_authored_rows_and_requires_fresh_version(e
     historical = client.get('/worklogs/' + old['date']).json()
     assert historical['population_captured_at'] is None
     assert section(historical['digital'], 'resource_status')['rows'] == []
-    assert repository.sync_population(old['date'], {'total_people': 999})['population_captured_at'] is None
+    repository.sync_population(old['date'], {'total_people': 999})
+    assert repository.get_day(old['date'])['population_captured_at'] is None
 
 
 def test_deleted_population_row_does_not_reappear_after_disappearing_and_returning(environment):

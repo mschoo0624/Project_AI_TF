@@ -76,7 +76,7 @@ def test_personnel_reads_and_export_work_without_auth_and_are_audited_anonymousl
     ('/reservists/private-read-matrix', 404),
     ('/persons/private-read-matrix', 404),
     ('/reservists/private-read-matrix/training-hours', 404),
-    ('/squads/assignment-candidates', 200),
+    ('/squads/assignment-candidates', 410),
     ('/squads/assignments/recommendations/private-read-matrix', 400),
     ('/squads', 200),
     ('/squads/999', 404),

@@ -1,5 +1,5 @@
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, decide, jsonRequest, loadSubmissionData, loadSubmission, notifyReviewChanged, pdfUrl, request,
-  type ApprovalScope, type MatchedPerson, type Postponement, type SubmissionSummary } from './classifierApi'
+import { API_BASE, analysisComplete, loadSubmissionData, pdfUrl, request,
+  type MatchedPerson, type Postponement, type SubmissionSummary } from './classifierApi'
 
 export type Document = {
   id: string
@@ -64,18 +64,9 @@ export type QueueItem = Document & {
   if_accepted_classification: string
 }
 
-export type ReasonOption = {
-  code: string
-  label: string
-  can_resubmit?: boolean
-  message?: string
-}
-
 export type Bootstrap = {
   as_of: string
   training_date: string
-  reject_reasons: ReasonOption[]
-  verify_reasons: ReasonOption[]
   people: Person[]
   queue: QueueItem[]
   completed: QueueItem[]
@@ -117,19 +108,22 @@ function isActive(record: Postponement, today: string): boolean {
     && (!record.start_date || record.start_date <= today) && (!record.end_date || record.end_date >= today)
 }
 // 출입국 직권 처리는 제출 서류가 없으므로 명부에 따로 합칩니다.
-async function addTravelPeople(people: Person[], statuses: ReadonlyMap<string, string[]>, signal?: AbortSignal) {
-  let entries: TravelRosterEntry[] = []
-  let failed = false
+async function loadTravelRoster(signal?: AbortSignal): Promise<TravelRosterEntry[] | null> {
   try {
-    const response = await fetch(`${API_BASE}/travel-records/roster`, { signal, cache: 'no-store' })
-    if (!response.ok) throw new Error(String(response.status))
-    entries = await response.json() as TravelRosterEntry[]
+    return await request<TravelRosterEntry[]>(`${API_BASE}/travel-records/roster`, { signal, cache: 'no-store' })
   } catch (error) {
     if (signal?.aborted) throw error
-    failed = true // 출입국 자료를 못 읽어도 서류 검토는 계속할 수 있게 합니다.
+    return null
   }
-  if (failed) people.forEach(person => person.alerts.push('출입국 직권 처리 자료를 불러오지 못했습니다.'))
+}
+
+function addTravelPeople(people: Person[], entries: TravelRosterEntry[] | null,
+  roster: ReadonlyMap<string, { operational_statuses: string[] }>) {
   const peopleById = new Map(people.map(person => [person.person_id, person]))
+  if (entries === null) {
+    people.forEach(person => person.alerts.push('출입국 직권 처리 자료를 불러오지 못했습니다.'))
+    return peopleById
+  }
   for (const entry of entries) {
     const reasons = entry.decisions.map(item =>
       `출입국 직권 ${item.type === 'hold' ? '보류' : '연기'}: ${item.kind_label} ${item.start_date} ~ ${item.end_date ?? '진행 중'}`)
@@ -143,20 +137,22 @@ async function addTravelPeople(people: Person[], statuses: ReadonlyMap<string, s
       continue
     }
     const person: Person = { person_id: entry.person_id, name: entry.name, occupation: null, branch: entry.branch,
-      operational_statuses: statuses.get(entry.person_id) ?? ['명부 미등록'],
+      operational_statuses: roster.get(entry.person_id)?.operational_statuses ?? ['명부 미등록'],
       discharge_year: null, mobilization_designated: ['지정', '동원지정', 'designated'].includes(entry.mobilization_status ?? ''),
       resource_year: entry.service_year, classification: entry.classification === '일반' ? '해당없음' : entry.classification, exemption_type: null, rule_code: '출입국 직권',
       mobilization: entry.mobilization_status ?? '—', training: '출입국 직권 처리', hours: null, makeup_hours: null,
       carryover: null, total_hours: null, reasons, alerts: [], pending_count: 0, documents: [], travel: entry.decisions }
     people.push(person); peopleById.set(person.person_id, person)
   }
+  return peopleById
 }
+
 export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
-  const [{ submissions: loaded, postponements: allRecords }, roster] = await Promise.all([
+  const [{ submissions: loaded, postponements: records }, roster, travel] = await Promise.all([
     loadSubmissionData(signal), request<(MatchedPerson & { operational_statuses: string[] })[]>(`${API_BASE}/persons/roster`, { signal }),
+    loadTravelRoster(signal),
   ])
   const submissions = loaded.filter(item => analysisComplete(item) || item.reanalysis)
-  const records = allRecords
   const ids = [...new Set([...submissions.map(s => s.military_number), ...records.map(r => r.person_id)])].filter(Boolean)
   const byId = new Map(roster.map(person => [person.military_number, person]))
   const docsByPerson = groupBy(submissions, item => item.military_number)
@@ -180,28 +176,26 @@ export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
       reasons: approved.map(r => `승인된 신청: ${r.reason}`), alerts: approved.length ? ['승인 기록 기준입니다. 실제 적용 기간과 훈련 범위를 확인하세요.'] : [],
       pending_count: docs.filter(s => s.status === 'pending').length
         + personRecords.filter(r => !r.classifier_submission_id && r.status === 'pending').length,
-      documents: docs.map(toDocument) }
+      documents: [] }
   })
-  await addTravelPeople(people, new Map(roster.map(person => [person.military_number, person.operational_statuses])), signal)
-  const peopleById = new Map(people.map(person => [person.person_id, person]))
-  const documents: QueueItem[] = submissions.map(s => ({ ...toDocument(s), submission: s,
-    person_id: s.military_number || '대상자 미연결', person_name: byId.get(s.military_number)?.name ?? (s.applicant_name || '성명 미확인'),
-    occupation: s.occupation ?? null, waiting_days: Math.max(0, Math.floor((Date.now() - Date.parse(s.created_at)) / 86400000)),
-    current_classification: peopleById.get(s.military_number)?.classification ?? '해당없음',
-    if_accepted_classification: classification(s.application_type), application_date: s.created_at }))
-  const queue = documents.filter(item => item.submission.status === 'pending')
-  const completed = documents.filter(item => item.submission.status !== 'pending')
-  return { as_of: new Date().toISOString(), training_date: '—', people, queue, completed,
-    reject_reasons: [{ code: 'INSUFFICIENT', label: '근거 자료 부족', can_resubmit: true, message: '필요한 증빙 자료를 보완해 주세요.' }, { code: 'NOT_MET', label: '요건 불충족', can_resubmit: false }, { code: 'OTHER', label: '기타', can_resubmit: true }],
-    verify_reasons: [{ code: 'DOCUMENT', label: '발급기관·문서 진위 확인' }, { code: 'EVIDENCE', label: '추가 근거 확인' }, { code: 'OTHER', label: '기타' }] }
-}
-export async function acceptDocument(id: string, scope: ApprovalScope) {
-  await decide(await loadSubmission(id), 'approved', undefined, scope); return { ok: true }
-}
-export async function rejectDocument(id: string, reason: string, message?: string) {
-  await decide(await loadSubmission(id), 'declined', message ?? reason); return { ok: true }
-}
-export async function verifyDocument(id: string, reason: string, message?: string) {
-  await request(`${CLASSIFIER_BASE}/submissions/${encodeURIComponent(id)}/request-confirmation`, jsonRequest('POST', { note: message ?? reason }))
-  notifyReviewChanged(); return { ok: true }
+  const peopleById = addTravelPeople(people, travel, byId)
+  const queue: QueueItem[] = []
+  const completed: QueueItem[] = []
+  const now = Date.now()
+  for (const submission of submissions) {
+    const id = submission.military_number
+    const person = peopleById.get(id)
+    const document = toDocument(submission)
+    person?.documents.push(document)
+    const destination = submission.status === 'pending' ? queue : completed
+    destination.push({
+      ...document, submission, person_id: id || '대상자 미연결',
+      person_name: byId.get(id)?.name ?? (submission.applicant_name || '성명 미확인'),
+      occupation: submission.occupation ?? null,
+      waiting_days: Math.max(0, Math.floor((now - Date.parse(submission.created_at)) / 86400000)),
+      current_classification: person?.classification ?? '해당없음',
+      if_accepted_classification: classification(submission.application_type), application_date: submission.created_at,
+    })
+  }
+  return { as_of: new Date(now).toISOString(), training_date: '—', people, queue, completed }
 }

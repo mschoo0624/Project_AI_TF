@@ -12,3 +12,4 @@ __pycache__/
 /unit_schedules.db
 /dev.db
 /project_ai_tf.db
+/project_ai_tf.db.*
