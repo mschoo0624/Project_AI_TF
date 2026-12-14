@@ -242,11 +242,7 @@ function UserCard({ onNavigate, onCustomize, editing = false }: { onNavigate: (p
     </dl>
     <div className="home-user-actions">
       <button type="button" onClick={() => onNavigate('mypage')}>마이페이지</button>
-<<<<<<< HEAD
-      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '홈 편집'}</button>
-=======
       <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '사용자 구성'}</button>
->>>>>>> frontend
       <button type="button" className="is-logout" onClick={() => void requestLogout()}>로그아웃</button>
     </div>
   </section>
@@ -359,13 +355,8 @@ function App() {
     <div className="system-body">
       <aside className={`sidebar${activePage === 'onnuri' ? ' chat-launcher-away' : ''}`} aria-label="주 메뉴">
         <SidebarClock />
-<<<<<<< HEAD
-        <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈으로 이동" title="홈으로 이동">
-          <Icon name="dashboard" size={20} />홈
-=======
         <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈 화면으로 이동" title="홈 화면으로 이동">
           <Icon name="dashboard" size={20} />홈 화면
->>>>>>> frontend
         </button>
         {featurePages.map(page => {
           const hasSubmenus = page.id === 'reserve' || page.id === 'resource' || page.id === 'worklog' || page.id === 'training'
@@ -863,17 +854,10 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     </>,
   }
 
-<<<<<<< HEAD
-  return <section className="home-dashboard" aria-label="홈">
-    {editing && <div className="dash-toolbar">
-      <div className="dash-toolbar-head">
-        <strong>홈 편집</strong>
-=======
   return <section className="home-dashboard" aria-label="홈 화면">
     {editing && <div className="dash-toolbar">
       <div className="dash-toolbar-head">
         <strong>홈 화면 편집</strong>
->>>>>>> frontend
         <span>위젯을 끌어서 옮기고, 표시 여부와 크기를 고르세요. 변경은 자동 저장됩니다.</span>
         <div className="dash-toolbar-buttons">
           <button type="button" onClick={reset}>기본값으로 되돌리기</button>
