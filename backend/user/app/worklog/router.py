@@ -41,12 +41,16 @@ def _with_permissions(detail: dict, actor: User) -> dict:
     }}
 
 
+def _refresh_population(day: str, db: Session) -> None:
+    if repository.needs_population(day):
+        repository.sync_population(day, collect_population(db, day))
+
+
 def _read_day(day: str, db: Session) -> dict:
+    _refresh_population(day, db)
     result = repository.get_day(day)
     if result is None:
         raise HTTPException(404, '업무일지를 찾을 수 없습니다.')
-    if day == repository.today() and result['status'] != 'approved':
-        result = repository.sync_population(day, collect_population(db, day))
     return result
 
 
@@ -65,8 +69,7 @@ def _error(error: Exception, *, saving: bool = False):
 
 @router.get('/today', dependencies=[Depends(require_viewer)])
 def today(db: Session = Depends(get_db), actor: User = Depends(get_current_user)):
-    detail = repository.ensure_today()
-    return _with_permissions(_read_day(detail['date'], db), actor)
+    return _with_permissions(_read_day(repository.ensure_today(), db), actor)
 
 
 @router.get('/template', dependencies=[Depends(require_viewer)])
@@ -91,7 +94,7 @@ def get_day(day: date, db: Session = Depends(get_db), actor: User = Depends(get_
 def confirm(day: date, payload: ConfirmWorkLog, db: Session = Depends(get_db),
             actor: User = Depends(require_writer)):
     try:
-        _read_day(day.isoformat(), db)
+        _refresh_population(day.isoformat(), db)
         detail = repository.confirm(day.isoformat(), notes=payload.notes, expected_event_id=payload.expected_event_id,
                                     expected_version=payload.expected_version, actor=actor.username,
                                     digital=payload.digital.model_dump() if payload.digital is not None else None)
@@ -104,7 +107,7 @@ def confirm(day: date, payload: ConfirmWorkLog, db: Session = Depends(get_db),
 def approve(day: date, payload: ApproveWorkLog, db: Session = Depends(get_db),
             actor: User = Depends(require_signer)):
     try:
-        _read_day(day.isoformat(), db)
+        _refresh_population(day.isoformat(), db)
         detail = repository.approve(day.isoformat(), expected_event_id=payload.expected_event_id,
                                     expected_version=payload.expected_version, actor=actor.username)
         return _with_permissions(detail, actor)

@@ -63,10 +63,13 @@ def _check_identity(fields: dict[str, str], person_id: str) -> None:
 
 
 def list_documents(db: Session, *, unit_code: str) -> list[dict]:
-    rows = db.scalars(select(ProsecutionDocument).where(or_(
+    doc = ProsecutionDocument
+    rows = db.execute(select(
+        doc.id, doc.mode, doc.person_id, doc.fields_json, doc.created_at, doc.updated_at, doc.version,
+    ).where(or_(
         ProsecutionDocument.unit_code == unit_code, ProsecutionDocument.unit_code.is_(None),
     )).order_by(
-        ProsecutionDocument.updated_at.desc(), ProsecutionDocument.id)).all()
+        doc.updated_at.desc(), doc.id))
     result = []
     for row in rows:
         fields = json.loads(row.fields_json)

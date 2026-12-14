@@ -419,7 +419,7 @@ def test_checks_persist_reject_stale_updates_and_reset_on_reverification(client)
 
 def test_pdf_page_image_and_page_bounds(client):
     item = upload(client)
-    path = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/홍길동.pdf'
+    path = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/보류연기자예시/홍길동.pdf'
     (api.submissions.root()/(item['id']+'.pdf')).write_bytes(path.read_bytes())
     response = client.get(f'/submissions/{item["id"]}/pages/1/image')
     assert response.status_code == 200

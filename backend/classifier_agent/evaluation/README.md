@@ -51,7 +51,7 @@ backend/.venv/Scripts/python.exe -m pytest backend/tests/classifier/test_scoring
 backend/.venv/Scripts/python.exe -m backend.classifier_agent.evaluation.run_user_pdfs
 ```
 
-`frontend/public/pdfs/홍길동.pdf`(질병), `홍진호.pdf`(시험)를 읽어 PDF 추출부터
+`frontend/public/pdfs/보류연기자예시/홍길동.pdf`(질병), `홍진호.pdf`(시험)를 읽어 PDF 추출부터
 Qwen 항목 추출·규칙 검증까지 실행한다. 파일 해시, 입력, 모델 원문 응답, 추출값,
 검증 결과를 `runs/user_pdfs_실행시각`에 저장한다. 업무 DB는 정확한 성명 일치 조회만
 수행하며 제출·승인·훈련 기록을 쓰지 않는다. 훈련일이나 본인 확인 정보를 만들어 넣지 않는다.

@@ -229,11 +229,19 @@ def _detail(db: sqlite3.Connection, day: str) -> dict | None:
     return result
 
 
-def ensure_today() -> dict:
+def ensure_today() -> str:
     day = today()
     with _connection() as db:
         _ensure_day(db, day)
-        return _detail(db, day)
+    return day
+
+
+def needs_population(day: str) -> bool:
+    if day != today():
+        return False
+    with _connection() as db:
+        return db.execute('SELECT 1 FROM worklog_day WHERE date = ? AND approved_revision IS NULL',
+                          (day,)).fetchone() is not None
 
 
 def get_day(day: str) -> dict | None:
@@ -258,19 +266,18 @@ def _counted_categories(previous: dict | None, current: dict) -> dict:
     return result
 
 
-def sync_population(day: str, population: dict) -> dict | None:
+def sync_population(day: str, population: dict) -> None:
     """Snapshot current counts only for the open current date, never for history."""
     with _connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        row = db.execute('SELECT * FROM worklog_day WHERE date = ?', (day,)).fetchone()
+        row = db.execute('SELECT approved_revision, population_json FROM worklog_day WHERE date = ?', (day,)).fetchone()
         if row is None:
-            return None
+            return
         if day == today() and row['approved_revision'] is None:
             encoded = _json(_counted_categories(_decoded(row['population_json']), population))
             if row['population_json'] != encoded:
                 db.execute('''UPDATE worklog_day SET population_json = ?, population_captured_at = ?,
                               version = version + 1 WHERE date = ?''', (encoded, _timestamp(), day))
-        return _detail(db, day)
 
 
 def list_days() -> list[dict]:
@@ -280,10 +287,12 @@ def list_days() -> list[dict]:
             SELECT d.date, d.version, d.saved_version, d.digital_json IS NOT NULL AS has_digital,
                 d.approved_revision, d.approved_at, d.approved_by,
                 COUNT(e.id) AS event_count, COALESCE(MAX(e.id), 0) AS last_event_id,
-                COALESCE((SELECT MAX(r.revision) FROM worklog_revision r WHERE r.date=d.date), 0) AS revision,
-                (SELECT r.confirmed_at FROM worklog_revision r WHERE r.date=d.date ORDER BY r.revision DESC LIMIT 1) AS confirmed_at,
-                (SELECT r.last_event_id FROM worklog_revision r WHERE r.date=d.date ORDER BY r.revision DESC LIMIT 1) AS confirmed_event_id
-            FROM worklog_day d LEFT JOIN worklog_event e ON e.date=d.date
+                COALESCE(r.revision, 0) AS revision, r.confirmed_at, r.last_event_id AS confirmed_event_id
+            FROM worklog_day d
+            LEFT JOIN worklog_revision r ON r.date=d.date AND r.revision=(
+                SELECT MAX(revision) FROM worklog_revision WHERE date=d.date
+            )
+            LEFT JOIN worklog_event e ON e.date=d.date
             GROUP BY d.date ORDER BY d.date DESC
         ''')
         result = []
@@ -350,7 +359,7 @@ def confirm(day: str, *, notes: str, expected_event_id: int, actor: str,
         _check_expected(detail, expected_event_id, expected_version)
         content = validate_content(digital if digital is not None else detail['digital'])
         snapshot = _snapshot(detail, notes, content)
-        latest = db.execute('SELECT * FROM worklog_revision WHERE date = ? ORDER BY revision DESC LIMIT 1', (day,)).fetchone()
+        latest = db.execute('SELECT revision, snapshot_json FROM worklog_revision WHERE date = ? ORDER BY revision DESC LIMIT 1', (day,)).fetchone()
         if latest is not None and json.loads(latest['snapshot_json']) == snapshot:
             return detail
         revision = latest['revision'] + 1 if latest else 1
@@ -389,7 +398,8 @@ def approve(day: str, *, expected_event_id: int, expected_version: int, actor: s
 
 def get_revision(day: str, revision: int) -> dict | None:
     with _connection() as db:
-        row = db.execute('''SELECT r.*, d.approved_revision, d.approved_at, d.approved_by
+        row = db.execute('''SELECT r.snapshot_json, r.confirmed_at, r.confirmed_by, r.event_count, r.last_event_id,
+                                   d.approved_revision, d.approved_at, d.approved_by
                             FROM worklog_revision r JOIN worklog_day d ON d.date=r.date
                             WHERE r.date = ? AND r.revision = ?''', (day, revision)).fetchone()
         if row is None:
