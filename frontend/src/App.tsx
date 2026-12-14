@@ -5,7 +5,7 @@ import type { Layout, LayoutItem } from 'react-grid-layout'
 import { absoluteStrategy } from 'react-grid-layout/core'
 import 'react-grid-layout/css/styles.css'
 import './features/dashboard/dashboard.css'
-import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SIZE_OPTIONS, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
+import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SHORTCUT_SIDE_COLUMNS, SIZE_OPTIONS, currentSizeKey, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
 import type { SizeKey, WidgetId } from './features/dashboard/dashboardLayout'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
@@ -147,12 +147,13 @@ function isComposition(value: unknown): value is Composition {
     && data.positions.every(item => !!item && typeof item.label === 'string' && isCount(item.count))
 }
 
-function CompositionPanel({ data, error }: { data: Composition | null; error: string }) {
+function CompositionPanel({ data, error, mode = 'all' }: { data: Composition | null; error: string; mode?: 'all' | 'summary' | 'positions' }) {
   const colors = ['#2162e5', '#619eef', '#b8d5fc', '#c4cbd5']
   const years = Object.entries(data?.service_years ?? {})
   const maximum = Math.max(1, ...(data?.positions.map(item => item.count) ?? []))
   return <section className="home-composition" aria-label="DB 대상자 구성" aria-busy={!data && !error}>
     <h2>대상자 구성</h2>
+    {mode !== 'positions' && <>
     <div className="home-composition-head">
       <div className="home-composition-tile"><span>간부</span><strong>{data?.officers.toLocaleString('ko-KR') ?? '—'} <small>명</small></strong></div>
       <div className="home-composition-tile"><span>일반 병사</span><strong>{data?.soldiers.toLocaleString('ko-KR') ?? '—'} <small>명</small></strong></div>
@@ -163,13 +164,16 @@ function CompositionPanel({ data, error }: { data: Composition | null; error: st
       {years.map(([label, count], index) => <span key={label} style={{ flex: `${count} 1 0%`, backgroundColor: colors[index] }} />)}
     </div>
     <div className="home-service-legend">{years.filter(([, count], index) => index < 3 || count > 0).map(([label, count]) => <span key={label}><i style={{ backgroundColor: colors[years.findIndex(([key]) => key === label)] }} />{label} {count.toLocaleString('ko-KR')}명</span>)}</div>
-    <div className="home-composition-divider" />
+    </>}
+    {mode === 'all' && <div className="home-composition-divider" />}
+    {mode !== 'summary' && <>
     <h3>보직별 인원</h3>
     <div className="home-category-list">{data?.positions.map(item => <div className="home-category-row" key={item.label}>
       <span title={item.label}>{item.label}</span>
       <div className="home-category-track"><i style={{ width: `${item.count / maximum * 100}%` }} /></div>
       <strong>{item.count.toLocaleString('ko-KR')}명</strong>
     </div>)}</div>
+    </>}
     {!data && <p className="home-data-note" role={error ? 'alert' : 'status'}>{error || '대상자 구성 조회 중…'}</p>}
     {data && data.positions.length === 0 && <p className="home-data-note">등록된 인원이 없습니다.</p>}
   </section>
@@ -584,7 +588,13 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   const layout = buildLayout(config, visibleShortcuts.length).map(item => ({ ...item, isResizable: editing && item.isResizable }))
   const toggleWidget = (id: WidgetId) => update(current => ({ ...current, hidden: current.hidden.includes(id) ? current.hidden.filter(item => item !== id) : [...current.hidden, id] }))
   const toggleShortcut = (id: string) => update(current => ({ ...current, hiddenShortcuts: current.hiddenShortcuts.includes(id) ? current.hiddenShortcuts.filter(item => item !== id) : [...current.hiddenShortcuts, id] }))
-  const setWidgetSize = (id: WidgetId, key: SizeKey) => update(current => ({ ...current, sizes: { ...current.sizes, [id]: key } }))
+  // 주요 일정의 작게/보통/크게는 높이 프리셋이라, 고르면 끌어서 정한 높이는 지웁니다.
+  const setWidgetSize = (id: WidgetId, key: SizeKey) => update(current => {
+    const heights = { ...current.heights }
+    if (id === 'schedule') delete heights.schedule
+    return { ...current, sizes: { ...current.sizes, [id]: key }, heights }
+  })
+  const shortcutsSide = config.sizes.shortcuts === 'side'
   const commitLayout = (_next: Layout, _old: LayoutItem | null, moved: LayoutItem | null) => {
     if (!moved || LOCKED_WIDGETS.includes(moved.i as WidgetId)) return
     const snapped = snapPosition(layout, moved.i, moved.x, moved.y)
@@ -798,7 +808,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
       </section>
     </>,
     shortcuts: <>
-<nav className="home-shortcuts" aria-label="바로가기" style={{ '--shortcut-columns': Math.min(SHORTCUT_MAX_COLUMNS, visibleShortcuts.length) } as CSSProperties}>
+<nav className={`home-shortcuts${shortcutsSide ? ' is-side' : ''}`} aria-label="바로가기" style={{ '--shortcut-columns': shortcutsSide ? SHORTCUT_SIDE_COLUMNS : Math.min(SHORTCUT_MAX_COLUMNS, visibleShortcuts.length) } as CSSProperties}>
   {visibleShortcuts.map(item => <button type="button" className="home-shortcut" key={item.label} onClick={() => item.onClick ? item.onClick() : onNavigate(item.page)}>
     <span className="home-shortcut-icon">
       {/[/:]/.test(item.icon)
@@ -809,7 +819,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   </button>)}
 </nav>
     </>,
-    composition: <CompositionPanel data={summary?.composition ?? null} error={summaryError} />,
+    composition: <CompositionPanel data={summary?.composition ?? null} error={summaryError} mode={config.sizes.composition as 'all' | 'summary' | 'positions' | undefined} />,
     briefing: <>
       <section className="home-panel is-notify is-todo" aria-label="오늘 확인할 일">
         <span className="home-panel-chip"><Icon name="bell" size={14} />오늘 확인할 일{briefingLoaded && !(briefingError && briefingItems.length === 0) ? ` ${taskCount(briefingItems)}건` : ''}</span>
@@ -861,7 +871,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
           {editing && !item.static && <div className="dash-edit-overlay">
             <span className="dash-edit-label">{WIDGET_LABELS[id]}</span>
             <div className="dash-edit-controls">
-              {options?.map(option => <button type="button" key={option.key} aria-pressed={option.w === item.w && (HEIGHT_RESIZABLE.includes(id) || option.h === item.h)} onClick={() => setWidgetSize(id, option.key)}>{option.label}</button>)}
+              {options?.map(option => <button type="button" key={option.key} aria-pressed={currentSizeKey(id, config) === option.key} onClick={() => setWidgetSize(id, option.key)}>{option.label}</button>)}
               <button type="button" className="is-hide" onClick={() => toggleWidget(id)}>숨기기</button>
             </div>
           </div>}
