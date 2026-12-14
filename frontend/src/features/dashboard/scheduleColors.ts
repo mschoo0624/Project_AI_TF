@@ -1,4 +1,4 @@
-// 대시보드와 마이페이지 달력이 함께 쓰는 일정 중요도 색상
+// 홈과 마이페이지 달력이 함께 쓰는 일정 중요도 색상
 import type { ScheduleColor } from './scheduleStore'
 
 export const scheduleColors: Record<ScheduleColor, { label: string; color: string }> = {

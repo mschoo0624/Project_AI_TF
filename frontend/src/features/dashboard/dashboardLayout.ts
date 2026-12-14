@@ -5,7 +5,7 @@ export const GRID_WIDTH = 1708
 export const GRID_GAP = 16
 
 export type WidgetId = 'user' | 'banner' | 'search' | 'calendar' | 'schedule' | 'today' | 'work' | 'contact' | 'shortcuts' | 'composition' | 'briefing'
-export type SizeKey = 'small' | 'normal' | 'large' | 'side' | 'third' | 'twoThirds' | 'full'
+export type SizeKey = 'small' | 'normal' | 'large' | 'side' | 'third' | 'twoThirds' | 'full' | 'auto' | 'all' | 'summary' | 'positions'
 
 export const WIDGET_ORDER: WidgetId[] = ['user', 'banner', 'search', 'calendar', 'schedule', 'today', 'work', 'contact', 'shortcuts', 'composition', 'briefing']
 export const WIDGET_LABELS: Record<WidgetId, string> = {
@@ -28,7 +28,7 @@ const NOTIFY_SIZES = [
   { key: 'full' as const, label: '중앙 전체', w: CENTER_WIDTH, h: NOTIFY_HEIGHT },
 ]
 // 높이를 끌어서 늘릴 수 있는 위젯과 높이 범위
-export const HEIGHT_RESIZABLE: WidgetId[] = ['work', 'contact', 'briefing']
+export const HEIGHT_RESIZABLE: WidgetId[] = ['work', 'contact', 'briefing', 'schedule']
 export const MIN_WIDGET_HEIGHT = 120
 export const MAX_WIDGET_HEIGHT = 900
 // 크기를 고를 수 있는 위젯과 선택지
@@ -41,8 +41,21 @@ export const SIZE_OPTIONS: Partial<Record<WidgetId, { key: SizeKey; label: strin
   work: NOTIFY_SIZES,
   contact: NOTIFY_SIZES,
   briefing: NOTIFY_SIZES,
+  // 바로가기는 개수에 맞춰 자동으로 커지거나(자동), 사이드 폭(282)에 2열로 맞춥니다. 실제 크기는 shortcutsSize/shortcutsSideSize가 정합니다.
+  shortcuts: [
+    { key: 'auto', label: '자동', w: 0, h: 0 },
+    { key: 'side', label: '사이드', w: SIDE_WIDTH, h: 0 },
+  ],
+  // 대상자 구성은 위(인원 구성)·아래(보직별) 두 정보 중 하나만 보여주는 절반 크기를 고를 수 있습니다.
+  composition: [
+    { key: 'all', label: '전체', w: SIDE_WIDTH, h: 500 },
+    { key: 'summary', label: '구성 1/2', w: SIDE_WIDTH, h: 250 },
+    { key: 'positions', label: '보직별 1/2', w: SIDE_WIDTH, h: 250 },
+  ],
 }
-const DEFAULT_SIZE_KEY: Partial<Record<WidgetId, SizeKey>> = { schedule: 'normal', work: 'third', contact: 'third', briefing: 'third' }
+const DEFAULT_SIZE_KEY: Partial<Record<WidgetId, SizeKey>> = { schedule: 'normal', work: 'third', contact: 'third', briefing: 'third', shortcuts: 'auto', composition: 'all' }
+/** 지금 선택된 크기 키(저장값이 없으면 기본값). */
+export const currentSizeKey = (id: WidgetId, config: DashboardConfig): SizeKey | undefined => config.sizes[id] ?? DEFAULT_SIZE_KEY[id] ?? SIZE_OPTIONS[id]?.[0].key
 const FIXED_SIZES: Partial<Record<WidgetId, Size>> = {
   user: { w: 282, h: 300 }, banner: { w: 1112, h: 300 }, search: { w: 282, h: 300 },
   calendar: { w: 282, h: 212 }, today: { w: 282, h: 247 }, composition: { w: 282, h: 500 },
@@ -69,6 +82,13 @@ export function shortcutsSize(count: number): Size {
   }
 }
 
+// 바로가기를 사이드 폭에 둘 때: 2열, 칸 폭은 카드 폭에 맞춰 늘어납니다.
+export const SHORTCUT_SIDE_COLUMNS = 2
+export function shortcutsSideSize(count: number): Size {
+  const rows = Math.ceil(Math.max(1, count) / SHORTCUT_SIDE_COLUMNS)
+  return { w: SIDE_WIDTH, h: SHORTCUT_PADDING * 2 + rows * SHORTCUT_CELL.h + (rows - 1) * SHORTCUT_GAP }
+}
+
 export type DashboardConfig = {
   version: 1
   positions: Partial<Record<WidgetId, { x: number; y: number }>>
@@ -80,7 +100,7 @@ export type DashboardConfig = {
 export const defaultDashboardConfig = (): DashboardConfig => ({ version: 1, positions: {}, hidden: [], sizes: {}, heights: {}, hiddenShortcuts: [] })
 
 function sizeOf(id: WidgetId, config: DashboardConfig, shortcutCount: number): Size {
-  if (id === 'shortcuts') return shortcutsSize(shortcutCount)
+  if (id === 'shortcuts') return config.sizes.shortcuts === 'side' ? shortcutsSideSize(shortcutCount) : shortcutsSize(shortcutCount)
   const options = SIZE_OPTIONS[id]
   if (options) {
     const key = config.sizes[id] ?? DEFAULT_SIZE_KEY[id]

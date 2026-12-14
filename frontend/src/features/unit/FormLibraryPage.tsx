@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { shortDate, thisMonthKey, todayKey } from './dates'
 import { currentUserName, unitPermissions } from './permissions'
+import FormPreview from './FormPreview'
 import { UnitModal, UnitPage } from './UnitLayout'
 import { nextId, useForms } from './unitStore'
 import type { FormCategory, FormDocument } from './types'
@@ -33,6 +34,7 @@ export default function FormLibraryPage() {
   const [forms, saveForms] = useForms()
   const [tab, setTab] = useState<typeof tabs[number]>('전체')
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [previewing, setPreviewing] = useState<FormDocument | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -73,7 +75,7 @@ export default function FormLibraryPage() {
 
     {/* 공지사항 팝업의 게시판 스타일(App.css의 home-notice-table*)을 재사용합니다. */}
     <section className="unit-card unit-board" aria-label="양식 게시판">
-      <div className="home-notice-table-head"><span>번호</span><span>분류</span><span>양식명</span><span>등록자</span><span>등록일</span><span>다운로드</span></div>
+      <div className="home-notice-table-head"><span>번호</span><span>분류</span><span>양식명</span><span>등록자</span><span>등록일</span><span>미리보기</span><span>다운로드</span></div>
       <ul className="home-notice-table">
         {shown.map(item => <li key={item.id}>
           <div className="home-notice-table-row">
@@ -84,12 +86,15 @@ export default function FormLibraryPage() {
               : item.title}</span>
             <span>{item.author}</span>
             <span>{shortDate(item.date)}</span>
+            <span><button type="button" className="unit-download" aria-label={`${item.title} 미리보기`} onClick={() => setPreviewing(item)}>미리보기</button></span>
             <span><button type="button" className="unit-download" aria-label={`${item.title} 다운로드`} onClick={() => download(item)}>다운로드</button></span>
           </div>
         </li>)}
       </ul>
       {shown.length === 0 && <p className="unit-empty">등록된 양식이 없습니다.</p>}
     </section>
+
+    {previewing && <FormPreview item={previewing} onClose={() => setPreviewing(null)} onDownload={() => download(previewing)} />}
 
     {draft && <UnitModal title={draft.id === null ? '양식 업로드' : '양식 수정'} onClose={close} onSubmit={() => void submit()} submitLabel={saving ? '저장 중…' : '저장'} error={error}>
       <div className="rm-create-person-grid">
