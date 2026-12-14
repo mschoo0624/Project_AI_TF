@@ -56,7 +56,11 @@ export default function MyPage({ onCustomize, onLogout, onGoWorklog }: {
         <p>{work.description}</p>
       </div>
       <div className="mp-actions">
+<<<<<<< HEAD
         <button type="button" className="mp-button is-primary" onClick={onCustomize}>사용자 구성</button>
+=======
+        <button type="button" className="mp-button is-primary" onClick={onCustomize}>홈 편집</button>
+>>>>>>> e1635014770ea711d7205fa01f298913058fb40a
         <button type="button" className="mp-button" onClick={onLogout}>로그아웃</button>
       </div>
     </header>
