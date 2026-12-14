@@ -239,7 +239,7 @@ function UserCard({ onNavigate, onCustomize, editing = false }: { onNavigate: (p
     </dl>
     <div className="home-user-actions">
       <button type="button" onClick={() => onNavigate('mypage')}>마이페이지</button>
-      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '홈 편집'}</button>
+      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '사용자 구성'}</button>
       <button type="button" className="is-logout" onClick={() => void requestLogout()}>로그아웃</button>
     </div>
   </section>
