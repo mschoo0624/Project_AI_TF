@@ -10,7 +10,9 @@ from user.app.models.postpoment import Postponement
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.travel_record import TravelRecord
 from user.app.services.assignment import personnel_category
-from user.app.services.person_status import operational_statuses
+from user.app.services.person_status import current_review_statuses
+from user.app.services.training_recalculation import _today_korea
+from user.app.services.training_summary import prosecution_reasons
 from user.app.services.training import (
     UNEXCUSED_ABSENCE,
     all_training_progress,
@@ -20,28 +22,25 @@ from user.app.worklog.repository import KST, recorded_transfers
 
 
 def dashboard_counts(db: Session) -> dict[str, int]:
-    people = list(db.scalars(select(Person)).all())
+    people = db.scalars(select(Person)).all()
     inputs = load_training_inputs(db, people)
-    badges = operational_statuses(db, people, inputs=inputs)
+    today = _today_korea()
 
-    counts = dict(total_people=len(people), held_or_delayed=0, prosecution_people=0,
+    counts = dict(total_people=len(people), held_or_delayed=0,
+                  prosecution_people=len(prosecution_reasons(db, people, inputs=inputs)),
                   training_targets=0, training_completed=0, absent_people=0)
     for person in people:
         source = inputs[person.military_number]
         current = person.service_year
-        labels = badges[person.military_number]
-        counts["held_or_delayed"] += int("보류" in labels or "연기" in labels)
-        counts["prosecution_people"] += int("고발대상자" in labels)
+        counts["held_or_delayed"] += bool(current_review_statuses(person, source, today))
         if current is None or current < 0:
             continue
 
         current_progress = all_training_progress(db, person, inputs=source)[current]
-        current_absence_records = [
-            row for row in source.records
-            if row.education_year == current and row.attendance_status in UNEXCUSED_ABSENCE
-        ]
-        absent = any(row.id not in source.excused_record_ids for row in current_absence_records)
-        counts["absent_people"] += int(absent)
+        counts["absent_people"] += any(
+            row.attendance_status in UNEXCUSED_ABSENCE and row.id not in source.excused_record_ids
+            for row in source.records_by_year.get(current, ())
+        )
 
         required = int(current_progress["required_hours"])
         if required > 0:

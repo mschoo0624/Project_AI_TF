@@ -129,8 +129,14 @@ def build_fields(sources: dict, today: date | None = None) -> dict[str, str]:
 	records = sources["records"]
 	chronological = sorted(records, key=lambda item: (max(item["dates"], default=""), item["id"]))
 	latest = {}
+	groups = {}
 	for record in chronological:
-		latest[_kind(record)] = record
+		kind = _kind(record)
+		latest[kind] = record
+		if kind not in groups:
+			groups[kind] = (record["training_type"], [])
+		dates = _dates(record)
+		groups[kind][1].append(f"{record['training_round']}차" + (f"({dates})" if dates else ""))
 	last = chronological[-1] if chronological else {}
 	fields = {key: "" for key in FIELDS}
 	fields.update({key: str(value) if value is not None else "" for key, value in person.items() if key in FIELDS})
@@ -147,7 +153,7 @@ def build_fields(sources: dict, today: date | None = None) -> dict[str, str]:
 			offenses.append("예비군법 위반")
 			provisions.append("제2호")
 	fields.update(
-		period=", ".join(_period(record) for record in latest.values() if _period(record)),
+		period=", ".join(filter(None, map(_period, latest.values()))),
 		date=f"{today.year}년 {today.month}월 {today.day}일",
 		offense=", ".join(dict.fromkeys(offenses)), law=", ".join(dict.fromkeys(laws)),
 		repeat=sources.get("repeat", ""), repeat_source="suggested", location=last.get("location") or "",
@@ -161,13 +167,6 @@ def build_fields(sources: dict, today: date | None = None) -> dict[str, str]:
 		received = bool(_delivered(record) and (record.get("recipient") or "").strip())
 		summary.append(prefix + ("의 소집통지서를 수령하였으나 해당 훈련에 불참하였음." if received else "에 불참하였음."))
 	fields["summary"] = "\n".join(summary)
-	groups = {}
-	for record in chronological:
-		kind = _kind(record)
-		if kind not in groups:
-			groups[kind] = (record["training_type"], [])
-		dates = _dates(record)
-		groups[kind][1].append(f"{record['training_round']}차" + (f"({dates})" if dates else ""))
 	history = "; ".join(f"{name} {', '.join(attempts)}" for name, attempts in groups.values())
 	received = all(_delivered(record) and (record.get("recipient") or "").strip() for record in records)
 	approval = ""

@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta
 import json
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import func, select
@@ -121,7 +122,11 @@ def test_type_ii_assignment_targets_include_all_matching_people_and_mark_assigne
     ))
     db.flush()
 
-    targets = training_results_service.schedule_assignment_targets(db, schedule.id)
+    # 차수 확인에서 전체 이수 현황을 다시 산출하거나 이미 부과된 인원을 재검사하지 않는다.
+    with patch.object(training_results_service, "all_training_progress",
+                      wraps=training_results_service.all_training_progress) as progress:
+        targets = training_results_service.schedule_assignment_targets(db, schedule.id)
+        progress.assert_called_once_with(db, available_person)
     targets_by_person = {str(target["military_number"]): target for target in targets}
 
     assert set(targets_by_person) == {

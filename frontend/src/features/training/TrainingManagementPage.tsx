@@ -157,18 +157,23 @@ async function loadPendingAssignmentCandidates(
   schedules: Schedule[],
   signal: AbortSignal,
 ): Promise<Map<number, string[]>> {
-  const entries = await Promise.all(schedules.map(async schedule => {
-    const response = await authenticatedFetch(
-      `${API}/reservists/training-schedules/${schedule.id}/assignment-candidates`,
-      { signal },
-    )
-    if (!response.ok) {
-      throw new Error(await apiError(response, '훈련부과 대기 인원을 불러오지 못했습니다.'))
-    }
-    const candidates = await response.json() as { military_numbers: string[] }
-    return [schedule.id, candidates.military_numbers] as const
-  }))
-  return new Map(entries)
+  const entries = new Map<number, string[]>()
+  // 호출부에서 걸러 낸 일정 사본만 소비한다. 다른 화면의 DB 조회가 밀리지 않도록 세 건씩 처리한다.
+  while (schedules.length) {
+    signal.throwIfAborted()
+    await Promise.all(schedules.splice(0, 3).map(async schedule => {
+      const response = await authenticatedFetch(
+        `${API}/reservists/training-schedules/${schedule.id}/assignment-candidates`,
+        { signal },
+      )
+      if (!response.ok) {
+        throw new Error(await apiError(response, '훈련부과 대기 인원을 불러오지 못했습니다.'))
+      }
+      const candidates = await response.json() as { military_numbers: string[] }
+      entries.set(schedule.id, candidates.military_numbers)
+    }))
+  }
+  return entries
 }
 
 export default function TrainingManagementPage({

@@ -276,13 +276,16 @@ def training_record_required_hours(
     officer_type_ii_makeup: bool = False,
 ) -> int | None:
     name = training_type.strip()
+    if name in {"동원훈련Ⅱ형", "동원훈련II형", "동원훈련2형"}:
+        return type_ii_training_hours(branch, rank, officer_type_ii_makeup)
     plan = training_plan(
         service_year, mobilization_status, branch, rank, position, officer_type_ii_makeup
     )
-    if name in {"동원훈련Ⅱ형", "동원훈련II형", "동원훈련2형"}:
-        return type_ii_training_hours(branch, rank, officer_type_ii_makeup)
     if not name or name == "훈련":
         return int(plan[0]["hours"]) if len(plan) == 1 else None
+    for item in plan:
+        if item["name"] == name:
+            return int(item["hours"])
     # A historical record can differ from the person's current annual plan.
     catalog = [
         *training_plan(1, "동원지정", branch, "병장", position),
@@ -290,7 +293,7 @@ def training_record_required_hours(
         *training_plan(1, "학생예비군", branch, "병장", position),
         *training_plan(5, "동원지정", branch, "병장", position),
     ]
-    return next((int(item["hours"]) for item in [*plan, *catalog] if item["name"] == name), None)
+    return next((int(item["hours"]) for item in catalog if item["name"] == name), None)
 
 
 def completed_training_hours(

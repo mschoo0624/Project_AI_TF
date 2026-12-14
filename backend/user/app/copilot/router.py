@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 
+from user.app.api.postponements import _decision_actor
 from user.app.copilot import briefing, changes, decisions, exports, followups, history, llm, prosecution
 from user.app.copilot.common import josa
 from user.app.services.organization_labels import squad_label
@@ -36,7 +37,7 @@ from user.app.services.assignment import confirm_assignment_selections, reassign
 from user.app.services import failure_log
 from user.app.services.audit import change_source
 from user.app.services.auth import (
-	get_current_user, require_approver, require_authenticated_scheduler,
+	get_current_user, require_authenticated_scheduler,
 )
 from user.app.services.organization import release_members, root_node_id
 from user.app.services.undo import UndoPlan, apply_undo, plan_undo
@@ -294,7 +295,7 @@ def apply(payload: ApplyRequest, db: Session = Depends(get_db),
 
 
 @router.post("/apply-decision", response_model=ApplyResponse)
-def apply_decision(payload: ApplyRequest, db: Session = Depends(get_db), actor: User = Depends(require_approver)) -> ApplyResponse:
+def apply_decision(payload: ApplyRequest, db: Session = Depends(get_db), actor: User = Depends(_decision_actor)) -> ApplyResponse:
 	"""결재(보류·연기 승인/반려, 전입 확정/반려). 화면과 같은 승인 권한이 있어야 한다."""
 	if payload.kind not in DECISION_KINDS:
 		raise HTTPException(status_code=400, detail="결재 제안이 아닙니다.")

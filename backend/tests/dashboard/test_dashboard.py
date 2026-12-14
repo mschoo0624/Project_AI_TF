@@ -12,6 +12,7 @@ from user.app.models.person import Person
 from user.app.models.education import Education
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.postpoment import Postponement
+from user.app.models.squad import Squad
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.travel_record import TravelRecord
 from user.app.api.dashboard import dashboard_daily, dashboard_summary
@@ -30,6 +31,8 @@ def test_summary_uses_unique_people_and_current_service_year():
         people[4].service_year = 2
         people[4].mobilization_status = '학생예비군'
         people[5].mobilization_status = '일부보류'
+        people[0].squad = Squad(name='4분대')
+        people[1].squad = Squad(name='4분대')
         db.add_all(people)
         db.add(AnnualStatus(person_id='4', service_year=1, mobilization_status='동원미지정'))
         db.add_all([
@@ -45,6 +48,7 @@ def test_summary_uses_unique_people_and_current_service_year():
         db.commit()
         result = dashboard_summary(db)
         assert result['total_people'] == 6
+        assert result['by_squad'] == {'4분대': 2}
         assert result['held_or_delayed'] == 2
         assert result['prosecution_people'] == 1
         assert result['absent_people'] == 1

@@ -11,7 +11,7 @@ import DailyPanel from './features/dashboard/DailyPanel'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
 import { useTodos } from './features/dashboard/useTodos'
-import { startTodoPolling, taskCount, useTodo } from './features/chatbot/todoStore'
+import { refreshTodo, taskCount, useTodo } from './features/chatbot/todoStore'
 import type { Todo } from './features/dashboard/todoStore'
 import { scheduleColorOrder, scheduleColors } from './features/dashboard/scheduleColors'
 import { unitName } from './features/mypage/orgData'
@@ -472,7 +472,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   onOpenChat: () => void
 }) {
   const { items: briefingItems, loaded: briefingLoaded, error: briefingError } = useTodo()
-  useEffect(() => startTodoPolling(), [])
+  useEffect(() => { void refreshTodo() }, [])
   const [summary, setSummary] = useState<(Record<typeof demoDashboard.metrics[number]['key'], number> & { composition: Composition }) | null>(null)
   const [summaryError, setSummaryError] = useState('')
   useEffect(() => {
