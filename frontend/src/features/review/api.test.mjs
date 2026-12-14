@@ -71,6 +71,17 @@ test('all views share real submissions and pending confirmation counts', async (
   assert.ok(!calls.some(c => c.url === '/classifier-api/submissions'))
 })
 
+test('travel roster failure warns without losing review documents or changing their order', async () => {
+  const fetchData = globalThis.fetch
+  globalThis.fetch = (url, options) => url === '/api/travel-records/roster'
+    ? Promise.resolve(new Response('', { status: 503 })) : fetchData(url, options)
+  const { people, queue, completed } = await api.fetchBootstrap()
+  assert.match(people[0].alerts.join(' '), /출입국/)
+  assert.deepEqual(people[0].documents.map(doc => doc.id), rows.map(row => row.id))
+  assert.deepEqual(queue.map(doc => doc.id), ['qwen_pending', 'qwen_confirmation'])
+  assert.deepEqual(completed.map(doc => doc.id), ['qwen_approved'])
+})
+
 test('manual applications and travel treatments follow current roster status without inventing review PDFs', async () => {
   rows = []
   const applications = [
@@ -117,7 +128,7 @@ test('unlinked PDFs can be verified but cannot be approved', async () => {
   await assert.rejects(classifier.decide(item, 'approved'), /대상자/)
 })
 test('human approval stays possible despite insufficient verification', async () => {
-  await api.acceptDocument('qwen_pending', scope)
+  await classifier.decide(await classifier.loadSubmission('qwen_pending'), 'approved', undefined, scope)
   const sent = calls.find(c => c.url === '/api/postponements/1/approve' && c.method === 'PATCH')
   assert.deepEqual(JSON.parse(sent.body), { ...scope, review_revision: 7 })
   assert.ok(calls.some(c => c.url === '/classifier-api/submissions/qwen_pending'))
@@ -132,9 +143,9 @@ test('approval requires explicit dates and never infers the demo comparison date
   assert.deepEqual(JSON.parse(calls[0].body), { ...scope, education_record_id: null, note: '범위 확인', review_revision: 7 })
 })
 test('rejection and confirmation notes are persisted', async () => {
-  await api.rejectDocument('qwen_pending', 'OTHER', '기간 불일치')
+  await classifier.decide(await classifier.loadSubmission('qwen_pending'), 'declined', '기간 불일치')
   assert.deepEqual(JSON.parse(calls.find(c => c.method === 'PATCH').body), { note: '기간 불일치' })
-  await api.verifyDocument('qwen_confirmation', 'DOCUMENT', '발급기관 확인')
+  await classifier.requestConfirmation('qwen_confirmation', '발급기관 확인')
   const sent = calls.find(c => c.url.endsWith('/request-confirmation'))
   assert.deepEqual(JSON.parse(sent.body), { note: '발급기관 확인' })
 })

@@ -74,7 +74,7 @@ def test_utc_times_are_assigned_to_korean_calendar_day(environment):
     event = record(occurred_at=datetime(2026, 11, 24, 16, 0, tzinfo=timezone.utc))
     assert event['date'] == '2026-11-25'
     assert event['occurred_at'].startswith('2026-11-25T01:00:00+09:00')
-    assert repository.ensure_today()['events'] == []
+    assert repository.get_day(repository.ensure_today())['events'] == []
 
 
 def test_confirm_stores_real_pdf_and_unchanged_repeat_reuses_revision(environment):

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request,
+import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation,
   type ApprovalScope, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
 import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './approvalScope'
 import ProvisionDialog from './ProvisionDialog'
@@ -221,7 +221,8 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
       <label className="review-decision-note review-correction-reason">수정 사유<textarea value={changeReason} disabled={busy} maxLength={2000} required onChange={event => setChangeReason(event.target.value)} /></label>
       <div className="review-actions"><button className="approve" type="button" disabled={busy || !complete || !decision || !changeReason.trim() || (decision === 'approved' && (!allChecked || !item.military_number || !validScope))} onClick={saveCorrection}>수정 저장</button><button type="button" disabled={busy} onClick={onCancel}>취소</button></div>
     </> : <div className="review-actions"><button className="approve" type="button" disabled={busy || !analysisComplete(item) || !allChecked || !item.military_number || !validScope} onClick={() => finalDecision('approved')}>최종승인</button><button className="reject" type="button" disabled={busy} onClick={() => finalDecision('declined')}>반려</button><button className="verify" type="button" disabled={busy || !note.trim()} onClick={() => void run(async () => {
-      await request(`${CLASSIFIER_BASE}/submissions/${item.id}/request-confirmation`, jsonRequest('POST', { note })); notifyReviewChanged(); onDone('확인요청', false)
+      await requestConfirmation(item.id, note)
+      onDone('확인요청', false)
     })}>확인요청</button></div>}
     {error && <p role="alert" className="review-action-error">{error}{correcting ? <button type="button" disabled={busy} onClick={onCancel}>수정 취소·최신 결과 보기</button> : <button type="button" onClick={() => void run(async () => setItem(await request<Submission>(`${CLASSIFIER_BASE}/submissions/${item.id}`)))}>검토 상태 새로고침</button>}</p>}
   </div>

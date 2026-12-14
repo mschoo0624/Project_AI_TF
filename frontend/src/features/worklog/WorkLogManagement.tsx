@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { displayDate, displayTimestamp, errorText, workLogRequest, type WorkLogSnapshot } from './api'
+import { useEffect, useMemo, useState } from 'react'
+import { displayDate, displayTimestamp, errorText, workLogRequest, type WorkLogSummary, type WorkLogSnapshot } from './api'
 import WorkLogDigitalEditor from './WorkLogDigitalEditor'
 import WorkLogPdfView from './WorkLogPdfView'
 import WorkLogPreview from './WorkLogPreview'
@@ -37,8 +37,22 @@ export default function WorkLogManagement() {
     }
   }
   const chooseView = (next: 'current' | 'saved') => { setView(next); setTemplate(false) }
-  const dates = state.index.filter(item => `${item.date} ${displayDate(item.date)}`.includes(search.trim()))
-  const years = [...new Set(dates.map(item => item.date.slice(0, 4)))].sort().reverse()
+  const years = useMemo(() => {
+    const term = search.trim()
+    const groups = new Map<string, Map<string, WorkLogSummary[]>>()
+    // The index is already ordered by descending date.
+    for (const item of state.index) {
+      if (term && !`${item.date} ${displayDate(item.date)}`.includes(term)) continue
+      const year = item.date.slice(0, 4)
+      const month = item.date.slice(0, 7)
+      const months = groups.get(year) ?? new Map<string, WorkLogSummary[]>()
+      const days = months.get(month) ?? []
+      days.push(item)
+      months.set(month, days)
+      groups.set(year, months)
+    }
+    return [...groups]
+  }, [state.index, search])
   const isExpanded = (key: string) => expanded[key] ?? selectedDate.startsWith(key)
   const toggle = (key: string) => setExpanded(previous => ({ ...previous, [key]: !isExpanded(key) }))
   const displayedDigital = view === 'saved' ? snapshot?.digital : state.approved ? current?.digital : editor?.digital
@@ -66,11 +80,11 @@ export default function WorkLogManagement() {
     <div className="worklog-layout">
       <aside className="worklog-explorer" aria-label="업무일지 탐색기">
         <div className="worklog-search"><input type="search" aria-label="업무일지 날짜 검색" placeholder="날짜 검색 (YYYY-MM-DD)" value={search} onChange={event => setSearch(event.target.value)} /></div>
-        <nav className="worklog-tree" aria-label="연도 및 월">{years.map(year => <div key={year}>
+        <nav className="worklog-tree" aria-label="연도 및 월">{years.map(([year, months]) => <div key={year}>
           <button type="button" className="worklog-tree-row worklog-tree-year" onClick={() => toggle(year)} aria-expanded={isExpanded(year)}><span>{year}년</span><span>{isExpanded(year) ? '▲' : '▼'}</span></button>
-          {isExpanded(year) && [...new Set(dates.filter(item => item.date.startsWith(year)).map(item => item.date.slice(0, 7)))].sort().reverse().map(month => <div key={month} className="worklog-month-group">
+          {isExpanded(year) && [...months].map(([month, days]) => <div key={month} className="worklog-month-group">
             <button type="button" className="worklog-tree-row worklog-tree-month" onClick={() => toggle(month)} aria-expanded={isExpanded(month)}><span>{Number(month.slice(5))}월</span><span>{isExpanded(month) ? '▲' : '▼'}</span></button>
-            {isExpanded(month) && <div className="worklog-month-entries">{dates.filter(item => item.date.startsWith(month)).map(item => <button type="button" key={item.date} disabled={Boolean(busy)}
+            {isExpanded(month) && <div className="worklog-month-entries">{days.map(item => <button type="button" key={item.date} disabled={Boolean(busy)}
               className={`worklog-tree-file ${selectedDate === item.date ? 'is-selected' : ''}`} aria-current={selectedDate === item.date ? 'page' : undefined} onClick={() => chooseDate(item.date)}>
               <span className="worklog-file-icon" aria-hidden="true" /><span><strong>{displayDate(item.date)}{item.date === state.today ? ' · 오늘' : ''}</strong>
                 <small>{item.event_count}건 · {item.status === 'approved' ? '결재 완료' : item.has_unconfirmed_changes || !item.revision ? '작성 중' : '저장됨'}</small></span>
