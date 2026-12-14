@@ -191,12 +191,14 @@ export default memo(function TravelManagementPage({ active = true, revision = 0,
       {stats.map(([label, value]) => <article key={label}><span>{label}</span><strong>{value}<small>명</small></strong></article>)}
     </section>
 
-    <TaskSection id="hold" title="처리할 일 1 · 보류 전환" actionLabel="보류 전환" tasks={groups.hold}
-      empty="보류 전환할 사람이 없습니다." note="승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다"
-      today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />
-    <TaskSection id="defer" title="처리할 일 2 · 연기 전환" actionLabel="연기 전환" tasks={groups.defer}
-      empty="연기 전환할 사람이 없습니다." note="승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다"
-      today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />
+    <div className="trv-task-pair">
+      <TaskSection id="hold" title="처리할 일 1 · 보류 전환" actionLabel="보류 전환" tasks={groups.hold}
+        empty="보류 전환할 사람이 없습니다." note="승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다"
+        today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />
+      <TaskSection id="defer" title="처리할 일 2 · 연기 전환" actionLabel="연기 전환" tasks={groups.defer}
+        empty="연기 전환할 사람이 없습니다." note="승인권자가 확정해야 훈련 연기·보류와 인원 상태에 반영됩니다"
+        today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />
+    </div>
     {groups.other.length > 0 && <TaskSection id="other" title="그 밖의 처리할 일" tasks={groups.other}
       empty="" note="보류 해소·재검토·재승선·직접 확인"
       today={data.today} permissions={permissions} onPerson={setHistoryOf} onConfirm={setConfirming} onRecord={openRecord} onReboard={reboard} />}

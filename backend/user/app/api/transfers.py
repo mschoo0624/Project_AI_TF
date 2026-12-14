@@ -3,7 +3,7 @@
 import json
 from datetime import datetime, timezone
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -29,6 +29,7 @@ from user.app.services.assignment import (
 	recommend_squads_for_person,
 	squad_recommendation_failure_reason,
 	transfer_assignment_recommendations,
+	transfer_receiving_unit,
 )
 from user.app.services.auth import require_approver, require_scheduler, require_viewer
 from user.app.schemas.person import OperationalStatus
@@ -53,6 +54,7 @@ class TransferConfirmation(BaseModel):
 	squad_id: int | None = None
 	leave_unassigned: bool = False
 	review_acknowledged: bool = False
+	receiving_root_id: int | None = Field(default=None, gt=0)
 
 
 @router.get("/{transfer_id}/assignment-review-warning", dependencies=[Depends(require_viewer)])
@@ -66,13 +68,19 @@ def pending_assignment_review_warning(transfer_id: int, db: Session = Depends(ge
 
 
 @router.get("/{transfer_id}/assignment-recommendations", dependencies=[Depends(require_viewer)])
-def transfer_assignment_options(transfer_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+def transfer_assignment_options(
+	transfer_id: int, db: Session = Depends(get_db),
+	receiving_root_id: Annotated[int | None, Query(gt=0)] = None,
+) -> dict[str, object]:
 	transfer = db.get(TransferIntake, transfer_id)
 	if transfer is None:
 		raise HTTPException(status_code=404, detail="Transfer submission not found")
 	if transfer.status != "pending":
 		raise HTTPException(status_code=409, detail="Transfer submission is no longer pending")
-	return transfer_assignment_recommendations(db, transfer)
+	try:
+		return transfer_assignment_recommendations(db, transfer, receiving_root_id)
+	except ValueError as error:
+		raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 def _read_transfer(
@@ -222,7 +230,10 @@ def confirm_transfer_intake(
 		if db.get(Person, transfer.military_number) is not None:
 			raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Military number already exists")
 
+		choice = payload or TransferConfirmation()
 		person_details = dict(transfer.person_details)
+		if choice.receiving_root_id is not None:
+			person_details["unit"] = transfer_receiving_unit(db, choice.receiving_root_id)
 		for date_field in ("discharge_date", "callup_release_date"):
 			if isinstance(person_details.get(date_field), str):
 				person_details[date_field] = date.fromisoformat(person_details[date_field])
@@ -263,7 +274,6 @@ def confirm_transfer_intake(
 			db, person.military_number, 1, "transfer", actor.username if isinstance(actor, User) else "transfer intake",
 			actor_user_id=actor.id if isinstance(actor, User) else None,
 		)
-		choice = payload or TransferConfirmation()
 		if choice.leave_unassigned:
 			assignment_reason = "등록 후 편성 대상으로 남겨 두었습니다."
 		elif eligible_assignment_people(db, [person]):
@@ -289,6 +299,8 @@ def confirm_transfer_intake(
 				assignment_reason = squad_recommendation_failure_reason(db, person)
 		else:
 			assignment_reason = squad_recommendation_failure_reason(db, person)
+			if choice.squad_id is not None:
+				raise ValueError(assignment_reason or "편성 자격 제외")
 		if isinstance(actor, User):
 			db.add(AuditLog(
 				user_id=actor.id,

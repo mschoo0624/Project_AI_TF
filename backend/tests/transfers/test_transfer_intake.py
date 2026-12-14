@@ -11,6 +11,7 @@ from user.app.api.transfers import pending_assignment_review_warning, submit_tra
 from user.app.models.assignment import Assignment
 from user.app.models.education import Education
 from user.app.models.person import Person
+from user.app.models.organization import OrganizationNode
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.training_recalculation import TrainingCarryover, TrainingYearResult
 from user.app.schemas.transfer_intake import (
@@ -199,8 +200,9 @@ def test_transfer_assignment_options_list_ranked_squads_or_the_failed_rule() -> 
 		other.training_records = []
 		pending = submit_transfer_intake(other, db)
 		options = transfer_assignment_options(pending.id, db)
-		assert options["recommendations"] == []
-		assert options["failed_rule"] == "소속 불일치"
+		assert options["receiving_unit"] == ROOT
+		assert [item["squad_id"] for item in options["recommendations"]] == [2, 1]
+		assert db.get(TransferIntake, pending.id).person_details["unit"] == "이전동대"
 
 
 def test_transfer_assignment_failure_rolls_back_registration_and_training(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,6 +225,114 @@ def test_transfer_assignment_failure_rolls_back_registration_and_training(monkey
 		assert db.get(Person, transfer.military_number) is None
 		assert db.scalars(select(Education)).all() == []
 		assert db.scalars(select(TrainingCarryover)).all() == []
+
+
+def test_receiving_unit_preview_ranks_squads_and_confirmation_preserves_previous_unit() -> None:
+	with make_session() as db:
+		for squad_id in range(1, 5):
+			add_squad(db, squad_id)
+		db.add_all([_person("member-a", squad_id=2), _person("member-b", squad_id=2),
+		            _person("member-c", squad_id=3)])
+		db.commit()
+		root = db.scalar(select(OrganizationNode).where(OrganizationNode.kind == "root"))
+		payload = transfer_payload()
+		payload.person.unit = "제5사단"
+		transfer = submit_transfer_intake(payload, db)
+
+		options = transfer_assignment_options(transfer.id, db, receiving_root_id=root.id)
+		assert options["receiving_unit"] == ROOT
+		assert options["eligible"] is True
+		assert [(item["squad_id"], item.get("priority")) for item in options["squads"]] == [
+			(2, 1), (3, 2), (1, 3), (4, None)]
+		assert options["recommendations"][0]["current_fill_percent"] == 18.2
+		assert options["recommendations"][0]["projected_fill_percent"] == 27.3
+		assert db.get(Person, transfer.military_number) is None
+		assert db.get(TransferIntake, transfer.id).person_details["unit"] == "제5사단"
+
+		result = confirm(db, transfer.id, receiving_root_id=root.id, squad_id=3)
+		assert result.assigned_squad_id == 3
+		assert db.get(Person, transfer.military_number).unit == ROOT
+		assert db.get(TransferIntake, transfer.id).person_details["unit"] == "제5사단"
+
+
+@pytest.mark.parametrize("mobilization", ["학생예비군", "일부보류"])
+def test_blocked_receiving_transfer_shows_disabled_squads_and_registers_unassigned(mobilization) -> None:
+	with make_session() as db:
+		add_squad(db, 1, "5~6년차")
+		db.commit()
+		root = db.scalar(select(OrganizationNode).where(OrganizationNode.kind == "root"))
+		payload = transfer_payload()
+		payload.person.unit = "제5사단"
+		payload.person.service_year = 5
+		payload.person.mobilization_status = mobilization
+		payload.training_records = []
+		transfer = submit_transfer_intake(payload, db)
+		options = transfer_assignment_options(transfer.id, db, receiving_root_id=root.id)
+		assert options["eligible"] is False
+		assert options["recommendations"] == []
+		assert len(options["squads"]) == 1
+		info = options["squads"][0]
+		assert info["selectable"] is False
+		assert info["current_fill_percent"] == 0
+		assert info["projected_fill_percent"] is None
+		assert "편성 자격 제외" in info["reason"]
+		with pytest.raises(HTTPException) as error:
+			confirm(db, transfer.id, receiving_root_id=root.id, squad_id=1)
+		assert error.value.status_code == 409
+		assert db.get(Person, transfer.military_number) is None
+		result = confirm(db, transfer.id, receiving_root_id=root.id, leave_unassigned=True)
+		assert result.assigned_squad_id is None
+		person = db.get(Person, transfer.military_number)
+		assert person.unit == ROOT
+		assert person.mobilization_status == mobilization
+
+
+def test_receiving_root_validation_and_cross_unit_placement_roll_back() -> None:
+	from backend.tests.support.formation import add_squads
+
+	with make_session() as db:
+		add_squad(db, 1)
+		other = add_squads(db, {"다른 분대": "동원지정"}, root_name="다른동대")
+		db.commit()
+		root = db.scalar(select(OrganizationNode).where(OrganizationNode.name == ROOT))
+		platoon = db.scalar(select(OrganizationNode).where(OrganizationNode.kind == "platoon"))
+		transfer = submit_transfer_intake(transfer_payload(), db)
+		for root_id in (9999, platoon.id):
+			with pytest.raises(HTTPException) as error:
+				transfer_assignment_options(transfer.id, db, receiving_root_id=root_id)
+			assert error.value.status_code == 422
+		options = transfer_assignment_options(transfer.id, db, receiving_root_id=root.id)
+		assert [item["squad_id"] for item in options["squads"]] == [1]
+		default = transfer_assignment_options(transfer.id, db)
+		assert (default["receiving_root_id"], default["receiving_unit"]) == (root.id, ROOT)
+		assert [item["squad_id"] for item in default["squads"]] == [1]
+		with pytest.raises(HTTPException) as error:
+			confirm(db, transfer.id, receiving_root_id=root.id, squad_id=other["다른 분대"].id)
+		assert error.value.status_code == 409
+		assert "소속 불일치" in error.value.detail
+		assert db.get(Person, transfer.military_number) is None
+		assert db.get(TransferIntake, transfer.id).status == "pending"
+
+
+def test_transfer_squad_information_uses_configured_capacity_and_disables_full_or_incompatible_squads() -> None:
+	with make_session() as db:
+		add_squad(db, 1)
+		add_squad(db, 2)
+		add_squad(db, 3, "5~6년차")
+		for node in db.scalars(select(OrganizationNode).where(OrganizationNode.kind == "squad")):
+			node.planned_strength = 3 if node.squad_id == 1 else 1
+		db.add_all([_person("a", squad_id=1), _person("b", squad_id=1), _person("c", squad_id=2)])
+		db.commit()
+		transfer = submit_transfer_intake(transfer_payload(), db)
+		options = transfer_assignment_options(transfer.id, db)
+		assert [item["squad_id"] for item in options["recommendations"]] == [1]
+		partial, full, incompatible = options["squads"]
+		assert (partial["current_fill_percent"], partial["projected_fill_percent"]) == (66.7, 100)
+		assert (full["current_fill_percent"], full["remaining_seats"], full["selectable"]) == (100, 0, False)
+		assert full["projected_fill_percent"] is None
+		assert "정원 초과" in full["reason"]
+		assert incompatible["selectable"] is False
+		assert "분대 구분 불일치" in incompatible["reason"]
 
 
 def test_transfer_assignment_preserves_carryover_and_annual_history(monkeypatch: pytest.MonkeyPatch) -> None:

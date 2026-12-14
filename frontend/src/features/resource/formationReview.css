@@ -31,6 +31,7 @@
 .fr-transfer-option { display:flex; align-items:flex-start; gap:10px; padding:10px 12px; border:1px solid #e1e7ef; border-radius:6px; background:#fbfcfe; cursor:pointer; font-size:13px; }
 .fr-transfer-option:has(input:checked) { border-color:#2260df; background:#eef4ff; }
 .fr-transfer-option input { margin-top:3px; }
+.fr-transfer-option:has(input:disabled) { background:#f4f5f7; cursor:not-allowed; }
 .fr-transfer-option-body { display:grid; flex:1; gap:4px; }
 .fr-transfer-option-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; }
 .fr-transfer-option-rank { color:#1764d2; font-size:13px; font-weight:700; }
