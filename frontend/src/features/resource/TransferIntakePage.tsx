@@ -60,17 +60,22 @@ type SquadRecommendation = {
   reason: string
   priority?: number
   priority_label?: string
+  selectable: boolean
+  current_fill_percent: number
+  projected_fill_percent: number | null
 }
 type AssignmentOptions = {
   eligible: boolean
   reason: string | null
   failed_rule?: string | null
   recommendations: SquadRecommendation[]
+  squads: SquadRecommendation[]
+  receiving_root_id: number
+  receiving_unit: string
 }
 type ConfirmationTarget = {
   transfer: TransferItem
   options: AssignmentOptions
-  optionsError: string
   flagged: boolean
 }
 type TransferChoice = number | 'unassigned'
@@ -267,23 +272,22 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
     setError('')
     try {
       if (decision === 'confirm') {
-        const [optionsResult, flagged] = await Promise.all([
+        const [options, flagged] = await Promise.all([
           fetch(`${API_BASE}/transfers/${transfer.id}/assignment-recommendations`)
             .then(async response => {
               if (!response.ok) throw new Error(await responseError(response, '편성 추천을 불러오지 못했습니다.'))
-              return { options: await response.json() as AssignmentOptions, error: '' }
-            })
-            .catch((cause: unknown) => ({
-              options: { eligible: true, reason: null, failed_rule: null, recommendations: [] } as AssignmentOptions,
-              error: cause instanceof Error ? cause.message : '편성 추천을 불러오지 못했습니다.',
-            })),
-          transferReviewWarning(API_BASE, transfer.id).catch(() => false),
+              const body = await response.json() as Partial<AssignmentOptions>
+              if (!Array.isArray(body.squads) || !Array.isArray(body.recommendations) || !body.receiving_root_id) {
+                throw new Error('서버의 분대 정보 형식이 맞지 않습니다. 백엔드 서버를 다시 시작한 뒤 시도하세요.')
+              }
+              return body as AssignmentOptions
+            }),
+          transferReviewWarning(API_BASE, transfer.id),
         ])
-        const recommendations = optionsResult.options.recommendations ?? []
-        setTransferChoice(recommendations[0]?.squad_id ?? 'unassigned')
+        setTransferChoice(options.recommendations[0]?.squad_id ?? 'unassigned')
         setConfirmationError('')
         setConfirmationTarget({
-          transfer, options: { ...optionsResult.options, recommendations }, optionsError: optionsResult.error, flagged,
+          transfer, options, flagged,
         })
         return
       }
@@ -309,7 +313,7 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
       const response = await fetch(`${API_BASE}/transfers/${transfer.id}/confirm`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, receiving_root_id: confirmationTarget.options.receiving_root_id }),
       })
       if (!response.ok) {
         const failure = await readFormationError(response, '전입자 등록에 실패했습니다.')
@@ -458,6 +462,7 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
               onClick={() => setConfirmationTarget(null)}>×</button></header>
           <div className="rm-transfer-assignment-summary">
             <strong>{confirmationTarget.transfer.person_details.name}</strong>
+            <span>이전 소속: {confirmationTarget.transfer.person_details.unit || '미등록'} → 전입 동대: {confirmationTarget.options.receiving_unit}</span>
             <span>{confirmationTarget.transfer.person_details.branch} · {confirmationTarget.transfer.person_details.position}
               {' · '}{confirmationTarget.transfer.person_details.service_year}년차</span>
           </div>
@@ -465,28 +470,30 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
             ⚠ 고발 검토 대상 경고가 있습니다. 검토용 표시이며 편성 자격과 우선순위에는 영향을 주지 않습니다.
           </p>}
           <section className="rm-transfer-recommendations" aria-label="분대 선택">
-            {confirmationTarget.optionsError && <p className="fr-transfer-message is-error" role="alert">
-              {confirmationTarget.optionsError} 편성 대상으로 등록할 수 있습니다.
-            </p>}
-            {!confirmationTarget.optionsError && confirmationTarget.options.recommendations.length === 0
+            {confirmationTarget.options.recommendations.length === 0
               && <div className="fr-transfer-failure" role="status">
                 <strong>{confirmationTarget.options.failed_rule ?? '편성 가능한 분대 없음'}</strong>
                 {confirmationTarget.options.reason ?? '현재 편성 가능한 분대가 없습니다.'}
               </div>}
             <fieldset className="fr-transfer-options" disabled={workingId === confirmationTarget.transfer.id}>
-              <legend>배정할 분대</legend>
-              {confirmationTarget.options.recommendations.map((item, index) => <label key={item.squad_id} className="fr-transfer-option">
+              <legend>{confirmationTarget.options.receiving_unit} 분대 · 1~3순위 추천</legend>
+              {confirmationTarget.options.squads.map(item => <label key={item.squad_id} className="fr-transfer-option">
                 <input type="radio" name="rm-transfer-choice" checked={transferChoice === item.squad_id}
+                  disabled={!item.selectable}
                   onChange={() => setTransferChoice(item.squad_id)} />
                 <span className="fr-transfer-option-body">
                   <span className="fr-transfer-option-head">
-                    <span className="fr-transfer-option-rank">{item.priority_label ?? `${index + 1}순위`}</span>
+                    <span className="fr-transfer-option-rank">{item.priority_label ?? (item.selectable ? '배정 가능' : '배정 불가')}</span>
                     <strong>{item.path || item.squad_name}</strong>
                     <span className="fr-transfer-option-fill" aria-label={`현재 ${item.current_count}명, 정원 ${item.capacity}명`}>
                       {item.current_count}/{item.capacity}
                     </span>
                   </span>
                   <small>{item.reason}</small>
+                  <small>현재 편성률 {item.current_fill_percent}% ({item.current_count}/{item.capacity}명)
+                    {' · '}{item.projected_fill_percent === null ? '배정 후 편성률: 배정 불가'
+                      : `배정 후 ${item.projected_fill_percent}% (${item.current_count + 1}/${item.capacity}명)`}
+                  </small>
                 </span>
               </label>)}
               <label className="fr-transfer-option">

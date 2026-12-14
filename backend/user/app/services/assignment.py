@@ -414,7 +414,28 @@ def squad_recommendation_failure_reason(db: Session, person: Person) -> str | No
 	return f"{failure['rule']}: {failure['detail']}"
 
 
-def transfer_assignment_recommendations(db: Session, transfer: object) -> dict[str, object]:
+def transfer_receiving_unit(db: Session, receiving_root_id: int) -> str:
+	root = db.get(OrganizationNode, receiving_root_id)
+	if root is None or root.kind != "root" or root.parent_id is not None:
+		raise ValueError("전입 받을 동대 편제를 찾을 수 없습니다.")
+	return root.name
+
+
+def current_receiving_root_id(db: Session) -> int:
+	"""The local 동대 is the first top-level root, matching database initialization."""
+	root_id = db.scalar(
+		select(OrganizationNode.id)
+		.where(OrganizationNode.kind == "root", OrganizationNode.parent_id.is_(None))
+		.order_by(OrganizationNode.id).limit(1)
+	)
+	if root_id is None:
+		raise ValueError("전입 받을 동대 편제를 찾을 수 없습니다.")
+	return root_id
+
+
+def transfer_assignment_recommendations(
+	db: Session, transfer: object, receiving_root_id: int | None = None,
+) -> dict[str, object]:
 	"""Return compatible squad choices and the named failed rule when none can take the person."""
 	from user.app.models.transfer_intake import TransferIntake
 	from user.app.schemas.transfer_intake import TransferPersonDetails
@@ -423,14 +444,42 @@ def transfer_assignment_recommendations(db: Session, transfer: object) -> dict[s
 		raise ValueError("전입 신청을 찾을 수 없습니다.")
 	person_data = TransferPersonDetails.model_validate(transfer.person_details).model_dump()
 	person_data["military_number"] = transfer.military_number
+	if receiving_root_id is None:
+		receiving_root_id = current_receiving_root_id(db)
+	person_data["unit"] = transfer_receiving_unit(db, receiving_root_id)
 	person = Person(**person_data)
 	context = PlacementContext.load(db, [person])
 	recommendations = recommend_squads_for(db, person, context=context)
 	failure = None if recommendations else context.target_failure(person)
+	priorities = {item["squad_id"]: item for item in recommendations}
+	squads = []
+	for info in context.ordered:
+		if _normalized_unit(info.root_name) != _normalized_unit(person.unit):
+			continue
+		current = len(context.members.get(info.squad_id, []))
+		error = context.placement_error(person, info.squad_id)
+		squads.append({
+			"squad_id": info.squad_id, "squad_name": info.name, "path": info.path,
+			"category": info.category, "current_count": current, "capacity": info.capacity,
+			"remaining_seats": max(0, info.capacity - current),
+			"current_fill_percent": round(current / info.capacity * 100, 1) if info.capacity else 100.0,
+			"projected_fill_percent": round((current + 1) / info.capacity * 100, 1)
+			if error is None and info.capacity else None,
+			"selectable": error is None,
+			"reason": error or f"{info.category} 분대 · 빈자리 {info.capacity - current}석",
+			**({"priority": priorities[info.squad_id]["priority"],
+			    "priority_label": priorities[info.squad_id]["priority_label"]}
+			   if info.squad_id in priorities else {}),
+		})
+	squads.sort(key=lambda item: item.get("priority", 4))
+	by_id = {item["squad_id"]: item for item in squads}
 	return {
 		"eligible": context.exclusion(person) is None,
 		"category": context.category(person),
-		"recommendations": recommendations,
+		"receiving_root_id": receiving_root_id,
+		"receiving_unit": person.unit,
+		"squads": squads,
+		"recommendations": [{**by_id[item["squad_id"]], **item} for item in recommendations],
 		"reason": None if failure is None else (
 			failure["detail"] if failure["rule"] == "자격 제외" else f"{failure['rule']}: {failure['detail']}"
 		),
