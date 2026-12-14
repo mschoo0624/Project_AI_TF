@@ -13,3 +13,6 @@ __pycache__/
 *.db-shm
 # Preserve retired classifier uploads locally without tracking them after code removal.
 /backend/classifier_agent_old/
+
+# bot failure log (collected by hand, contains user questions)
+backend/logs/
