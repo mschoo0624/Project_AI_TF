@@ -2,7 +2,7 @@
 
 Synthetic people are found by Person.is_test_data, the TEST-/가상 markers, removed
 together with every row that references them, and recreated with realistic names and
-군번. The 삼각동대 tree is restructured to 1중대 (3 direct 분대 + 3 소대 × 3 분대 =
+군번. The 온빛누리동대 tree is restructured to 1중대 (3 direct 분대 + 3 소대 × 3 분대 =
 12 squads × 11 seats) and each squad gets a category: one 5~6년차, one 7~8년차 and
 the other ten split 동원지정/동원미지정 (random, seed 42). Real people are never
 deleted; the restructure fails closed if a non-synthetic person sits in any squad.
@@ -27,9 +27,9 @@ import re
 
 from db_safety import LIVE_DB, bind_app_engine, count_diff, resolve_target, table_counts
 
-UNIT = "삼각동대"
+UNIT = "온빛누리동대"
 COMPANY = "1중대"
-CONTROL_UNITS = ("평창동대", "삼각 동대")
+CONTROL_UNITS = ("평창동대", "온빛누리 동대")
 SEED = 42
 SQUAD_COUNT = 12
 SQUAD_CAPACITY = 11
@@ -121,7 +121,7 @@ SPECS = (
     Spec("고발 미지정 Ⅱ형", 4, "소총수", (1, 2, 3, 4), prosecution="Ⅱ형"),
     # 대조군: 다른 소속 (소속 불일치로 제외되어야 함).
     Spec("대조군: 평창동대", 6, "소총수", (1, 2, 3, 4), unit=CONTROL_UNITS[0], exclusion="소속 불일치"),
-    Spec("대조군: '삼각 동대'", 2, "소총수", (2, 3), unit=CONTROL_UNITS[1], exclusion="소속 불일치"),
+    Spec("대조군: '온빛누리 동대'", 2, "소총수", (2, 3), unit=CONTROL_UNITS[1], exclusion="소속 불일치"),
     # 예비 운전병 (좌석 수를 넘는 교체 후보): 연차 × 대형/중형/소형 조합을 고르게 채운다.
     # Appended last so the names and 군번 generated for the blocks above stay unchanged.
     Spec("예비 운전병 지정", 36, "운전병", (1, 2, 3, 4), mobilization="동원지정", licenses=LICENSES),
@@ -249,7 +249,7 @@ def delete_test_people(db) -> dict[str, int]:
 
 
 def restructure_tree(db, actor: str = "seed") -> dict[str, object]:
-    """Rebuild 삼각동대 as 1중대 (3 직속 분대 + 3 소대 × 3 분대) and set squad categories.
+    """Rebuild 온빛누리동대 as 1중대 (3 직속 분대 + 3 소대 × 3 분대) and set squad categories.
 
     Existing squads are reused (never deleted); the step fails closed when a
     non-synthetic person is assigned to any squad or extra squads exist.

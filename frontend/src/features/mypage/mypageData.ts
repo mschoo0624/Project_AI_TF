@@ -3,7 +3,6 @@
 // TODO(DB 연동): 아래 값이 DB/API로 옮겨지면 이 파일을 삭제하고 MyPage.tsx의 조회부만 교체합니다.
 //   필요한 변경(참고, 이번 작업에서는 하지 않음):
 //   - app_user: 계급(rank), 연락처(phone), 입대일자(enlist_date), 전역일자(discharge_date), 비밀번호 변경일(password_changed_at)
-//   - 최근 접속 시각: auth_session 또는 app_user에 last_login_at (/auth/me 응답 확장)
 //   - 개인업무현황: 업무/결재/점검 항목 테이블 또는 기존 업무일지·검토함에서 집계하는 API
 //   - 이름(실명): app_user에 name 컬럼 (현재는 아이디를 이름으로 표시)
 import type { AuthUser } from '../auth/auth'
@@ -30,9 +29,9 @@ export const PROFILE_EXTRA: Record<string, ProfileExtra> = {
 }
 export const EMPTY_PROFILE_EXTRA: ProfileExtra = { rank: '-', phone: '-' }
 
-export type SecurityInfo = { lastLogin: string; passwordChangedAt: string }
+export type SecurityInfo = { passwordChangedAt: string }
 export const SECURITY_INFO: Record<string, SecurityInfo> = {}
-export const DEFAULT_SECURITY_INFO: SecurityInfo = { lastLogin: '2026.11.24 08:51', passwordChangedAt: '2026.09.02' }
+export const DEFAULT_SECURITY_INFO: SecurityInfo = { passwordChangedAt: '2026.09.02' }
 
 export type StatusTone = 'warn' | 'info' | 'muted'
 export type WorkStatus = {

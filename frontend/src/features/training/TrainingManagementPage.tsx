@@ -512,7 +512,11 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
           onAddDate={canWrite ? date => setForm({ schedule: null, date }) : undefined}
           legend={[{ label: '예정', color: '#2670ed' }, { label: '완료', color: '#2f9e63' }, { label: '취소', color: '#9aa3b2' }]} />
         <MonthList title={`${shownMonth === thisMonth ? '이번 달' : `${cursor.getMonth() + 1}월`} 훈련 목록`} items={listItems}
+<<<<<<< HEAD
           empty="등록된 훈련이 없습니다." note="훈련 일정은 부대 일정과 홈에도 표시됩니다." />
+=======
+          empty="등록된 훈련이 없습니다." note="훈련 일정은 부대 일정과 홈 화면에도 표시됩니다." />
+>>>>>>> frontend
       </div>
       : <section className="training-section training-list-section">{schedules.length === 0
         ? <p className="training-note">등록된 일정이 없습니다.</p>

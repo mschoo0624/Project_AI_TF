@@ -10,6 +10,7 @@ from user.app.models.assignment import Assignment
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import Squad
+from user.app.models.training_schedule import TrainingSchedule
 
 
 @pytest.fixture
@@ -85,9 +86,36 @@ def test_default_mode_keeps_legacy_repairs_and_initial_unit_settings(engine):
     with engine.connect() as connection:
         assert connection.execute(text('SELECT count(*) FROM assignment')).scalar_one() == 0
         assert connection.execute(text('SELECT count(*) FROM squad')).scalar_one() == 12
-        assert connection.execute(text("SELECT name FROM organization_node WHERE kind='root'")).scalar_one() == '삼각동대'
+        assert connection.execute(text("SELECT name FROM organization_node WHERE kind='root'")).scalar_one() == '온빛누리동대'
         assert connection.execute(text("SELECT commander FROM prosecution_unit_settings WHERE unit_code='1234'")).scalar_one() == '김민준'
         assert connection.execute(text('SELECT created_at FROM audit_log')).scalar_one() is not None
+
+
+@pytest.mark.parametrize('repair', [True, False])
+def test_default_unit_rename_keeps_assignments_and_only_updates_matching_names(engine, repair):
+    prepare_business_data(engine, 'custom')
+    with Session(engine) as db:
+        root = db.query(OrganizationNode).filter_by(kind='root').one()
+        root.name = '삼각동대'
+        db.get(Person, 'TEST-0001').unit = '삼각동대'
+        db.get(Person, 'custom-person').unit = '기타동대'
+        for place in ('삼각동대 및 관할 작계지역', '삼각동대 인근 별도 장소'):
+            db.add(TrainingSchedule(title='작계', location=place, training_type='작계훈련',
+                                    training_round=1, service_year=5))
+        db.commit()
+        root_id = root.id
+    assignments = rows(engine, 'assignment')
+
+    for _ in range(2):
+        database.init_db(repair_legacy_data=repair)
+        with Session(engine) as db:
+            assert db.get(OrganizationNode, root_id).name == '온빛누리동대'
+            assert db.get(Person, 'TEST-0001').unit == '온빛누리동대'
+            assert db.get(Person, 'custom-person').unit == '기타동대'
+            assert db.scalars(text('SELECT location FROM training_schedule ORDER BY id')).all() == [
+                '온빛누리동대 및 관할 작계지역', '삼각동대 인근 별도 장소',
+            ]
+        assert rows(engine, 'assignment') == assignments
 
 
 def test_prepared_mode_migrates_missing_columns_and_legacy_test_marker(engine):

@@ -2,11 +2,13 @@
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
+from user.app.models.transfer_intake import TransferIntake
+from user.app.models.travel_record import TravelRecord
 from user.app.services.assignment import personnel_category
 from user.app.services.person_status import operational_statuses
 from user.app.services.training import (
@@ -14,6 +16,7 @@ from user.app.services.training import (
     all_training_progress,
     load_training_inputs,
 )
+from user.app.worklog.repository import KST, recorded_transfers
 
 
 def dashboard_counts(db: Session) -> dict[str, int]:
@@ -49,14 +52,33 @@ def dashboard_counts(db: Session) -> dict[str, int]:
 
 
 def daily_counts(db: Session, selected_date: date) -> dict[str, object]:
-    counts = dict(hold=0, delay=0)
-    # approved_at is stored as naive UTC; dashboard days are Korean calendar days.
-    start = datetime.combine(selected_date, time(), tzinfo=timezone(timedelta(hours=9))).astimezone(timezone.utc).replace(tzinfo=None)
-    approved = db.scalars(select(Postponement).where(Postponement.status == "approved",
-                         Postponement.approved_at >= start, Postponement.approved_at < start + timedelta(days=1))).all()
-    for key, types in (("hold", {"hold", "보류"}), ("delay", {"delay", "연기"})):
-        counts[key] = len({row.person_id for row in approved if row.type in types})
-    return {"date": selected_date.isoformat(), "counts": counts}
+    """Count each person once per movement or approval on the selected Korean day."""
+    # Approval and intake timestamps are UTC. Travel dates are already calendar dates.
+    start = datetime.combine(selected_date, time(), tzinfo=KST).astimezone(timezone.utc).replace(tzinfo=None)
+    end = start + timedelta(days=1)
+    approvals = func.count(Postponement.person_id.distinct())
+    hold, delay = db.execute(select(
+        approvals.filter(Postponement.type.in_(("hold", "보류"))),
+        approvals.filter(Postponement.type.in_(("delay", "연기"))),
+    ).where(Postponement.status == "approved", Postponement.approved_at >= start,
+            Postponement.approved_at < end)).one()
+
+    # For crew records these columns are employment/boarding periods.
+    travelers = func.count(TravelRecord.person_id.distinct())
+    departure, arrival = db.execute(select(
+        travelers.filter(TravelRecord.departure_date == selected_date),
+        travelers.filter(TravelRecord.actual_return_date == selected_date),
+    ).where(TravelRecord.kind == "stay")).one()
+
+    incoming, outgoing = recorded_transfers(db.connection(), selected_date)
+    incoming.update(db.scalars(select(TransferIntake.military_number).where(
+        TransferIntake.status == "confirmed",
+        TransferIntake.reviewed_at >= start, TransferIntake.reviewed_at < end,
+    )))
+    return {"date": selected_date.isoformat(), "counts": {
+        "hold": hold, "delay": delay, "departure": departure, "arrival": arrival,
+        "transfer_in": len(incoming), "transfer_out": len(outgoing),
+    }}
 
 
 def composition_counts(db: Session) -> dict[str, object]:

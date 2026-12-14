@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import sqlite3
+
+from sqlalchemy.engine import Connection
 
 from .digital import build_digital, merge_digital, validate_content
 from user.app.database_setup import SCHEMA_VERSION, mark_prepared, open_store, startup_mode, validate_tables
@@ -162,6 +164,47 @@ def _event(row: sqlite3.Row) -> dict:
     result['details'] = json.loads(result.pop('details_json'))
     result.pop('dedupe_key')
     return result
+
+
+@contextmanager
+def _read_worklog(business: Connection):
+    """Share the request's DB unless a separate desktop archive is configured."""
+    override = os.environ.get('WORKLOG_DB_PATH')
+    source = business.engine.url.database
+    if not override or (source and Path(override).resolve() == Path(source).resolve()):
+        yield business.connection.driver_connection
+        return
+    path = Path(override)
+    if not path.is_file():
+        yield None
+        return
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        yield db
+
+
+def recorded_transfers(business: Connection, day: date) -> tuple[set[str], set[str]]:
+    """Direct roster transfers and explicit departures, by actual Korean occurrence day."""
+    incoming, outgoing = set(), set()
+    with _read_worklog(business) as db:
+        if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worklog_event'").fetchone():
+            return incoming, outgoing
+        # A post-approval event is filed under a later day, retaining its original timestamp.
+        rows = db.execute('''
+            SELECT category, people_json, details_json FROM worklog_event
+            WHERE date >= :day AND substr(occurred_at, 1, 10) = :day
+              AND (action = 'personnel.create' OR (category = 'transfer_out' AND action = 'transfer_out.confirm'))
+        ''', {'day': day.isoformat()})
+        for category, people, details in rows:
+            if category == 'transfer_out':
+                target = outgoing
+            elif any(item.get('항목') == '등록 구분' and item.get('이후') == '예비군 전입'
+                     for item in json.loads(details).get('변경 항목', [])):
+                target = incoming
+            else:
+                continue
+            target.update(person['military_number'] for person in json.loads(people)
+                          if person.get('military_number'))
+    return incoming, outgoing
 
 
 def append_event(*, category: str, action: str, summary: str, actor: str,

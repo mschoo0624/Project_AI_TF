@@ -1,4 +1,4 @@
-/* 대시보드 격자 (react-grid-layout). 1칸 = 1px */
+/* 홈 화면 격자 (react-grid-layout). 1칸 = 1px */
 .app .home-dashboard { display:block; height:auto; min-height:852px; padding:20px 12px 16px 20px; }
 .dash-grid { min-height:816px; }
 .dash-grid.react-grid-layout { transition:none; }
