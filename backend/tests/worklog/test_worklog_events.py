@@ -238,6 +238,7 @@ def test_supported_business_write_routes_use_actual_prefixes():
                 '/reservists/training-schedules/{schedule_id}/results-import/preview',
                 '/organization/{node_id}/auto-fill/preview',
                 '/organization/{node_id}/auto-fill/validate',
+                '/organization/{node_id}/ranking-rules/try',
                 '/squads/assignments/review-warning'}
     for router in routers:
         for route in router.routes:

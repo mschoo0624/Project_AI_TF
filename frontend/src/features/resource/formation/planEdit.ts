@@ -8,8 +8,6 @@ export type Placement = { military_number: string; squad_id: number | null; orig
 export type RequestPlacement = { military_number: string; squad_id: number }
 export type DropTarget = { kind: 'squad'; squadId: number | null } | { kind: 'person'; personId: string }
 
-export const PRIORITY_CRITERIA = ['보병', '운전병', '기타'] as const
-
 /**
  * Saved members keep their squad (with `origin`), proposed people keep their planned squad,
  * and the other available people start unplaced (squad_id null).
@@ -169,13 +167,4 @@ export function filterPool<T extends { name: string; military_number: string; sp
 /** Distinct 주특기 values of the pool, for the filter select ('' marks 미등록). */
 export function specialtyOptions(people: readonly { specialty?: string | null }[]): string[] {
   return [...new Set(people.map(person => person.specialty ?? ''))].sort((left, right) => left.localeCompare(right, 'ko'))
-}
-
-/** Reorder the 부사관·장교 1/2/3순위 criteria; out-of-range moves return the same order. */
-export function moveCriterion(order: readonly string[], index: number, delta: -1 | 1): string[] {
-  const target = index + delta
-  const next = [...order]
-  if (index < 0 || index >= order.length || target < 0 || target >= order.length) return next
-  ;[next[index], next[target]] = [next[target], next[index]]
-  return next
 }

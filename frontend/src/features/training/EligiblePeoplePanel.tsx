@@ -40,7 +40,7 @@ type EligiblePeople = {
   notice: string | null
 }
 
-const PRIORITY_GROUPS = ['1순위', '2순위', '3순위']
+const PRIORITY_GROUPS = ['1순위', '2순위', '3순위', '기타']
 const API = apiBase()
 
 async function errorMessage(response: Response, fallback: string): Promise<string> {

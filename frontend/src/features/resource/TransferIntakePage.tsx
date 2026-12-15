@@ -72,6 +72,7 @@ type AssignmentOptions = {
   squads: SquadRecommendation[]
   receiving_root_id: number
   receiving_unit: string
+  ranking?: { priority: number; priority_label: string; reason: string }
 }
 type ConfirmationTarget = {
   transfer: TransferItem
@@ -470,6 +471,10 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
             ⚠ 고발 검토 대상 경고가 있습니다. 검토용 표시이며 편성 자격과 우선순위에는 영향을 주지 않습니다.
           </p>}
           <section className="rm-transfer-recommendations" aria-label="분대 선택">
+            {confirmationTarget.options.ranking && <p className="rm-transfer-ranking" role="note">
+              전입자 순위 ({confirmationTarget.options.receiving_unit} 순위 기준): <strong>{confirmationTarget.options.ranking.priority_label}</strong>
+              {' · '}{confirmationTarget.options.ranking.reason}
+            </p>}
             {confirmationTarget.options.recommendations.length === 0
               && <div className="fr-transfer-failure" role="status">
                 <strong>{confirmationTarget.options.failed_rule ?? '편성 가능한 분대 없음'}</strong>

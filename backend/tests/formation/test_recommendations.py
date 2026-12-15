@@ -118,7 +118,8 @@ def test_squad_candidate_endpoint_order_matches_auto_fill_plan() -> None:
 		assert len(response["groups"]) == 1
 		group = response["groups"][0]
 		assert (group["category"], group["branch_group"], group["personnel_category"]) == ("동원지정", "육군", "병사")
-		assert [item["priority"] for item in group["priorities"]] == [1, 2, 3]
+		assert [item["priority"] for item in group["priorities"]] == [1, 2, 3, 4]
+		assert [item["label"] for item in group["priorities"]] == ["1순위", "2순위", "3순위", "기타"]
 		candidate_ids = [person["military_number"] for item in group["priorities"] for person in item["candidates"]]
 		planned_ids = [person.military_number for person, _ in planned[:len(candidate_ids)]]
 		assert len(candidate_ids) == 3

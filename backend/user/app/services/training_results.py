@@ -951,9 +951,10 @@ def schedule_eligible_people(
     Built on the shared training plan, status and ranking functions; nothing is written.
     """
     from user.app.services.formation_rules import (
-        CATEGORY_LABELS, DEFAULT_CADRE_PRIORITY, formation_columns, rank_candidate, training_info,
+        CATEGORY_LABELS, formation_columns, rank_candidate, training_info,
     )
     from user.app.services.person_status import resolve_person_status, _today_korea
+    from user.app.services.ranking_rules import TIER_LABELS, rules_by_unit
 
     schedule = db.get(TrainingSchedule, schedule_id)
     if schedule is None:
@@ -977,7 +978,8 @@ def schedule_eligible_people(
     else:
         schedule_error = None
 
-    groups: dict[int, list[dict[str, object]]] = {1: [], 2: [], 3: []}
+    groups: dict[int, list[dict[str, object]]] = {tier: [] for tier in range(1, len(TIER_LABELS) + 1)}
+    rules_for = rules_by_unit(db)
     ranked_keys: dict[str, tuple] = {}
     excluded: list[dict[str, object]] = []
     categories: set[str] = set()
@@ -1019,7 +1021,7 @@ def schedule_eligible_people(
         if reason:
             excluded.append({**row, "reason": reason})
             continue
-        ranked = rank_candidate(person, DEFAULT_CADRE_PRIORITY)
+        ranked = rank_candidate(person, rules_for(person))
         ranked_keys[person.military_number] = ranked.key
         groups[ranked.priority].append({**row, **ranked.as_dict()})
 
@@ -1038,7 +1040,7 @@ def schedule_eligible_people(
             "category_labels": [CATEGORY_LABELS.get(item, item) for item in sorted(categories)],
             "session_dates": [session.session_date.isoformat() for session in schedule.sessions],
         },
-        "eligible": {f"{priority}순위": rows for priority, rows in groups.items()},
+        "eligible": {TIER_LABELS[priority - 1]: rows for priority, rows in groups.items()},
         "eligible_count": sum(len(rows) for rows in groups.values()),
         "excluded": excluded,
         "excluded_by_reason": counts,

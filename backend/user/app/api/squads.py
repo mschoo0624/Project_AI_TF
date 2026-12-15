@@ -8,7 +8,7 @@
 """
 from collections import Counter
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, selectinload
@@ -123,12 +123,11 @@ def assignment_recommendations(person_id: str, db: Session = Depends(get_db)) ->
 @router.get("/{squad_id}/candidates", dependencies=[Depends(require_viewer)])
 def squad_candidates(
 	squad_id: int,
-	cadre_priority: list[str] | None = Query(default=None),
 	db: Session = Depends(get_db),
 ) -> dict[str, object]:
-	"""Read-only top 1/2/3순위 candidates for one squad (top 3 per category when empty)."""
+	"""Read-only top 1·2·3순위·기타 candidates for one squad under its 동대's ranking rules."""
 	try:
-		return squad_candidate_people(db, squad_id, cadre_priority)
+		return squad_candidate_people(db, squad_id)
 	except ValueError as error:
 		raise HTTPException(status_code=404, detail=str(error)) from error
 

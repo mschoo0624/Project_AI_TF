@@ -45,14 +45,12 @@ test('move and swap keep the placement order and never mutate the original plan'
   assert.deepEqual(original, snapshot)
 })
 
-test('summary text, exclusion chips and criteria reordering', () => {
+test('summary text and exclusion chips', () => {
   assert.equal(plan.planSummary('expected', 7, 4), '예상 편성 7명 · 빈자리 4개')
   assert.equal(plan.planSummary('confirmed', 0, 0), '신규 편성 0명 · 빈자리 0개')
   assert.deepEqual(plan.exclusionChips({ '보류': 1, '소속 불일치': 3, '연기': 0, '고발': 1 }),
     [{ reason: '소속 불일치', count: 3 }, { reason: '고발', count: 1 }, { reason: '보류', count: 1 }])
   assert.deepEqual(plan.exclusionChips(null), [])
-  assert.deepEqual(plan.moveCriterion(plan.PRIORITY_CRITERIA, 2, -1), ['보병', '기타', '운전병'])
-  assert.deepEqual(plan.moveCriterion(plan.PRIORITY_CRITERIA, 0, -1), ['보병', '운전병', '기타'])
 })
 
 test('blocked-reason line and seated squad ids for the stepper', () => {
