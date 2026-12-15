@@ -214,6 +214,26 @@ def _status_policy_map(db: Session) -> dict[str, dict[str, object]]:
     return policies
 
 
+def transfer_hours_for_year(
+    db: Session, records: list[Education], service_year: int, calendar_year: int,
+    *, policies: dict[str, dict[str, object]] | None = None,
+) -> int:
+    transfer_records = [
+        record for record in records
+        if record.education_year == service_year
+        and record.training_year == calendar_year
+        and record.source_kind == "transfer"
+    ]
+    if not transfer_records:
+        return 0
+    if policies is None:
+        policies = _status_policy_map(db)
+    return sum(
+        record.training_hours for record in transfer_records
+        if policies.get(record.attendance_status, {}).get("counts_hours")
+    )
+
+
 def _mobilization_status(
     db: Session, person: Person, service_year: int
 ) -> tuple[str | None, bool | None]:
@@ -635,14 +655,7 @@ def recalculate_person(
                 carried_count_by_year[service_year] = carried_count_by_year.get(service_year, 0) + unmet
 
         if service_year == current_year:
-            transfer_hours = sum(
-                record.training_hours
-                for record in records
-                if record.education_year == service_year
-                and record.training_year == today.year
-                and record.source_kind == "transfer"
-                and policies.get(record.attendance_status, {}).get("counts_hours")
-            )
+            transfer_hours = transfer_hours_for_year(db, year_records, service_year, today.year, policies=policies)
             if transfer_hours >= 8:
                 for (result_year, _), values in result_values.items():
                     if result_year == service_year:

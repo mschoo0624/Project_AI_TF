@@ -73,6 +73,7 @@ type TrainingRecord = {
 }
 
 type TrainingProgress = {
+  transfer_hours?: number
   service_year: number
   mobilization_status: string | null
   training_plan: { name: string; hours: number }[]
@@ -1058,6 +1059,8 @@ function TrainingProgressPanel({ person, currentYear, progress, records, audit, 
           />
         </div>
         <TrainingHoursBar summary={summary} size="full" />
+        {item.service_year === currentYear && item.transfer_hours != null && item.transfer_hours > 0 &&
+          <div className="training-hours-copy"><small>올해 전입 인정 {item.transfer_hours}시간</small></div>}
         {typeIIRounds.map(trainingType => <div className="training-hours-round-group" key={trainingType}>
           <strong className="training-hours-round-title">{trainingType}</strong>
           <div className="training-hours-rounds" aria-label={`${item.service_year}년차 ${trainingType} 차수별 결과`}>
