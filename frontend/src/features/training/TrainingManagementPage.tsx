@@ -1,5 +1,5 @@
 import type { TrainingTabId as TrainingTab } from './trainingtabs'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { apiBase, authenticatedFetch } from '../auth/auth'
 import { hasTrainingRounds } from './trainingRounds'
@@ -44,7 +44,16 @@ type DraftRow = RosterRow & {
   override: boolean
   override_reason: string
   reversal_reason: string
+  input_source: 'manual' | 'csv'
 }
+type ImportIssue = { row_number: number | null; military_number: string | null; kind: 'unmatched' | 'duplicate' | 'invalid' | 'stale'; errors: string[] }
+type ImportPreview = {
+  draft: { row_number: number; education_id: number; expected_version: number; military_number: string; name: string; attendance_status: string; training_hours: number; override_allowance: boolean; notes: string | null; needs_input: string[] }[]
+  issues: ImportIssue[]
+  skipped: number
+  total_rows: number
+}
+type ImportReport = { fileName: string; applied: number; skipped: number; total: number; issues: ImportIssue[]; needsInput: { name: string; military_number: string; messages: string[] }[] }
 type Worklists = {
   missing_results: { education_id: number; military_number: string; name: string; schedule_id?: number | null; schedule_title: string; result_status: string }[]
   import_review: { education_id?: number; military_number?: string; error?: string }[]
@@ -91,6 +100,10 @@ const API = apiBase()
 const states = ['이수', '참석', '무단불참', '연기', '보류', '조기퇴소']
 const ZERO_HOUR_STATES = new Set(['무단불참', '연기', '보류'])
 const COUNTED_RESULT_STATES = new Set(['이수', '참석', '조기퇴소'])
+const CSV_IMPORT_MAX_BYTES = 1024 * 1024
+const IMPORT_ISSUE_LABELS: Record<ImportIssue['kind'], string> = {
+  unmatched: '일정 명단에 없음', duplicate: '중복 군번', invalid: '입력 오류', stale: '화면 이후 변경됨',
+}
 
 function localDateAfter(days: number): string {
   const date = new Date()
@@ -141,6 +154,11 @@ async function apiError(response: Response, fallback: string): Promise<string> {
   try {
     const payload = await response.json() as { detail?: unknown }
     if (typeof payload.detail === 'string') return payload.detail
+    const detail = payload.detail as { message?: unknown; errors?: { errors?: unknown }[] } | undefined
+    if (detail && Array.isArray(detail.errors)) {
+      const messages = [...new Set(detail.errors.flatMap(row => Array.isArray(row.errors) ? row.errors.map(String) : []))]
+      if (messages.length) return messages.join(' ')
+    }
     if (payload.detail !== undefined) return JSON.stringify(payload.detail)
   } catch { /* Use the operation-specific fallback. */ }
   return fallback
@@ -731,8 +749,18 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   const [historyRoster, setHistoryRoster] = useState<HistoryRosterPerson[]>([])
   const [historyRosterLoading, setHistoryRosterLoading] = useState(false)
   const [historyRosterError, setHistoryRosterError] = useState('')
+  const [calendarCursor, setCalendarCursor] = useState<Date | null>(null)
+  const [importReport, setImportReport] = useState<ImportReport | null>(null)
+  const [importBusy, setImportBusy] = useState(false)
+  const importInputRef = useRef<HTMLInputElement>(null)
   const selectedScheduleId = scheduleId || (schedules[0] ? String(schedules[0].id) : '')
   const selectedSchedule = schedules.find(item => String(item.id) === selectedScheduleId)
+  const selectedFirstDate = selectedSchedule?.sessions[0]?.session_date
+  const calendarMonth = calendarCursor
+    ?? (selectedFirstDate ? new Date(Number(selectedFirstDate.slice(0, 4)), Number(selectedFirstDate.slice(5, 7)) - 1, 1) : null)
+    ?? new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+  const calendarMonthKey = toIsoDate(calendarMonth).slice(0, 7)
+  const calendarMonthSchedules = schedules.filter(schedule => schedule.sessions.some(session => session.session_date.startsWith(calendarMonthKey)))
   const openSchedules = schedules.filter(schedule => schedule.status === 'scheduled')
   const pendingAssignmentCount = pendingAssignmentCandidates
     ? new Set([...pendingAssignmentCandidates.values()].flat()).size
@@ -751,6 +779,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
     setReviewing(false)
     setBatchKey(null)
     setError('')
+    setImportReport(null)
     setHistoryRoster([])
     setHistoryPersonId('')
     setHistoryRosterLoading(view === 'person' && selectedSchedule !== undefined)
@@ -811,6 +840,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
         override: false,
         override_reason: '',
         reversal_reason: '',
+        input_source: 'manual',
       })))
       setReviewing(false)
       setBatchKey(null)
@@ -886,7 +916,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   }, [view, selectedHistoryPersonId])
 
   const updateRow = (id: number, patch: Partial<DraftRow>) => {
-    setRoster(current => current.map(row => row.education_id === id ? { ...row, ...patch, selected: true } : row))
+    setRoster(current => current.map(row => row.education_id === id ? { ...row, ...patch, selected: true, input_source: 'manual' } : row))
     setReviewing(false)
     setBatchKey(null)
   }
@@ -931,7 +961,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
         skipped.push({ name: row.name, reason })
         return row
       }
-      return { ...row, result: bulkState, hours: resolved.hours }
+      return { ...row, result: bulkState, hours: resolved.hours, input_source: 'manual' }
     }))
     setError(skipped.length
       ? `일괄 적용에서 ${skipped.length}명을 제외했습니다: ${skipped.slice(0, 4).map(row => `${row.name}(${row.reason})`).join(', ')}${skipped.length > 4 ? ' 외' : ''}. 제외 대상은 개인별 인정시간·결과를 확인해 주세요.`
@@ -964,6 +994,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
                         reversal_reason: row.reversal_reason.trim() || null,
             override_allowance: row.override,
             override_reason: row.override_reason,
+            input_source: row.input_source,
           })),
         }),
       })
@@ -972,12 +1003,106 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
       setMessage(`${responseData.updated.length}건을 저장했습니다.${responseData.warnings.length ? ` 초과 허용 ${responseData.warnings.length}건을 감사 기록에 남겼습니다.` : ''}`)
       setReviewing(false)
       setBatchKey(null)
+      setImportReport(null)
       onSaved()
       setRoster([])
       setRosterRevision(value => value + 1)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : '결과 묶음 저장에 실패했습니다.') }
+    } catch (cause) {
+      const text = cause instanceof Error ? cause.message : '결과 묶음 저장에 실패했습니다.'
+      setError(text.includes('기록이 변경되었습니다') || text.includes('동시에 변경')
+        ? `${text} 다른 사용자가 이 화면을 연 뒤 결과를 바꿨습니다. 아무것도 저장하지 않았습니다. 명단을 새로 불러온 뒤 다시 입력해 주세요.`
+        : text)
+    }
     finally { setBusy(false) }
   }
+
+  const downloadBlob = async (url: string, fileName: string, fallback: string) => {
+    setError('')
+    try {
+      const response = await authenticatedFetch(url)
+      if (!response.ok) throw new Error(await apiError(response, fallback))
+      const blob = await response.blob()
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = fileName
+      link.click()
+      URL.revokeObjectURL(link.href)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : fallback) }
+  }
+  const downloadTemplate = () => {
+    if (!selectedSchedule) return
+    void downloadBlob(`${API}/reservists/training-schedules/${selectedSchedule.id}/results-template.csv`,
+      `훈련결과-양식-${selectedSchedule.id}.csv`, 'CSV 양식을 내려받지 못했습니다.')
+  }
+  const importCsv = async (file: File) => {
+    if (!selectedSchedule) return
+    setError('')
+    setMessage('')
+    setImportReport(null)
+    if (file.size > CSV_IMPORT_MAX_BYTES) {
+      setError(`CSV 파일은 ${CSV_IMPORT_MAX_BYTES / 1024}KB 이하여야 합니다.`)
+      return
+    }
+    setImportBusy(true)
+    try {
+      const body = new FormData()
+      body.append('file', file)
+      const response = await authenticatedFetch(`${API}/reservists/training-schedules/${selectedSchedule.id}/results-import/preview`, { method: 'POST', body })
+      if (!response.ok) throw new Error(await apiError(response, 'CSV 가져오기에 실패했습니다.'))
+      const data = await response.json() as ImportPreview
+      const drafts = new Map(data.draft.map(row => [row.education_id, row]))
+      const issues: ImportIssue[] = [...data.issues]
+      let applied = 0
+      const next = roster.map(row => {
+        const draft = drafts.get(row.education_id)
+        if (!draft) return row
+        if (draft.expected_version !== row.version) {
+          issues.push({ row_number: draft.row_number, military_number: row.military_number, kind: 'stale', errors: ['화면을 연 뒤 결과가 바뀌었습니다. 명단을 새로 불러온 뒤 다시 가져와 주세요.'] })
+          return row
+        }
+        applied += 1
+        return {
+          ...row, selected: true, result: draft.attendance_status, hours: draft.training_hours,
+          override: draft.override_allowance, notes: draft.notes, input_source: 'csv' as const,
+        }
+      })
+      setRoster(next)
+      setReviewing(false)
+      setBatchKey(null)
+      setImportReport({
+        fileName: file.name, applied, skipped: data.skipped, total: data.total_rows,
+        issues: issues.sort((a, b) => (a.row_number ?? 0) - (b.row_number ?? 0)),
+        needsInput: data.draft.filter(row => row.needs_input.length > 0)
+          .map(row => ({ name: row.name, military_number: row.military_number, messages: row.needs_input })),
+      })
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'CSV 가져오기에 실패했습니다.') }
+    finally {
+      setImportBusy(false)
+      if (importInputRef.current) importInputRef.current.value = ''
+    }
+  }
+  const selectSchedule = (id: number) => {
+    setScheduleId(String(id))
+    setResultsGroup('all')
+    setResultsBranch(null)
+    setCustomBulkHoursSelected(false)
+    setBulkPresetDay(null)
+    setError('')
+    setMessage('')
+  }
+  const resultEventsOn = (key: string): CalendarEvent[] => schedules.flatMap(schedule => schedule.sessions
+    .map((session, index) => ({ session, index }))
+    .filter(({ session }) => session.session_date.slice(0, 10) === key)
+    .map(({ index }) => {
+      const days = schedule.sessions.length > 1 ? ` · ${index + 1}/${schedule.sessions.length}일차` : ''
+      const selected = String(schedule.id) === selectedScheduleId
+      return {
+        key: `${schedule.id}-${index}`, title: schedule.title, detail: `${scheduleTypeLabel(schedule)}${days}`,
+        tooltip: `${schedule.title} · ${scheduleTypeLabel(schedule)}${days || ' · 1일'}${selected ? ' · 선택됨' : ''}`,
+        className: `${scheduleStatusClass(schedule.status)}${selected ? ' is-selected' : ''}`,
+        onClick: () => selectSchedule(schedule.id),
+      }
+    }))
 
   const downloadCsv = async () => {
     setError('')
@@ -1040,8 +1165,11 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
     setView('session')
     setResultsGroup('all')
     setResultsBranch(null)
-    if (openSchedules[0]) setScheduleId(String(openSchedules[0].id))
-    requestAnimationFrame(() => document.getElementById('training-result-schedule-select')?.focus())
+    if (openSchedules[0]) {
+      setScheduleId(String(openSchedules[0].id))
+      setCalendarCursor(null)
+    }
+    requestAnimationFrame(() => document.getElementById('training-result-calendar')?.focus())
   }
   const navigateToPendingAssignments = () => {
     const schedule = openSchedules.find(item => (pendingAssignmentCandidates?.get(item.id)?.length ?? 0) > 0) ?? openSchedules[0]
@@ -1085,13 +1213,28 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
         {historyError && <p className="training-message is-error" role="alert">{historyError}</p>}
         {history && <PersonHistoryPanel key={history.military_number} history={history} />}
       </> : <>
-      <header><h2>훈련 결과 명단</h2><button type="button" onClick={() => void downloadCsv()}>CSV 내보내기</button></header>
-      <div className="training-toolbar">
-        <label className="training-field">훈련일정<select id="training-result-schedule-select" value={selectedScheduleId} onChange={event => { setScheduleId(event.target.value); setResultsGroup('all'); setResultsBranch(null); setCustomBulkHoursSelected(false); setBulkPresetDay(null); setError(''); setMessage('') }}><option value="">일정 선택</option>{schedules.map(schedule => <option key={schedule.id} value={schedule.id}>{schedule.title} · {schedule.training_type} · {schedule.service_year}년차{hasTrainingRounds(schedule.training_type) ? ` · ${schedule.training_round}차` : ''}</option>)}</select></label>
+      <header><h2>훈련 결과 명단</h2><div className="training-results-csv-actions">
+        <button type="button" disabled={!canWrite || !selectedSchedule} onClick={downloadTemplate}>CSV 양식</button>
+        <button type="button" disabled={!canWrite || !selectedSchedule || roster.length === 0 || importBusy || reviewing || busy} onClick={() => importInputRef.current?.click()}>{importBusy ? '가져오는 중…' : 'CSV 가져오기'}</button>
+        <input ref={importInputRef} type="file" accept=".csv,text/csv" hidden aria-label="훈련 결과 CSV 파일" onChange={event => { const file = event.target.files?.[0]; if (file) void importCsv(file) }} />
+        <button type="button" onClick={() => void downloadCsv()}>CSV 내보내기</button>
+      </div></header>
+      <div id="training-result-calendar" className="training-results-calendar sb" tabIndex={-1}>
+        <MonthCalendar cursor={calendarMonth} onCursorChange={setCalendarCursor} eventsOn={resultEventsOn} addLabel="훈련일정 선택"
+          legend={[{ label: '예정', color: '#2670ed' }, { label: '완료', color: '#2f9e63' }, { label: '취소', color: '#9aa3b2' }, { label: '선택', color: '#0b1f4d' }]} />
+        {calendarMonthSchedules.length === 0 && <p className="training-note">{calendarMonth.getMonth() + 1}월에 등록된 훈련일정이 없습니다. 다른 달을 선택해 주세요.</p>}
       </div>
       {!canWrite && <p className="training-note">결과 입력과 확인에는 scheduler 권한이 필요합니다.</p>}
       {selectedSchedule && <div className="training-session-summary"><strong>{selectedSchedule.title}</strong><span>{selectedSchedule.service_year}년차{hasTrainingRounds(selectedSchedule.training_type) ? ` · ${selectedSchedule.training_round}차` : ''} · {roster.length}명</span><span>완료 {roster.filter(row => row.result_status !== '결과 미입력' && row.attendance_status !== 'scheduled').length} · 결과 미입력 {worklists.missing_results.filter(row => row.schedule_title === selectedSchedule.title).length}</span>{selectedSchedule.demo_early_save_enabled && <span className="training-demo-save-state">DEMO 조기 저장 1회 가능</span>}{selectedSchedule.demo_early_save_used && <span className="training-demo-save-state is-used">DEMO 조기 저장 사용 완료</span>}</div>}
       {roster.length > 0 && <>
+        {importReport && <section className="training-import-report" aria-live="polite" aria-label="CSV 가져오기 검토">
+          <header><strong>CSV 가져오기 검토 · {importReport.fileName}</strong><button type="button" onClick={() => setImportReport(null)}>닫기</button></header>
+          <p>{importReport.total}행 중 <b>{importReport.applied}건을 표에 초안으로 채웠습니다.</b> 아직 저장되지 않았습니다. 내용을 확인한 뒤 ‘저장 내용 검토’를 눌러 저장해 주세요.{importReport.skipped > 0 && ` 결과가 비어 있는 ${importReport.skipped}행은 건너뛰었습니다.`}</p>
+          {importReport.needsInput.length > 0 && <ul className="training-import-needs">{importReport.needsInput.map(row => <li key={row.military_number}><strong>{row.name}</strong><span>{row.military_number} · 저장 전 입력 필요: {row.messages.join(' ')}</span></li>)}</ul>}
+          {importReport.issues.length > 0 ? <div className="training-table-wrap"><table><thead><tr><th>행</th><th>군번</th><th>구분</th><th>사유</th></tr></thead><tbody>{importReport.issues.map((issue, index) => <tr key={`${issue.row_number}-${index}`} className={`is-${issue.kind}`}>
+            <td>{issue.row_number ?? '-'}</td><td className="training-military">{issue.military_number ?? '-'}</td><td>{IMPORT_ISSUE_LABELS[issue.kind]}</td><td>{issue.errors.join(' ')}</td>
+          </tr>)}</tbody></table></div> : <p className="training-note">제외된 행이 없습니다.</p>}
+        </section>}
         <nav className="training-assignment-groups" aria-label="결과 명단 분류">
           {([
             { key: 'all', label: '전체' },
@@ -1162,7 +1305,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
             || (typeIIAuto && row.hours < eventHours)
           return <tr key={row.education_id}>
           <td><input aria-label={`${row.name} 선택`} type="checkbox" checked={row.selected} disabled={!canWrite || reviewing || busy} onChange={event => setRoster(current => current.map(item => item.education_id === row.education_id ? { ...item, selected: event.target.checked } : item))} /></td>
-          <td className="training-military">{row.military_number}</td><td>{row.name}</td>{hasTrainingRounds(selectedSchedule?.training_type) && <td>{row.training_round}차</td>}<td>{row.result_status}</td>
+          <td className="training-military">{row.military_number}</td><td>{row.name}{row.input_source === 'csv' && <span className="training-source-tag" title="CSV에서 채운 초안 · 아직 저장되지 않음">CSV 초안</span>}</td>{hasTrainingRounds(selectedSchedule?.training_type) && <td>{row.training_round}차</td>}<td>{row.result_status}</td>
           <td><select aria-label={`${row.name} 결과`} value={row.result} disabled={!canWrite || reviewing || busy} onChange={event => { const result = event.target.value; updateRow(row.education_id, { result, hours: hoursForResult(row, result, row.hours) }) }}><option value="">결과 선택</option>{states.map(state => <option key={state}>{state}</option>)}</select></td>
           <td><input aria-label={`${row.name} 인정시간`} type="number" min={COUNTED_RESULT_STATES.has(row.result) ? 1 : 0} max={eventHours} value={row.hours} disabled={!canWrite || reviewing || busy || ZERO_HOUR_STATES.has(row.result)} onChange={event => updateRow(row.education_id, { hours: Number(event.target.value) })} /><small className={`training-row-hours-note${hoursHintWarning ? ' is-warning' : ''}`}>{hoursHint}</small></td>
           <td><label className="training-override"><input type="checkbox" checked={row.override} disabled={!canWrite || reviewing || busy} onChange={event => updateRow(row.education_id, { override: event.target.checked })} />허용</label>{row.override && <input aria-label={`${row.name} 초과 사유`} value={row.override_reason} disabled={!canWrite || reviewing || busy} onChange={event => updateRow(row.education_id, { override_reason: event.target.value })} />}</td>
@@ -1170,7 +1313,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
           <td>{row.attendance_status === '무단불참' && row.result !== '무단불참' && <input aria-label={`${row.name} 불참 정정 사유`} required value={row.reversal_reason} disabled={!canWrite || reviewing || busy} onChange={event => updateRow(row.education_id, { reversal_reason: event.target.value })} />}</td>
         </tr>
         })}</tbody></table></div>}
-        {reviewing && <section className="training-review-box" aria-live="polite"><strong>저장 전 검토 · {changedRows.length}건</strong><span>{changedRows.map(row => `${row.name}: ${row.result} ${row.hours}시간`).join(' / ')}</span><div className="training-actions"><button type="button" disabled={busy} onClick={() => setReviewing(false)}>수정</button><button className="training-primary" type="button" disabled={!canWrite || busy} onClick={() => void saveResults()}>{busy ? '저장 중…' : '전체 결과 저장'}</button></div></section>}
+        {reviewing && <section className="training-review-box" aria-live="polite"><strong>저장 전 검토 · {changedRows.length}건 · CSV {changedRows.filter(row => row.input_source === 'csv').length} · 직접 입력 {changedRows.filter(row => row.input_source === 'manual').length}</strong><span>{changedRows.map(row => `${row.name}: ${row.result} ${row.hours}시간${row.input_source === 'csv' ? ' (CSV)' : ''}`).join(' / ')}</span><div className="training-actions"><button type="button" disabled={busy} onClick={() => setReviewing(false)}>수정</button><button className="training-primary" type="button" disabled={!canWrite || busy} onClick={() => void saveResults()}>{busy ? '저장 중…' : '전체 결과 저장'}</button></div></section>}
         {!reviewing && <footer className="training-actions"><button className="training-primary" type="button" disabled={!canWrite || changedRows.length === 0} onClick={confirmReview}>저장 내용 검토 ({changedRows.length})</button></footer>}
       </>}
       {roster.length === 0 && selectedScheduleId && <p className="training-note">배정된 대상자가 없습니다.</p>}

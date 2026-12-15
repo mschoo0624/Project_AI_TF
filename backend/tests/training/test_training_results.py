@@ -17,7 +17,7 @@ from user.app.models.training_recalculation import TrainingRoundState
 from user.app.models.training_schedule import TrainingResultBatch
 from user.app.models.training_recalculation import TrainingRolloverRun
 from user.app.schemas.training_results import TrainingResultBatchConfirm
-from user.app.services.auth import hash_password
+from user.app.services.auth import hash_password, issue_session
 from user.app.services.training import training_progress, training_round_satisfied
 from user.app.services.training_results import result_state_hours_error, result_worklists
 import user.app.services.training_results as training_results_service
@@ -162,6 +162,10 @@ def test_result_batch_recalculation_failure_rolls_back_every_write(monkeypatch: 
     db.flush()
     record = make_result_record(db, person.military_number)
     record_id = record.id
+    scheduler = User(username="scheduler-rollback", password_hash=hash_password("long-enough-password"), role="scheduler")
+    db.add(scheduler)
+    db.flush()
+    token, _ = issue_session(db, scheduler)
     db.commit()
     app.dependency_overrides[get_db] = lambda: db
 
@@ -170,7 +174,7 @@ def test_result_batch_recalculation_failure_rolls_back_every_write(monkeypatch: 
 
     monkeypatch.setattr(training_results_service, "recalculate_person", fail_recalculation)
     client = TestClient(app, raise_server_exceptions=False)
-    response = client.post("/reservists/training-results/bulk-confirm", json={
+    response = client.post("/reservists/training-results/bulk-confirm", headers={"Authorization": f"Bearer {token}"}, json={
         "idempotency_key": "result-batch-rollback",
         "entries": [{
             "education_id": record_id,
@@ -353,13 +357,13 @@ def test_absence_confirmation_and_reversal_require_reason_and_are_audited() -> N
 
     assert confirmed.status_code == 200, confirmed.text
     db.refresh(record)
-    assert record.confirmed_by == "unauthenticated"
+    assert record.confirmed_by == "approver-absence"
     assert record.confirmed_at is not None
     audit = db.scalars(select(AuditLog).where(
         AuditLog.action == "training_result.bulk_confirm", AuditLog.record_id == record.id,
     )).one()
-    assert audit.user_id is None
-    assert audit.actor_label == "unauthenticated"
+    assert audit.user_id == approver.id
+    assert audit.actor_label == "approver-absence"
 
     base = {
         "education_id": record.id, "expected_version": 2,
@@ -382,8 +386,8 @@ def test_absence_confirmation_and_reversal_require_reason_and_are_audited() -> N
         AuditLog.action == "training_result.bulk_confirm",
         AuditLog.record_id == record.id,
     ).order_by(AuditLog.id.desc())).first()
-    assert reversal_audit.user_id is None
-    assert reversal_audit.actor_label == "unauthenticated"
+    assert reversal_audit.user_id == approver.id
+    assert reversal_audit.actor_label == "approver-absence"
     assert '확인 자료 재검토로 정정' in reversal_audit.after_data
     app.dependency_overrides.clear()
     db.close()
@@ -514,7 +518,7 @@ def test_partial_attendance_hours_are_saved_exactly_and_partial_completion_canno
     db.close()
 
 
-def test_type_i_absence_can_be_confirmed_without_authentication() -> None:
+def test_type_i_absence_confirmation_requires_a_logged_in_scheduler() -> None:
     db = make_session()
     scheduler = User(username="scheduler-absence", password_hash=hash_password("long-enough-password"), role="scheduler")
     approver = User(username="approver-absence", password_hash=hash_password("long-enough-password"), role="approver")
@@ -526,19 +530,24 @@ def test_type_i_absence_can_be_confirmed_without_authentication() -> None:
     db.flush()
     record = make_result_record(db, person.military_number, training_type="동원훈련Ⅰ형", credited_hours=28)
     record_id = record.id
-    client, _headers = authenticated_client(db, scheduler, approver)
+    client, headers = authenticated_client(db, approver, scheduler)
     payload = {
         "idempotency_key": "result-type-i-absence",
         "entries": [{"education_id": record_id, "expected_version": 1,
                      "attendance_status": "무단불참", "training_hours": 0}],
     }
 
-    allowed = client.post("/reservists/training-results/bulk-confirm", json=payload)
+    anonymous = client.post("/reservists/training-results/bulk-confirm", json=payload)
+    assert anonymous.status_code == 401
+    db.refresh(record)
+    assert record.attendance_status == "scheduled"
+
+    allowed = client.post("/reservists/training-results/bulk-confirm", json=payload, headers=headers)
 
     assert allowed.status_code == 200, allowed.text
     db.refresh(record)
     assert record.attendance_status == "무단불참"
-    assert record.confirmed_by == "unauthenticated"
+    assert record.confirmed_by == "approver-absence"
     app.dependency_overrides.clear()
     db.close()
 
@@ -745,7 +754,7 @@ def test_legacy_training_write_routes_work_without_authentication() -> None:
     db.close()
 
 
-def test_anonymous_actor_can_override_annual_hour_allowance_with_reason() -> None:
+def test_logged_in_approver_can_override_annual_hour_allowance_with_reason() -> None:
     db = make_session()
     scheduler = User(username="scheduler-override", password_hash=hash_password("long-enough-password"), role="scheduler")
     approver = User(username="approver-override", password_hash=hash_password("long-enough-password"), role="approver")
@@ -761,7 +770,7 @@ def test_anonymous_actor_can_override_annual_hour_allowance_with_reason() -> Non
         training_year=date.today().year - 1, scheduled_date=date.today() - timedelta(days=30),
         training_type="기본훈련", training_round=1, attendance_status="이수", training_hours=8,
     ))
-    client, _headers = authenticated_client(db, scheduler, approver)
+    client, headers = authenticated_client(db, approver, scheduler)
     payload = {
         "entries": [{
             "education_id": record.id, "expected_version": 1,
@@ -770,7 +779,7 @@ def test_anonymous_actor_can_override_annual_hour_allowance_with_reason() -> Non
         }],
     }
 
-    allowed = client.post("/reservists/training-results/bulk-confirm",
+    allowed = client.post("/reservists/training-results/bulk-confirm", headers=headers,
                           json={**payload, "idempotency_key": "anonymous-override-0001"})
 
     assert allowed.status_code == 200, allowed.text

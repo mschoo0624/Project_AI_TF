@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -67,6 +68,7 @@ class TrainingResultEntry(BaseModel):
     reversal_reason: str | None = Field(default=None, min_length=1, max_length=1000)
     override_allowance: bool = False
     override_reason: str | None = Field(default=None, max_length=1000)
+    input_source: Literal["manual", "csv"] = "manual"
 
 
 class TrainingResultBatchConfirm(BaseModel):

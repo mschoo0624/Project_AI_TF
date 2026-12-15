@@ -2,7 +2,7 @@
 
 ## 인증 상태
 
-일부 일반 업무 API의 `require_roles`는 개발용 권한 우회 상태이며, 토큰 없는 요청을 임시 approver로 처리합니다. 반면 전투편성 변경, 부대 일정, 고발장 작성·저장, 업무일지 작성·결재 등은 실제 로그인 계정 또는 부대코드를 별도로 확인합니다. 로그인 화면이 있다는 이유로 모든 API가 보호된 것으로 보면 안 됩니다. 신뢰할 수 없는 네트워크에 노출하지 마세요.
+일부 일반 업무 API의 `require_roles`는 개발용 권한 우회 상태이며, 토큰 없는 요청을 임시 approver로 처리합니다. 반면 전투편성 변경, 부대 일정, 고발장 작성·저장, 업무일지 작성·결재, 훈련결과 저장·CSV 양식·CSV 가져오기 등은 실제 로그인 계정 또는 부대코드를 별도로 확인합니다. 로그인 화면이 있다는 이유로 모든 API가 보호된 것으로 보면 안 됩니다. 신뢰할 수 없는 네트워크에 노출하지 마세요.
 
 개발 서버의 `DB_STARTUP_MODE` 기본값은 `initialize`입니다. 제시된 Uvicorn 명령으로 실행하면 `init_db()`가 누락된 테이블·열과 필수 훈련 정책을 준비하고, 이어서 식별된 예시 훈련의 날짜·장소를 한 번 보정하고 아래 연기 신청 예시를 등록합니다. `DB_REPAIR_LEGACY_DATA=0`이면 고발인 기본정보 삽입, 빈 연차·직책과 감사일시 보완, 구형 편제 재구성을 생략합니다. 기본값 `1`도 의도적으로 비워 둔 테스트 인원의 연차·직책은 채우지 않습니다. 완성된 EXE는 DB 종류와 관계없이 `DB_STARTUP_MODE=validate`를 전달하여 초기화·예시 생성 없이 준비된 구조와 정책만 검사합니다. 잘못된 설정이나 준비되지 않은 DB는 시작 오류로 처리합니다. 다른 DB는 `DB_PATH` 또는 `DATABASE_URL`로 지정합니다. 아래 전체 테스트 초기화는 별도 명령으로 실행할 때만 데이터를 삭제합니다.
 
@@ -223,6 +223,7 @@ make dev
 - **분대 내 순위**: 1순위 보병 병장(4→1년차), 2순위 운전병(대형→중형→소형, `person.driver_license_class`), 3순위 그 밖의 직책·주특기(소총수는 마지막, 어느 분대에도 들어갈 수 있음). 부사관·장교는 미리보기 화면에서 실행마다 순서를 고르며, 동대별 기본값은 `PUT /organization/{id}/cadre-priority`로 저장합니다.
 - **채우는 순서**: 범주는 5~6년차 → 7~8년차 → 동원지정 → 동원미지정 순서로 처리합니다. 대상 분대는 일부 채워진 분대(남은 자리가 적은 순)를 먼저, 그다음 빈 분대를 중대 → 소대 → 분대의 숫자 순서로 채웁니다. 노드 ID는 순서에 쓰지 않습니다. 자동편성, 전입 1~3순위, 추천이 같은 순서 함수(`ordered_targets`)를 사용합니다.
 - **전입 등록**: 확인 후 인원 등록 시 현재 동대(최상위 편제 중 가장 먼저 만들어진 동대, 기본 `삼각동대`)를 전입 동대로 사용합니다. `GET /transfers/{id}/assignment-recommendations`는 `receiving_root_id`를 생략하면 현재 동대를 선택해 `receiving_root_id`/`receiving_unit`으로 돌려주고, 화면은 확정 요청에 같은 `receiving_root_id`를 보냅니다. 등록된 `Person.unit`만 전입 동대로 설정하고 접수 기록의 이전 소속은 보존합니다. 확인 창은 해당 동대의 전체 분대, 배정 가능한 1~3순위, 현재 편성률과 1명 배정 후 예상 편성률(인원/정원)을 표시합니다. 일부보류·학생 등 자격 제외 및 정원/구분/군별 불일치는 배정 불가로 표시하고, 자격 제외자는 미편성으로 등록합니다. 추천·경고 조회 실패 시 오류를 표시하고 확정 창을 열지 않습니다. 확정 요청에서 `receiving_root_id`를 생략하면(예: Copilot 승인) 기존 접수 소속 기준 동작을 유지합니다.
+- **전입 훈련 이력**: 확정 트랜잭션에서 제출된 훈련 기록을 저장한 뒤 해당 인원의 현재 연차 결과만 재계산합니다. 지난 연차 기록은 이력으로 저장하며, 확정 중 이월·이월 배분·지난 연차 결과·연도별 동원 상태를 생성하거나 변경하지 않습니다. 이월 내역이 포함된 신청은 확정할 수 없으며 검토 대기로 남습니다. 인원 상세의 `올해 전입 인정`은 올해 전입 이력 중 시간 인정 상태의 합계이며 완료 판정이나 이월 조정이 아닙니다.
 - **자동편성은 미리보기 → 수정 → 확정**입니다. `POST /organization/{id}/auto-fill/preview`는 아무것도 쓰지 않고 `snapshot_id`, 분대별 제안 인원, 1·2·3순위별 남은 인원, 빈자리(자리 수), 예상 편성, 제외 사유별 인원 수를 반환합니다. `.../validate`는 끌어서 바꾼 계획을 검증해 사유를 돌려주고, `.../confirm`은 같은 쓰기 잠금 안에서 한 트랜잭션으로 모든 배치를 다시 검증해 적용합니다. 미리보기 이후 자료가 바뀌면 409로 새 미리보기를 요구하며, 하나라도 실패하면 전부 롤백합니다. 인원마다 감사 기록(고발 검토 경고 포함)을 남깁니다. 예전 `/organization/{id}/auto-fill`, `/squads/assignments/auto`, `/squads/{id}/fill-positions`는 410을 반환합니다.
 - **편성은 동원 분류와 훈련을 바꾸지 않습니다.** 편성·확정·해제·이동은 인적사항과 연차별 동원 분류, 훈련 결과, 이월, 연차 이력을 읽기만 합니다. 동원 분류는 인적사항 수정(`PATCH /persons/{id}`, 담당자 이상, 감사 기록)으로만 바꿉니다.
 - 학생예비군 또는 일부보류 분류는 인적사항이나 현재 연차 기록 중 어느 쪽에 있어도 실제 제외 사유로 적용합니다. 학생/일부보류 전환, 직책·등록 상태 변경 또는 보류/연기 승인으로 자격을 잃은 사람은 자동 해제합니다. 연차 +1은 자동이지만, 연차로 구분이 바뀐 사람은 분대에 남긴 채 `편성 확인 필요`로 표시하고, 해제·구분 변경은 전투편성 화면의 **연차 변경 검토**에서 사람별 이전/새 구분·분대 계열·훈련을 확인하고 승인해야 적용됩니다. 미리보기 이후 자료가 바뀌면 다시 검토해야 합니다. 자동 해제는 이전 배정 행을 `released`로 남기고 감사 기록을 추가하며 자동 재편성하지 않습니다.
@@ -457,7 +458,7 @@ The education-training workflow has separate schedule, roster assignment, and re
 | `TRAINING_RESULT_GRACE_DAYS` | `7` | 미확정 예정 훈련을 기한 경과로 표시하기까지의 유예일. 없으면 `TRAINING_OVERDUE_GRACE_DAYS`를 사용합니다. |
 | `EARLY_DISMISSAL_COUNTS_HOURS` | `true` | When true, `조기퇴소` requires positive hours and contributes them to recalculation; when false it requires zero hours. Confirm the applicable directive before operational use. |
 
-Spreadsheet import is intentionally not implemented until an anonymized unit export sample and its column semantics are available. There is no automatic-absence setting: staff confirmation is required to record an absence.
+훈련결과 CSV 가져오기는 선택한 훈련일정 단위입니다. `GET /reservists/training-schedules/{id}/results-template.csv`로 양식(UTF-8 BOM, 열: 군번, 결과, 인정시간, 시간 초과 허용, 메모)을 받고, `POST /reservists/training-schedules/{id}/results-import/preview`로 올리면 백엔드가 군번을 그 일정 명단과 맞춰 **초안만** 돌려줍니다(DB·감사 기록 변경 없음). UTF-8(BOM 포함)과 CP949를 읽고 1MB·2000행을 넘으면 거부하며, 명단 밖·중복·잘못된 값·인정시간 초과(연간 잔여시간과 일정 상한 중 작은 값) 행은 검토 목록으로 보고합니다. 연기·보류 결과는 기존 규칙대로 승인된 연기 기록이 연결되어야 합니다. 저장은 기존 `bulk-confirm` 한 트랜잭션으로 처리되고 사람별 감사 기록에 `input_source`(`csv`/`manual`)가 남습니다. 양식·가져오기·저장은 로그인한 scheduler 이상만 가능합니다. 내보내는 CSV에서 `= + - @`로 시작하는 칸은 수식으로 실행되지 않도록 앞에 `'`를 붙입니다. There is no automatic-absence setting: staff confirmation is required to record an absence.
 
 Roster assignment currently records a pending notification state, but there is no delivery channel or reservist contact/account mapping configured. No notification is sent; define the approved delivery channel and recipient source before enabling delivery. The configured early-dismissal rule, Type I conversion, deferral-counter scope, and prosecution thresholds must be verified against current authoritative policy before operational use.
 
