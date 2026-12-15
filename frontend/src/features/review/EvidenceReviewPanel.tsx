@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation,
-  type ApprovalScope, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
+  type ApprovalScope, type Check, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
 import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './approvalScope'
 import ProvisionDialog from './ProvisionDialog'
 
@@ -129,7 +129,27 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
       const birthLink = entry.fields.includes('subject_birth_date') ? item.verification?.checks.find(check => check.id === 'birth_information_link') : undefined
       const fields = entry.fields.includes('subject_birth_date') ? [...entry.fields, 'patient_resident_number'] : entry.fields
       const proofs = fields.flatMap(key => item.extraction.fields[key]?.evidence ?? [])
-      return <section key={entry.id} className="review-evidence-check" onMouseEnter={() => onHighlight(proofs)} onMouseLeave={() => onHighlight([])} onFocus={() => onHighlight(proofs)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) onHighlight([]) }}>
+      const relevantChecks = (checks: Check[]): Check[] => checks.flatMap(check => {
+        if (check.status === 'pass') return []
+        return [
+          ...(Object.keys(check.values ?? {}).some(key => fields.includes(key)) ? [check] : []),
+          ...relevantChecks(check.children ?? []),
+        ]
+      })
+      const checks = relevantChecks(item.verification?.checks ?? [])
+      const fieldStates = fields.map(key => item.extraction.fields[key]?.status)
+      const nameMismatch = !!entry.person_fields && !!comparison?.person && !!item.extraction.fields.subject_name?.value
+        && compact(String(item.extraction.fields.subject_name.value)) !== compact(comparison.person.name)
+      const hasError = nameMismatch || fieldStates.some(state => state === 'invalid' || state === 'conflicting')
+        || checks.some(check => check.status === 'fail') || birthLink?.status === 'fail'
+        || (entry.id === 'eligibility' && item.verification?.result === 'not_met')
+      const needsReview = entry.id === 'issuer' || !fields.length || fieldStates.includes('unresolved')
+        || checks.some(check => check.status === 'missing' || check.status === 'review') || birthLink?.status === 'review'
+        || (!!entry.person_fields && !comparison?.person)
+        || ((entry.id === 'dates' || !!entry.context_fields?.length) && !trainingOverlap)
+        || (entry.id === 'eligibility' && (!item.verification || ['insufficient', 'review_required'].includes(item.verification.result)))
+      const tone = hasError ? 'error' : needsReview ? 'warning' : null
+      return <section key={entry.id} className={`review-evidence-check${tone ? ` review-evidence-check--${tone}` : ''}`} onMouseEnter={() => onHighlight(proofs)} onMouseLeave={() => onHighlight([])} onFocus={() => onHighlight(proofs)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) onHighlight([]) }}>
         <label><input type="checkbox" checked={!!item.review_checks[entry.id]} disabled={busy || (!correcting && item.status !== 'pending')} onChange={e => void check(entry.id, e.target.checked)} />{entry.label}</label>
         {!item.review_checks[entry.id] && <>
         <table className="review-evidence-table" aria-label={`${entry.label} 근거 대조`}>
