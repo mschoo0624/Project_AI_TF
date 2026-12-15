@@ -27,6 +27,7 @@ from user.app.api.training import (
     router as training_router,
 )
 from user.app.api.training_results import router as training_results_router
+from user.app.api.training_planning import router as training_planning_router
 from user.app.api.transfers import router as transfers_router
 from user.app.api.travel import router as travel_router
 from user.app.copilot import llm as copilot_llm
@@ -50,6 +51,7 @@ app.add_middleware(
 )
 app.include_router(auth_router)
 app.include_router(training_results_router)
+app.include_router(training_planning_router)
 app.include_router(reservists_router)
 app.include_router(persons_router)
 app.include_router(squads_router)
