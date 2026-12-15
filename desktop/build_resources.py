@@ -82,6 +82,7 @@ def prepare_databases(backend, seed, worklog_template, *, profile):
            'DB_REPAIR_LEGACY_DATA': '0' if profile == 'demo' else '1'}
     subprocess.run([
         sys.executable, '-m', 'user.app.database_setup', '--db', str(business),
+        '--db-profile', profile,
         '--worklog-template', str(worklog_template),
         '--classifier-data-dir', str((seed / 'classifier').resolve()),
         '--repair-legacy-data', env['DB_REPAIR_LEGACY_DATA'],

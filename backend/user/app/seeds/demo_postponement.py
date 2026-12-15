@@ -46,7 +46,21 @@ ILLNESS = ApplicationExample('hong-illness-application-v1', 'DEMO-HONG-ILLNESS',
                              '홍길동', 'postponement.illness', 'illness_application.json')
 EXAM = ApplicationExample('hong-jinho-exam-application-v1', 'DEMO-HONG-EXAM',
                           '홍진호', 'postponement.exam', 'exam_application.json')
-EXAMPLES = (ILLNESS, EXAM)
+EXAMPLES = (
+    ILLNESS, EXAM,
+    ApplicationExample('kang-police-v1', 'DEMO-KANG-POLICE', '강현우',
+                       'statutory.police', 'police_application.json'),
+    ApplicationExample('choi-firefighter-v1', 'DEMO-CHOI-FIRE', '최도윤',
+                       'statutory.firefighter', 'firefighter_application.json'),
+    ApplicationExample('han-livelihood-v1', 'DEMO-HAN-BASIC', '한승민',
+                       'policy.basic_livelihood', 'basic_livelihood_application.json'),
+    ApplicationExample('yoon-teacher-v1', 'DEMO-YOON-TEACHER', '윤지훈',
+                       'policy.school_teacher', 'teacher_application.json'),
+    ApplicationExample('seo-long-illness-v1', 'DEMO-SEO-ILLNESS', '서태경',
+                       'policy.long_illness', 'long_illness_application.json'),
+    ApplicationExample('park-parental-leave-v1', 'DEMO-PARK-LEAVE', '박준서',
+                       'postponement.family_event', 'parental_leave_application.json'),
+)
 
 # Existing callers that install only the illness example retain their identifiers.
 FIXTURE_PATH = ILLNESS.fixture_path
@@ -196,9 +210,11 @@ def seed_demo_application(
 ) -> dict[str, object]:
     """Seed once in a prepared schema, preserving later checks and decisions."""
     from classifier_agent.extraction import selected_fields
+    from classifier_agent.submissions import received_on, validate_receipt
     from classifier_agent.verification import verify_application
 
     fixture = _fixture(example)
+    application_kind = 'delay' if example.application_type.startswith('postponement.') else 'hold'
     folder = Path(pdf_dir) if pdf_dir is not None else Path(os.getenv(
         'CLASSIFIER_DATA_DIR', str(BACKEND / 'classifier_agent' / 'data'),
     ))
@@ -226,6 +242,8 @@ def seed_demo_application(
                 if item.get('status') != 'pending':
                     return {'created': False, 'submission_id': item['id'], 'person_id': item.get('military_number')}
                 before = json.dumps(item, ensure_ascii=False)
+                if not item.get('received_on'):
+                    item['received_on'] = received_on(item)
                 existing_application = db.scalar(select(Postponement).where(
                     Postponement.classifier_submission_id == item['id']))
                 person = _person_for_submission(db, fixture, item, existing_application, example)
@@ -245,7 +263,7 @@ def seed_demo_application(
                                 review_rules_version=verification['rules_version'])
                 item['example_seed'] = example.key
                 if existing_application is None:
-                    db.add(Postponement(person_id=person.military_number, type='delay',
+                    db.add(Postponement(person_id=person.military_number, type=application_kind,
                                         reason=item['reason_category'], status='pending',
                                         category=item['application_type'], source_file=item['filename'],
                                         classifier_submission_id=item['id']))
@@ -274,6 +292,7 @@ def seed_demo_application(
                 'verification': verification, 'context': context, 'status': 'pending', 'note': None,
                 'confirmation_requested': False, 'decided_at': None,
                 'created_at': fixture['provenance']['submitted_at'],
+                'received_on': validate_receipt(fixture.get('received_on'), fixture['provenance']['submitted_at']),
                 'analysis_completed_at': fixture['provenance']['analysis_completed_at'],
                 'example_seed': example.key,
             }
@@ -281,7 +300,7 @@ def seed_demo_application(
             created_pdf = _ensure_pdf(destination, source, fixture['document_sha256'])
             db.execute(text('INSERT INTO submissions (id, payload) VALUES (:id, :payload)'),
                        {'id': submission_id, 'payload': json.dumps(item, ensure_ascii=False)})
-            db.add(Postponement(person_id=person.military_number, type='delay', reason=application['label'], status='pending',
+            db.add(Postponement(person_id=person.military_number, type=application_kind, reason=application['label'], status='pending',
                                 category=fixture['application_type'], source_file=fixture['filename'],
                                 classifier_submission_id=submission_id))
         return {'created': True, 'submission_id': submission_id, 'person_id': example.person_id}

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import inspect, text
 # Importing the files from the other folders. 
 from user.app.database import SessionLocal, engine, init_db
-from user.app.database_setup import seed_initial_examples, startup_mode, validate_database
+from user.app.database_setup import seed_debug_accounts, seed_initial_examples, startup_mode, validate_database
 from user.app.services import failure_log
 from user.app.api.dashboard import router as dashboard_router
 from user.app.api.auth import router as auth_router
@@ -93,6 +93,7 @@ async def startup() -> None:
         if repair_legacy_data not in {"0", "1"}:
             raise RuntimeError("DB_REPAIR_LEGACY_DATA must be 0 or 1")
         init_db(repair_legacy_data=repair_legacy_data == "1")
+        seed_debug_accounts(engine)
         seed_initial_examples(engine)
     else:
         validate_database(engine)

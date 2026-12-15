@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { API_BASE, CLASSIFIER_BASE, analysisComplete, analysisLabel, submissionTitle, formatApprovalTime, fieldValue, jsonRequest, linkSubmission, loadCatalog, loadSubmissions, notifyReviewChanged, pdfUrl, request, verifySubmission,
+  koreaDate, receivedOn, submissionDates, uploadSubmission,
   type ApplicationType, type Fact, type FieldDefinitions, type MatchedPerson, type Rule, type RuleCatalog, type Submission, type SubmissionSummary } from './classifierApi'
 import useSubmissionDetail from './useSubmissionDetail'
 import VerificationResult from './VerificationResult'
@@ -9,7 +10,7 @@ import './PostponementModule.css'
 type ContextInput = { key: string; label: string; kind: 'boolean' | 'date' | 'number' | 'text' }
 const contextLabels: Record<string, string> = {
   training_start: '훈련 시작일', training_end: '훈련 종료일', applicant_birth_date: '본인 생년월일',
-  application_date: '신청일', assessment_date: '판단 기준일', rank_group: '계급 구분',
+  assessment_date: '판단 기준일', rank_group: '계급 구분',
   exam_lifetime_count: '시험 통산 연기 횟수(병무청 포함)', work_lifetime_count: '주요업무 통산 연기 횟수(병무청 포함)', agriculture_annual_count: '올해 농어업 연기 횟수',
 }
 function contextInputs(rules: Rule[]): ContextInput[] {
@@ -18,7 +19,7 @@ function contextInputs(rules: Rule[]): ContextInput[] {
     for (const field of rule.fields ?? []) {
       if (!field.startsWith('context.')) continue
       const key = field.slice(8)
-      if (['applicant_name', 'applicant_service_number'].includes(key)) continue
+      if (['applicant_name', 'applicant_service_number', 'application_date'].includes(key)) continue
       const kind = typeof rule.value === 'boolean' ? 'boolean' : rule.op === 'less_than' ? 'number' : /date|training_start|training_end/.test(key) ? 'date' : 'text'
       found.set(key, { key, kind, label: contextLabels[key] ?? rule.label })
     }
@@ -40,19 +41,20 @@ function SubmissionDetails({ item, rules, definitions, refresh }: { item: Submis
     finally { setBusy(false) }
   }
   const verify = async () => {
-    const facts = Object.fromEntries(Object.entries(context).filter(([, fact]) => fact.value !== null && fact.value !== ''))
+    const facts = Object.fromEntries(Object.entries(context).filter(([key, fact]) => key !== 'application_date' && fact.value !== null && fact.value !== ''))
     if (Object.values(facts).some(fact => !fact.source.trim())) throw new Error('입력한 확인 정보에는 근거 또는 확인 기록을 적어 주세요.')
     await verifySubmission(item, facts)
   }
   if (!analysisComplete(item)) return <section className="review-ai-detail">
     <div className="review-ai-heading"><h3>{submissionTitle(item)}</h3><span className={`review-ai-status ${item.analysis_state}`}>{analysisLabel(item)}</span></div>
+    <p className="review-ai-subtitle">{submissionDates(item)}</p>
     {item.status === 'approved' && <p className="review-ai-subtitle">승인 일시: {formatApprovalTime(item.approved_at ?? item.decided_at)} (한국시간)</p>}
     {(item.analysis_error || item.analysis_state === 'cancelled') && <p>{item.analysis_error ?? '분석을 취소했습니다.'}</p>}
     <div className="review-ai-pdf"><iframe title={`${item.filename} 원본 PDF`} src={pdfUrl(item.id)} /></div>
   </section>
   return <section className="review-ai-detail" aria-label="서류 분석 및 검증 결과">
     <div className="review-ai-heading"><h3>{submissionTitle(item)}</h3><span className="review-ai-status completed">분석 완료</span></div>
-    <p className="review-ai-subtitle">{item.applicant_name} · {item.military_number}</p>
+    <p className="review-ai-subtitle">{item.applicant_name} · {item.military_number}<br />{submissionDates(item)}</p>
     {item.status === 'approved' && <p className="review-ai-subtitle">승인 일시: {formatApprovalTime(item.approved_at ?? item.decided_at)} (한국시간)</p>}
     <div className="review-ai-pdf"><div className="review-ai-pdf-header"><strong>원본 PDF</strong><span>{item.filename}</span><a href={pdfUrl(item.id)} target="_blank" rel="noreferrer">새 탭에서 열기 ↗</a></div><iframe title={`${item.filename} 원본 PDF`} src={pdfUrl(item.id)} /></div>
     <dl className="review-ai-facts"><div><dt>성명</dt><dd>{fieldValue(item, 'subject_name')}</dd></div><div><dt>서류 종류</dt><dd>{fieldValue(item, 'document_title')}</dd></div><div><dt>발급일</dt><dd>{fieldValue(item, 'issued_on')}</dd></div><div><dt>신청 유형</dt><dd>{item.reason_category}</dd></div><div><dt>검증 결과</dt><dd>{item.verification?.result_label ?? '검증 전'}</dd></div><div><dt>문서 진위</dt><dd>별도 확인 필요</dd></div></dl>
@@ -84,6 +86,8 @@ async function loadPendingSubmissions(signal?: AbortSignal) {
 
 export default function PostponementModule({ initialSelectedId, active = true }: { initialSelectedId?: string | null; active?: boolean }) {
   const [file, setFile] = useState<File | null>(null)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const today = koreaDate()
   const [militaryNumber, setMilitaryNumber] = useState('')
   const [person, setPerson] = useState<MatchedPerson | null>(null)
   const [matching, setMatching] = useState(false)
@@ -155,9 +159,9 @@ export default function PostponementModule({ initialSelectedId, active = true }:
     setBusy(true); setError(''); setNotice('')
     let saved: Submission | null = null
     try {
-      const form = new FormData(); form.append('file', file); form.append('application_type', type)
-      if (person) { form.append('military_number', person.military_number); form.append('applicant_name', person.name) }
-      const uploaded = await request<Submission>(`${CLASSIFIER_BASE}/submissions`, { method: 'POST', body: form }); saved = uploaded
+      const uploaded = await uploadSubmission(file, type, receipt ?? today, person)
+      saved = uploaded
+      setReceipt(null)
       setSelectedId(uploaded.id); setItems(prev => [uploaded, ...prev]); setFile(null); if (fileInput.current) fileInput.current.value = ''
     } catch (e) { setError(`${saved ? '문서는 저장되었습니다. 목록에서 연결·검증을 다시 시도할 수 있습니다. ' : ''}${e instanceof Error ? e.message : '처리 실패'}`) }
     finally { setBusy(false); if (saved) { notifyReviewChanged(); try { await refresh() } catch { /* retain saved submission */ } } }
@@ -175,12 +179,15 @@ export default function PostponementModule({ initialSelectedId, active = true }:
         <input hidden ref={fileInput} disabled={busy} type="file" aria-label="제출 서류 선택" accept="application/pdf,.pdf" onChange={e => { const candidate = e.target.files?.[0] ?? null; const valid = !candidate || (candidate.name.toLowerCase().endsWith('.pdf') && candidate.size <= 20 * 1024 * 1024); setFile(valid ? candidate : null); setError(valid ? '' : '20MB 이하의 PDF를 선택하세요.'); if (!valid) e.target.value = '' }} />
       </div>
       <label>신청 유형<small>신청한 항목을 선택하세요.</small><select disabled={busy || loading} required value={type} onChange={e => setType(e.target.value)}><option value="">신청 유형 선택 ▼</option>{['statutory.', 'policy.', 'postponement.'].map((prefix, i) => <optgroup key={prefix} label={['법규보류', '방침보류', '연기'][i]}>{types.filter(t => t.id.startsWith(prefix)).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</optgroup>)}</select></label>
+      <label>신청 접수일<small>신청을 받은 날짜를 입력하세요.</small>
+        <input type="date" aria-label="신청 접수일" required max={today} value={receipt ?? today} disabled={busy} onChange={e => setReceipt(e.target.value)} />
+      </label>
       <div className={`review-ai-match ${person ? 'matched' : ''}`}>{matching ? '군번 조회 중…' : person ? `확인됨: ${person.name} · ${person.military_number} · ${person.branch}` : militaryNumber.trim() ? '등록된 군번을 확인하세요.' : 'PDF에서 추출한 성명과 정확히 일치하는 인원이 한 명이면 자동 연결합니다.'}</div>
       <div className="review-ai-form-actions"><span>{busy ? '문서를 업로드하고 있습니다.' : file?.name ?? 'PDF 파일을 선택하세요.'}</span><button disabled={busy || matching || !file || (!!militaryNumber.trim() && !person) || !type} type="submit">{busy ? '업로드 중…' : 'PDF 업로드 및 AI 분석'}</button></div>
     </form>
     {error && <p role="alert" className="review-ai-feedback error">{error}</p>}{notice && <p role="status" className="review-ai-feedback">{notice}</p>}
     <div className="review-ai-layout"><section className="review-ai-list"><header><h3>제출 목록</h3><span>분석중 {items.filter(i => ['queued', 'analyzing'].includes(i.analysis_state ?? '')).length}건</span></header><div className="review-ai-list-scroll">{loading ? <p className="review-ai-empty">불러오는 중…</p> : !items.length ? <p className="review-ai-empty">제출된 PDF가 없습니다.</p> : items.map(item => <div key={item.id} className={`review-ai-item ${item.id === selectedId ? 'selected' : ''}`}>
-      <button className="review-ai-select-document" type="button" onClick={() => setSelectedId(item.id)}><strong>{item.applicant_name || '성명 확인 중'}</strong><small>{item.filename}</small>{item.status === 'approved' && <small>승인: {formatApprovalTime(item.approved_at ?? item.decided_at)} (한국시간)</small>}</button>
+      <button className="review-ai-select-document" type="button" onClick={() => setSelectedId(item.id)}><strong>{item.applicant_name || '성명 확인 중'}</strong><small>{item.filename}</small><small>신청 접수일 {receivedOn(item) || '—'}</small>{item.status === 'approved' && <small>승인: {formatApprovalTime(item.approved_at ?? item.decided_at)} (한국시간)</small>}</button>
       <div className="review-ai-job-actions">{['queued', 'analyzing'].includes(item.analysis_state ?? '') && <button type="button" className="review-ai-cancel" onClick={() => void request<Submission>(`${CLASSIFIER_BASE}/submissions/${item.id}/cancel`, jsonRequest('POST', {})).then(() => refresh()).catch(e => setError(String(e)))}>취소</button>}
       {analysisComplete(item) && <button type="button" className="review-ai-secondary" onClick={() => void request(`${CLASSIFIER_BASE}/submissions/${item.id}/reanalyze`, jsonRequest('POST', {})).then(() => { notifyReviewChanged(); return refresh() }).catch(e => setError(String(e)))}>재검토</button>}
       {(item.analysis_state === 'failed' || (item.reanalysis && item.analysis_state === 'cancelled')) && <button type="button" onClick={() => void request(`${CLASSIFIER_BASE}/submissions/${item.id}/retry`, jsonRequest('POST', {})).then(() => refresh()).catch(e => setError(String(e)))}>다시 분석</button>}

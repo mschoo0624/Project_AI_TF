@@ -80,16 +80,76 @@ def validate_database(bind) -> None:
             raise RuntimeError('DB 무결성 검사에 실패했습니다. 빌드 파일을 확인하세요.')
 
 
-def seed_initial_examples(bind, *, classifier_data_dir: Path | None = None) -> dict:
-    from user.app.seeds.demo_postponement import seed_demo_applications
+def seed_debug_accounts(bind) -> None:
+    """Initialize an empty local debug account table without importing sessions."""
+    from user.app.database import DEFAULT_DB_PATH
+
+    if bind.url.get_backend_name() != 'sqlite' or not bind.url.database:
+        return
+    if Path(bind.url.database).resolve() != DEFAULT_DB_PATH:
+        return
+    source = DEFAULT_DB_PATH.with_name('project_ai_tf_demo.db')
+    if not source.is_file():
+        return
+
+    # Serialize the empty-table check with other workers and first-account setup.
+    with closing(bind.raw_connection()) as target:
+        target.execute('BEGIN IMMEDIATE')
+        if target.execute('SELECT 1 FROM app_user LIMIT 1').fetchone():
+            target.rollback()
+            return
+        with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as demo:
+            columns = 'username, password_hash, role, is_active, unit_code, position, service_number'
+            target.executemany(
+                f'INSERT INTO app_user ({columns}) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                demo.execute(f'SELECT {columns} FROM app_user ORDER BY id'),
+            )
+        target.commit()
+
+
+def seed_initial_examples(bind, *, classifier_data_dir: Path | None = None,
+                          db_profile: str | None = None) -> dict:
+    from user.app.database import DEFAULT_DB_PATH
     from user.app.seeds.demo_training_calendar import prepare_demo_training_calendar
 
     prepare_demo_training_calendar(bind)
+    # A packaged snapshot always has the name business.sqlite3, so only the
+    # builder can identify its profile. Direct startup uses the actual DB path.
+    if db_profile is None:
+        filename = bind.url.database
+        if (bind.url.get_backend_name() != 'sqlite' or not filename or filename == ':memory:'
+                or Path(filename).resolve() != DEFAULT_DB_PATH.with_name('project_ai_tf_demo.db')):
+            return {}
+    elif db_profile != 'demo':
+        return {}
+
+    from user.app.seeds.demo_postponement import seed_demo_applications
     return seed_demo_applications(bind, pdf_dir=classifier_data_dir)
 
 
+def _restore_missing_example_pdfs(bind, destination: Path) -> None:
+    """Recover only missing originals of previously seeded debug submissions."""
+    from user.app.seeds.demo_postponement import BACKEND, EXAMPLES, _ensure_pdf
+    from user.app.services.classifier_client import validate_submission_id
+
+    examples = {example.key: example for example in EXAMPLES}
+    with closing(bind.raw_connection()) as db:
+        rows = db.execute("""
+            SELECT id, json_extract(payload, '$.example_seed'), json_extract(payload, '$.extraction.document_id')
+            FROM submissions WHERE json_extract(payload, '$.example_seed') IS NOT NULL
+        """)
+        for submission_id, key, digest in rows:
+            if key not in examples:
+                continue
+            validate_submission_id(submission_id)
+            filename = f'{submission_id}.pdf'
+            if not (BACKEND / 'classifier_agent/data' / filename).is_file():
+                _ensure_pdf(destination / filename, examples[key].source_pdf, digest)
+
+
 def prepare_database(path: Path, *, repair_legacy_data: bool = False,
-                     seed_examples: bool = True, classifier_data_dir: Path | None = None) -> None:
+                     seed_examples: bool = True, classifier_data_dir: Path | None = None,
+                     db_profile: str | None = None) -> None:
     from user.app.database import init_db
 
     path = Path(path).resolve(strict=True)
@@ -97,7 +157,9 @@ def prepare_database(path: Path, *, repair_legacy_data: bool = False,
     try:
         init_db(bind=bind, repair_legacy_data=repair_legacy_data)
         if seed_examples:
-            seed_initial_examples(bind, classifier_data_dir=classifier_data_dir)
+            seed_initial_examples(bind, classifier_data_dir=classifier_data_dir, db_profile=db_profile)
+            if db_profile == 'debug' and classifier_data_dir is not None:
+                _restore_missing_example_pdfs(bind, classifier_data_dir)
         validate_database(bind)
     finally:
         bind.dispose()
@@ -118,11 +180,12 @@ def prepare_worklog_archive(path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db', required=True, type=Path)
+    parser.add_argument('--db-profile', choices=('debug', 'demo'))
     parser.add_argument('--worklog-template', required=True, type=Path)
     parser.add_argument('--classifier-data-dir', required=True, type=Path)
     parser.add_argument('--repair-legacy-data', choices=('0', '1'), default='0')
     args = parser.parse_args()
-    prepare_database(args.db, repair_legacy_data=args.repair_legacy_data == '1',
+    prepare_database(args.db, db_profile=args.db_profile, repair_legacy_data=args.repair_legacy_data == '1',
                      classifier_data_dir=args.classifier_data_dir)
     prepare_worklog_archive(args.worklog_template)
 

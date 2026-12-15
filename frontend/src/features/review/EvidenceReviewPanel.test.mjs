@@ -58,6 +58,7 @@ function harness(submission = source(), context = profile(), handleContext, extr
     react, './approvalScope': helpers, './ProvisionDialog': { default: () => null },
     './classifierApi': {
       API_BASE: '/api', CLASSIFIER_BASE: '/classifier-api', analysisComplete: item => item.analysis_state === 'completed',
+      submissionDates: item => item.received_on,
       loadCatalog: async () => ({}), fieldValue: () => '—', jsonRequest: (method, body) => ({ method, body: JSON.stringify(body) }),
       correctDecision: async (...args) => { corrections.push(args); return { ...submission, review_revision: submission.review_revision + 1 } },
       request: async (url, init = {}) => {
@@ -173,13 +174,13 @@ test('switching keyed document panels aborts the old request and initializes a s
   assert.equal(h.field('적용 종료일').props.value, '')
 })
 
-test('submission timestamps without PDF evidence do not create empty highlight buttons', async t => {
+test('application receipt dates without PDF evidence do not create empty highlight buttons', async t => {
   const context = profile(); context.period_suggestion.sources = [
-    { field: 'created_at', label: '문서 제출일 (한국시간)', evidence: [] },
+    { field: 'received_on', label: '신청 접수일', evidence: [] },
     { field: 'enrolled_on', label: '입학일', evidence: [{ page: 1, bbox: [10, 10, 20, 20] }] },
   ]
   const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
-  assert.equal(h.button('문서 제출일 (한국시간) 근거'), undefined)
+  assert.equal(h.button('신청 접수일 근거'), undefined)
   assert.ok(h.button('입학일 근거'))
 })
 
@@ -240,16 +241,18 @@ test('date tooltips retain initial evidence after manual editing and completed r
   assert.equal(h.field('대상 훈련').props.value, 7)
 })
 
-test('a system submission date has a readable date tooltip and never invents PDF highlights', async t => {
+test('the receipt date initializes the editable start date without a PDF highlight', async t => {
   const context = profile()
   context.period_suggestion.date_evidence = {
-    start_date: { value: '2026-03-02', basis: '시스템 문서 제출일 (한국시간)을 시작일로 사용', fields: ['created_at'], evidence: [] },
+    start_date: { value: '2026-03-02', basis: '신청 접수일을 시작일로 사용', fields: ['received_on'], evidence: [] },
     end_date: { value: null, basis: '문서에 종료일이 없어 직접 확인 필요', fields: [], evidence: [] },
   }
   context.period_suggestion.end_date = null
-  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  const h = harness(source({ received_on: '2026-03-02', created_at: '2026-03-10T08:00:00Z' }), context)
+  t.after(() => h.dispose()); await h.flush()
+  assert.equal(h.field('적용 시작일').props.value, '2026-03-02')
   h.dateLabel('적용 시작일').props.onMouseEnter()
-  assert.ok(label(h.tooltip('적용 시작일')).includes('시스템 문서 제출일 (한국시간)'))
+  assert.ok(label(h.tooltip('적용 시작일')).includes('신청 접수일을 시작일로 사용'))
   assert.deepEqual(h.highlights.at(-1), [])
   h.dateLabel('적용 종료일').props.onMouseEnter()
   assert.ok(label(h.tooltip('적용 종료일')).includes('최초 추천 종료일: 확인 필요'))

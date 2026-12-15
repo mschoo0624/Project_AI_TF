@@ -61,7 +61,7 @@ function harness(file, dependencies = {}) {
   } }).default
   return props => { cursor = 0; return Component(props) }
 }
-const classifier = { analysisComplete: item => item.analysis_state === 'completed', formatApprovalTime: value => value ?? '기록 없음' }
+const classifier = { analysisComplete: item => item.analysis_state === 'completed', formatApprovalTime: value => value ?? '기록 없음', submissionDates: item => item.received_on }
 
 test('completed editing keeps the opened revision during polling; cancel shows the latest result without saving', () => {
   function Editor() {}
