@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "project_ai_tf.db"
+DEFAULT_UNIT_NAME = "온빛누리동대"
 DB_PATH = Path(os.getenv("DB_PATH", str(DEFAULT_DB_PATH)))
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH}")
 
@@ -203,6 +204,7 @@ def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> N
         ensure_person_detail_columns(connection)
         ensure_formation_category_columns(connection)
         ensure_training_complaint_columns(connection)
+        _rename_default_unit(connection)
         if repair_legacy_data:
             from user.app.services.prosecution_defaults import seed_unit_settings
             seed_unit_settings(connection)
@@ -438,6 +440,23 @@ def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> N
     prepare_shared_tables(bind)
 
 
+def _rename_default_unit(connection: Connection) -> None:
+    """Keep the existing hierarchy and the exact unit names used by assignment in sync."""
+    old_name = "삼각동대"
+    renamed = connection.execute(text("""
+        UPDATE organization_node SET name = :new
+        WHERE kind = 'root' AND name = :old
+    """), {"old": old_name, "new": DEFAULT_UNIT_NAME})
+    if not renamed.rowcount:
+        return
+
+    connection.execute(text("UPDATE person SET unit = :new WHERE unit = :old"),
+                       {"old": old_name, "new": DEFAULT_UNIT_NAME})
+    for suffix in ("", " 및 관할 작계지역"):
+        connection.execute(text("UPDATE training_schedule SET location = :new WHERE location = :old"),
+                           {"old": old_name + suffix, "new": DEFAULT_UNIT_NAME + suffix})
+
+
 def _repair_legacy_assignments(connection: Connection) -> None:
     """Normalize mixed starter squads only before an editable hierarchy exists."""
     mixed_squad_count = connection.execute(
@@ -527,8 +546,8 @@ def _ensure_squad_based_hierarchy(connection) -> None:
     if not roots:
         root_id = connection.execute(text("""
             INSERT INTO organization_node (parent_id, kind, name, squad_id, planned_strength)
-            VALUES (NULL, 'root', '삼각동대', NULL, NULL) RETURNING id
-        """)).scalar_one()
+            VALUES (NULL, 'root', :name, NULL, NULL) RETURNING id
+        """), {"name": DEFAULT_UNIT_NAME}).scalar_one()
     else:
         root_id = roots[0]['id']
 
@@ -596,8 +615,8 @@ def _ensure_squad_based_hierarchy(connection) -> None:
                           or (len(roots) == 1 and roots[0]['name'] == '편제')):
         if len(roots) == 1 and roots[0]['name'] == '편제':
             connection.execute(text("""
-                UPDATE organization_node SET name = '삼각동대' WHERE id = :rid
-            """), {'rid': root_id})
+                UPDATE organization_node SET name = :name WHERE id = :rid
+            """), {'rid': root_id, 'name': DEFAULT_UNIT_NAME})
         for platoon_number in range(1, 4):
             platoon_id = connection.execute(text("""
                 INSERT INTO organization_node (parent_id, kind, name, squad_id, planned_strength)

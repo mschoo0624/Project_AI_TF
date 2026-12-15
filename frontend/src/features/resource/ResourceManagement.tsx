@@ -9,8 +9,6 @@ import TravelManagementPage from './TravelManagementPage'
 import { resourceTabs } from './resourceTabs'
 import type { ResourceTabId } from './resourceTabs'
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
-
 type RosterSubTabId = 'people' | 'transfers'
 
 export type CopilotView = {
@@ -54,18 +52,6 @@ export default function ResourceManagement(
     window.addEventListener('review-data-changed', refresh)
     return () => window.removeEventListener('review-data-changed', refresh)
   }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch(`${API_BASE}/transfers`, { signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw new Error('전입자 수를 불러오지 못했습니다.')
-        return response.json() as Promise<unknown[]>
-      })
-      .then(transfers => { if (!controller.signal.aborted) setPendingTransfers(transfers.length) })
-      .catch(() => { if (!controller.signal.aborted) setPendingTransfers(0) })
-    return () => controller.abort()
-  }, [revision])
 
   return <section className={`rm-shell${activeTab === 'organization' ? ' rm-shell--organization' : ''}`} aria-label="자원관리">
     <nav className="rm-top-tabs" aria-label="자원관리 하위 메뉴">

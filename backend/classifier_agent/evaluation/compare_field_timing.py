@@ -17,7 +17,7 @@ from backend.classifier_agent import extraction as ex
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--batch-only', action='store_true')
-    parser.add_argument('--pdf', default='frontend/public/pdfs/홍길동.pdf')
+    parser.add_argument('--pdf', default='frontend/public/pdfs/보류연기자예시/홍길동.pdf')
     parser.add_argument('--application-type', default='postponement.illness')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[3]

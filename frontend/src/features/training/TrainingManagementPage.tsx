@@ -175,18 +175,23 @@ async function loadPendingAssignmentCandidates(
   schedules: Schedule[],
   signal: AbortSignal,
 ): Promise<Map<number, string[]>> {
-  const entries = await Promise.all(schedules.map(async schedule => {
-    const response = await authenticatedFetch(
-      `${API}/reservists/training-schedules/${schedule.id}/assignment-candidates`,
-      { signal },
-    )
-    if (!response.ok) {
-      throw new Error(await apiError(response, '훈련부과 대기 인원을 불러오지 못했습니다.'))
-    }
-    const candidates = await response.json() as { military_numbers: string[] }
-    return [schedule.id, candidates.military_numbers] as const
-  }))
-  return new Map(entries)
+  const entries = new Map<number, string[]>()
+  // 호출부에서 걸러 낸 일정 사본만 소비한다. 다른 화면의 DB 조회가 밀리지 않도록 세 건씩 처리한다.
+  while (schedules.length) {
+    signal.throwIfAborted()
+    await Promise.all(schedules.splice(0, 3).map(async schedule => {
+      const response = await authenticatedFetch(
+        `${API}/reservists/training-schedules/${schedule.id}/assignment-candidates`,
+        { signal },
+      )
+      if (!response.ok) {
+        throw new Error(await apiError(response, '훈련부과 대기 인원을 불러오지 못했습니다.'))
+      }
+      const candidates = await response.json() as { military_numbers: string[] }
+      entries.set(schedule.id, candidates.military_numbers)
+    }))
+  }
+  return entries
 }
 
 export default function TrainingManagementPage({
@@ -530,7 +535,7 @@ function ScheduleWorkspace({ schedules, canWrite, onCreated, onOpenAssignment, f
           onAddDate={canWrite ? date => setForm({ schedule: null, date }) : undefined}
           legend={[{ label: '예정', color: '#2670ed' }, { label: '완료', color: '#2f9e63' }, { label: '취소', color: '#9aa3b2' }]} />
         <MonthList title={`${shownMonth === thisMonth ? '이번 달' : `${cursor.getMonth() + 1}월`} 훈련 목록`} items={listItems}
-          empty="등록된 훈련이 없습니다." note="훈련 일정은 부대 일정과 홈에도 표시됩니다." />
+          empty="등록된 훈련이 없습니다." note="훈련 일정은 부대 일정과 홈 화면에도 표시됩니다." />
       </div>
       : <section className="training-section training-list-section">{schedules.length === 0
         ? <p className="training-note">등록된 일정이 없습니다.</p>

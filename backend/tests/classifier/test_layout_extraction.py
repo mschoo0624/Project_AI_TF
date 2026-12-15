@@ -7,7 +7,7 @@ from backend.classifier_agent.pdf_extract import extract_pdf
 
 
 def test_review_only_fields_are_read_from_layout_not_sent_to_model():
-    path = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/홍길동.pdf'
+    path = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/보류연기자예시/홍길동.pdf'
     requested = set()
     def client(messages):
         fields = json.loads(messages[-1]['content'])['requested_fields']
@@ -57,7 +57,7 @@ def test_cancellation_stops_followup_model_calls():
         calls.append(messages)
         stopped = True
         return '{}'
-    path = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/홍길동.pdf'
+    path = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/보류연기자예시/홍길동.pdf'
     with pytest.raises(CancelledError):
         ex.extract_application(path, 'postponement.illness', client=client, cancelled=lambda: stopped)
     assert len(calls) == 1
@@ -66,7 +66,7 @@ def test_cancellation_stops_followup_model_calls():
 def test_medical_pdf_period_uses_split_date_cells_and_ignores_blank_hospital_dates():
     from backend.classifier_agent.periods import suggest_period
 
-    path = Path(__file__).resolve().parents[3] / 'frontend/public/pdfs/홍길동.pdf'
+    path = Path(__file__).resolve().parents[3] / 'frontend/public/pdfs/보류연기자예시/홍길동.pdf'
 
     def client(messages):
         payload = json.loads(messages[-1]['content'])
@@ -174,7 +174,7 @@ def test_retry_only_failed_fields(tmp_path, monkeypatch):
 
 
 def test_real_forms_layout_preserves_cells_and_separates_watermark():
-    root = Path(__file__).resolve().parents[3]/'frontend/public/pdfs'
+    root = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/보류연기자예시'
     medical = extract_pdf(root/'홍길동.pdf')['pages'][0]
     opinion = next(s for s in medical['sources'] if '약 8주' in s['text'])
     assert '치료에 대한 소견' not in opinion['text']
@@ -188,7 +188,7 @@ def test_real_forms_layout_preserves_cells_and_separates_watermark():
 
 
 def test_compact_full_page_has_no_missing_sources():
-    root = Path(__file__).resolve().parents[3]/'frontend/public/pdfs'
+    root = Path(__file__).resolve().parents[3]/'frontend/public/pdfs/보류연기자예시'
     for name, kind in [('홍길동.pdf','postponement.illness'), ('홍진호.pdf','postponement.exam')]:
         requests = []
         def client(messages):

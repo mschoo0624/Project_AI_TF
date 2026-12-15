@@ -80,16 +80,24 @@ def propose_postponement_decision(db: Session, args: DecideArgs) -> ToolResult:
 		# 사람을 가리키지 않고 한꺼번에 승인할 때는 서류 근거가 충족된 것만 올린다.
 		ready = [item for item in candidates if item[1] == "근거 충족"]
 		if len(ready) < len(candidates):
-			notes.append(f"서류 근거가 충족되지 않은 {len(candidates) - len(ready)}건은 제외했어요. 사람을 지정하면 하나씩 승인할 수 있어요.")
+			notes.append(f"서류 근거가 충족되지 않은 {len(candidates) - len(ready)}건은 제외했어요.")
 		candidates = ready
-		empty = "서류 근거가 충족된 결재 대기 신청이 없어요. 사람을 지정해서 승인할 수 있어요."
+		empty = "서류 근거가 충족된 결재 대기 신청이 없어요."
 	if not candidates:
 		return ToolResult(empty)
 	if args.action == "reject" and not targeted and args.kind is None:
 		return ToolResult("반려는 한꺼번에 하지 않아요. 사람(이름·군번)이나 종류(보류·연기)를 함께 말씀해 주세요. 예: \"정태윤 연기 반려해줘\"")
 
+	# 채팅 카드는 신청 ID만 전달하므로 문서 검토 버전이나 승인 기간을 대신 확정할 수 없다.
 	decisions = [PlannedDecision(id=row.id, person_id=row.person_id, name=_who(people.get(row.person_id), row.person_id),
-		label=f"{TYPE_NAMES.get(row.type, row.type)} · {(row.reason or '사유 없음').strip()[:20]} · {state}") for row, state in candidates]
+		label=f"{TYPE_NAMES.get(row.type, row.type)} · {(row.reason or '사유 없음').strip()[:20]} · {state}")
+		for row, state in candidates if args.action != "approve" or (
+			not row.classifier_submission_id and row.start_date and row.end_date and row.start_date <= row.end_date)]
+	if len(decisions) < len(candidates):
+		notes.append(f"추가 확인이 필요한 {len(candidates) - len(decisions)}건은 제외했어요. 승인 적용 시작일과 종료일을 확인하고, "
+			"제출 서류가 연결된 신청은 검토함에서 승인해 주세요.")
+		if not decisions:
+			return ToolResult("\n".join(notes))
 	title = f"보류·연기 신청 {_decision_marks(args.action, len(decisions))}"
 	preview = "\n".join(f"· {item.name}({item.person_id}) {item.label}" for item in decisions[:SHOWN])
 	more = f"\n외 {len(decisions) - SHOWN}건" if len(decisions) > SHOWN else ""
@@ -114,7 +122,7 @@ def propose_transfer_decision(db: Session, args: DecideTransferArgs) -> ToolResu
 	decisions = [PlannedDecision(id=row.id, person_id=row.military_number, name=str(row.person_details.get("name") or row.military_number),
 		label=f"{row.person_details.get('branch', '')} {row.person_details.get('rank', '')}".strip() or "전입 신청") for row in rows]
 	title = f"전입 신청 {len(decisions)}건 {verb}"
-	notes = ["확정하면 인원으로 등록되고 가장 알맞은 분대에 자동 편성돼요."] if args.action == "approve" else []
+	notes = ["확정하면 접수된 소속으로 등록하고, 배정 가능한 분대가 있으면 1순위 분대에 편성해요."] if args.action == "approve" else []
 	preview = "\n".join(f"· {item.name}({item.person_id}) {item.label}" for item in decisions[:SHOWN])
 	more = f"\n외 {len(decisions) - SHOWN}건" if len(decisions) > SHOWN else ""
 	return ToolResult(
@@ -131,21 +139,25 @@ def apply_decisions(db: Session, kind: str, decision: str, ids: list[int], actor
 	done, failed = 0, []
 	for item_id in dict.fromkeys(ids):
 		try:
-			if kind == "decide_postponement":
-				handler = {"approve": postponement_api.approve_postponement, "reject": postponement_api.reject_postponement}.get(decision)
-				if decision == "revoke":
-					postponement_api.revoke_postponement(item_id, db, actor)
-				elif handler is not None:
-					handler(item_id, None, db, actor)
-				else:
-					raise ValueError("알 수 없는 처리입니다.")
+			if kind == "decide_postponement" and decision == "approve":
+				postponement_api.approve_postponement(item_id, payload=None, db=db, actor=actor)
+			elif kind == "decide_postponement" and decision == "reject":
+				postponement_api.reject_postponement(item_id, payload=None, db=db, actor=actor)
+			elif kind == "decide_postponement" and decision == "revoke":
+				postponement_api.revoke_postponement(item_id, db=db, actor=actor)
+			elif kind == "decide_transfer" and decision == "approve":
+				transfer_api.confirm_transfer_intake(item_id, payload=None, db=db, actor=actor)
+			elif kind == "decide_transfer" and decision == "reject":
+				transfer_api.reject_transfer_intake(item_id, db=db, actor=actor)
 			else:
-				handler = transfer_api.confirm_transfer_intake if decision == "approve" else transfer_api.reject_transfer_intake
-				handler(item_id, db, actor)
+				raise ValueError("알 수 없는 처리입니다.")
 			done += 1
 		except HTTPException as error:
 			db.rollback()
-			failed.append(f"{item_id}번: {error.detail}")
+			if isinstance(error.detail, dict) and error.detail.get("code") == "review_warning_unacknowledged":
+				failed.append(f"{item_id}번: 전입 화면에서 고발 검토 경고를 확인한 뒤 등록해 주세요.")
+			else:
+				failed.append(f"{item_id}번: {error.detail}")
 	name = "전입 " if kind == "decide_transfer" else "보류·연기 "
 	verb = {"approve": "승인" if kind == "decide_postponement" else "확정", "reject": "반려", "revoke": "승인 취소"}[decision]
 	if not done:
@@ -174,7 +186,7 @@ def list_pending_transfers(db: Session, args: PendingTransfersArgs) -> ToolResul
 	if len(rows) > 1:
 		steps.append(Suggestion(label=f"{len(rows)}건 모두 확정", prompt="전입 신청 모두 확정해줘"))
 	return ToolResult(f"전입 확인 대기 신청은 {len(rows)}건이에요.\n" + "\n".join(lines) + more
-		+ "\n확정하면 인원으로 등록되고 분대에 자동 편성돼요. 아래 버튼을 누르면 제안 카드가 나와요.",
+		+ "\n확정하면 인원으로 등록하고 배정 가능한 분대가 있으면 자동 편성해요. 아래 버튼을 누르면 제안 카드가 나와요.",
 		# 다른 목록 답변처럼 오른쪽 화면도 같이 연다: 편성인원목록의 전입 탭에서 이 신청들을 강조한다.
 		[UiAction(type="navigate", tab="roster", subtab="transfers"),
 		 UiAction(type="highlight", tab="roster", subtab="transfers", ids=[row.military_number for row in rows])],

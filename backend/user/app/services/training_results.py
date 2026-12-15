@@ -520,26 +520,32 @@ def _schedule_person_training_round(
         ))
         if saved_round is not None:
             saved_round = max(1, min(3, saved_round))
+            if saved_round == 3:
+                return saved_round
 
     year_records = db.scalars(select(Education).where(
         Education.person_id == person.military_number,
         Education.education_year == schedule.service_year,
     )).all()
-    progress = all_training_progress(db, person)
-    year_progress = (
-        progress[schedule.service_year]
-        if schedule.service_year < len(progress)
-        else None
-    )
-    required_hours = training_record_required_hours(
-        schedule.training_type,
-        schedule.service_year,
-        mobilization_status_for_year(db, person, schedule.service_year),
-        person.branch,
-        person.rank,
-        person.position,
-        bool(year_progress and year_progress.get("officer_type_ii_makeup")),
-    )
+    if not year_records:
+        return saved_round or 1
+    # Only an early dismissal can advance a round based on completed hours.
+    required_hours = None
+    if EARLY_DISMISSAL_ADVANCES_ROUND and any(
+        record.attendance_status == "조기퇴소" and record.training_hours > 0
+        for record in year_records
+    ):
+        progress = all_training_progress(db, person)
+        year_progress = progress[schedule.service_year] if schedule.service_year < len(progress) else None
+        required_hours = training_record_required_hours(
+            schedule.training_type,
+            schedule.service_year,
+            mobilization_status_for_year(db, person, schedule.service_year),
+            person.branch,
+            person.rank,
+            person.position,
+            bool(year_progress and year_progress.get("officer_type_ii_makeup")),
+        )
     approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
     current_round = 1
     for record in year_records:
@@ -635,7 +641,7 @@ def _small_remainder_review_case(
 
 def _schedule_roster_person_error(
     db: Session, schedule: TrainingSchedule, person: Person,
-    training_round: int | None = None,
+    expected_round: int | None = None,
     actor_role: str = "scheduler",
 ) -> str | None:
     if person.service_year is not None and schedule.service_year > person.service_year:
@@ -646,16 +652,16 @@ def _schedule_roster_person_error(
     ).limit(1)) is not None:
         return "Person is already on this roster"
 
-    year_records = db.scalars(select(Education).where(
-        Education.person_id == person.military_number,
-        Education.education_year == schedule.service_year,
-    )).all()
     progress = all_training_progress(db, person)
     if schedule.service_year >= len(progress):
         return "Service year has no training plan"
     year_progress = progress[schedule.service_year]
     if int(year_progress["required_hours"]) <= 0:
         return "Service year has no training requirement"
+    year_records = db.scalars(select(Education).where(
+        Education.person_id == person.military_number,
+        Education.education_year == schedule.service_year,
+    )).all()
     required_hours = training_record_required_hours(
         schedule.training_type,
         schedule.service_year,
@@ -665,14 +671,12 @@ def _schedule_roster_person_error(
         person.position,
         bool(year_progress.get("officer_type_ii_makeup")),
     )
-    approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
-    expected_round = _schedule_person_training_round(
-        db, schedule, person
-    )
-    assigned_round = training_round if training_round is not None else schedule.training_round
+    assigned_round = schedule.training_round
     if _normalized_training_type(schedule.training_type) not in TYPE_I_TRAINING_NAMES:
+        if expected_round is None:
+            expected_round = _schedule_person_training_round(db, schedule, person)
         if assigned_round != expected_round:
-            if assigned_round < expected_round:
+            if assigned_round < expected_round and required_hours is not None:
                 prior_attempt = next((
                     record for record in year_records
                     if "".join(record.training_type.split()) in TYPE_II_TRAINING_NAMES
@@ -690,7 +694,7 @@ def _schedule_roster_person_error(
             and record.training_round == assigned_round - 1
         ), None)
         review_case = (
-            _small_remainder_review_case(db, person, previous_round_record)
+            _small_remainder_review_case(db, person, previous_round_record, progress=progress)
             if previous_round_record is not None
             else None
         )
@@ -715,7 +719,10 @@ def _schedule_roster_person_error(
         "scheduled",
         0,
         required_hours,
-        approved_deferral_record_ids=approved_excusal_ids,
+        approved_deferral_record_ids=(
+            _approved_excusal_record_ids(db, person.military_number, sequence_records)
+            if sequence_records else None
+        ),
     )
 
 
@@ -751,7 +758,7 @@ def assign_schedule_roster(
             continue
         training_round = schedule.training_round
         eligibility_error = _schedule_roster_person_error(
-            db, schedule, person, training_round, actor.role
+            db, schedule, person, actor_role=actor.role
         )
         if eligibility_error:
             errors.append({"person_id": person_id, "error": eligibility_error})
@@ -882,7 +889,6 @@ def schedule_assignment_targets(
         ):
             continue
         training_round = _schedule_person_training_round(db, schedule, person)
-        scheduled_round = schedule.training_round
         if schedule.status != "scheduled":
             error = "Schedule is not open for roster assignment"
         elif schedule.demo_early_save_enabled or schedule.demo_early_save_used:
@@ -891,7 +897,7 @@ def schedule_assignment_targets(
             error = "Schedule has no sessions"
         else:
             error = _schedule_roster_person_error(
-                db, schedule, person, scheduled_round, actor_role
+                db, schedule, person, expected_round=training_round, actor_role=actor_role
             )
         targets.append({
             "military_number": person.military_number,
@@ -998,7 +1004,7 @@ def schedule_eligible_people(
         }
         if not training_plan_has_type(
             schedule.training_type, schedule.service_year,
-            mobilization_status_for_year(db, person, schedule.service_year),
+            mobilization_status_for_year(db, person, schedule.service_year, inputs=inputs[person.military_number]),
             person.branch, person.rank, person.position,
         ):
             excluded.append({**row, "reason": f"훈련 유형 불일치 ({info['training_type']})"})
@@ -1016,7 +1022,7 @@ def schedule_eligible_people(
             reason = conflicts[person.military_number]
         else:
             reason = schedule_error or _schedule_roster_person_error(
-                db, schedule, person, schedule.training_round, actor_role,
+                db, schedule, person, actor_role=actor_role,
             )
         if reason:
             excluded.append({**row, "reason": reason})

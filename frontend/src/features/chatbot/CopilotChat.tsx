@@ -634,7 +634,7 @@ export default function CopilotChat({ onAction, onDataChanged, variant = 'panel'
     setDraft('')
     setBusy(true)
     try {
-      const response = await fetch(`${API_BASE}/copilot/chat`, {
+      const response = await authenticatedFetch(`${API_BASE}/copilot/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: question, context: lastList.current, client_id: clientId(), conversation_id: conversationId }),
@@ -672,7 +672,7 @@ export default function CopilotChat({ onAction, onDataChanged, variant = 'panel'
   const downloadFile = async (id: number, file: Download) => {
     updateAssistant(id, { error: undefined })
     try {
-      const response = await fetch(`${API_BASE}${file.url}`)
+      const response = await authenticatedFetch(`${API_BASE}${file.url}`)
       if (!response.ok) throw new Error(await errorDetail(response))
       const href = URL.createObjectURL(await response.blob())
       const link = document.createElement('a')

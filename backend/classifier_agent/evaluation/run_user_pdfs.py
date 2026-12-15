@@ -36,7 +36,7 @@ def main():
     results = []
     for case, filename, kind in cases:
         start = time.monotonic()
-        path = root / 'frontend/public/pdfs' / filename
+        path = root / 'frontend/public/pdfs/보류연기자예시' / filename
         print(case + ': reading PDF', flush=True)
         pdf = extract_pdf(path)
         save(case + '.pdf.json', pdf)

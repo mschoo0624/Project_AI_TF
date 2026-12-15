@@ -201,7 +201,6 @@ def operational_statuses(
             groups.setdefault(member.squad_id, set()).add(
                 formation_group(member, member_categories[member.military_number]))
         squad_categories = dict(db.execute(select(Squad.id, Squad.category).where(Squad.id.in_(squad_ids))).all())
-    categories = person_categories(db, [person for person in people if person.squad_id is not None])
     result: dict[str, list[OperationalStatus]] = {}
     for person in people:
         source = inputs[person.military_number]
@@ -213,8 +212,8 @@ def operational_statuses(
         if person.military_number in review_people:
             labels.append("고발대상자")
         if person.squad_id is not None:
-            invalid_group = len(groups.get(person.squad_id, set())) > 1
-            category_mismatch = categories.get(person.military_number) != squad_categories.get(person.squad_id)
+            invalid_group = len(groups.get(person.squad_id, ())) > 1
+            category_mismatch = member_categories.get(person.military_number) != squad_categories.get(person.squad_id)
             labels.append("편성 확인 필요" if state.assignment_blocker or invalid_group or category_mismatch
                           else "편성 완료")
         elif state.assignment_blocker is None:

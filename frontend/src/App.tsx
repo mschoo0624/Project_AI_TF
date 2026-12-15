@@ -7,10 +7,11 @@ import 'react-grid-layout/css/styles.css'
 import './features/dashboard/dashboard.css'
 import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SHORTCUT_SIDE_COLUMNS, SIZE_OPTIONS, currentSizeKey, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
 import type { SizeKey, WidgetId } from './features/dashboard/dashboardLayout'
+import DailyPanel from './features/dashboard/DailyPanel'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
 import { useTodos } from './features/dashboard/useTodos'
-import { startTodoPolling, taskCount, useTodo } from './features/chatbot/todoStore'
+import { refreshTodo, taskCount, useTodo } from './features/chatbot/todoStore'
 import type { Todo } from './features/dashboard/todoStore'
 import { scheduleColorOrder, scheduleColors } from './features/dashboard/scheduleColors'
 import { unitName } from './features/mypage/orgData'
@@ -57,7 +58,7 @@ import { trainingTabs } from './features/training/trainingtabs'
 import type { TrainingTabId } from './features/training/trainingtabs'
 import PersonQuickSearch from './features/quicksearch/PersonQuickSearch'
 import TrainingAuthControl, { TrainingLoginPage } from './features/auth/TrainingAuthControl'
-import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, touchActivity, apiBase, authenticatedFetch, clearAuth, readAuth } from './features/auth/auth'
+import { AUTO_LOGOUT_ENABLED, AUTO_LOGOUT_MS, touchActivity, apiBase, authenticatedFetch, clearAuth, formatLastLogin, readAuth, storeAuth, type AuthUser } from './features/auth/auth'
 
 
 const featurePages = [
@@ -236,12 +237,12 @@ function UserCard({ onNavigate, onCustomize, editing = false }: { onNavigate: (p
     <dl className="home-user-info">
       <div><dt>군번</dt><dd>{user?.service_number || '-'}</dd></div>
       <div><dt>소속</dt><dd title={unit}>{unit}</dd></div>
-      <div><dt>최근 접속</dt><dd>-</dd></div>
+      <div><dt>최근 접속</dt><dd>{formatLastLogin(user)}</dd></div>
       <div><dt>자동 로그아웃</dt><dd>{autoLogoutText}</dd></div>
     </dl>
     <div className="home-user-actions">
       <button type="button" onClick={() => onNavigate('mypage')}>마이페이지</button>
-      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '홈 편집'}</button>
+      <button type="button" onClick={onCustomize} disabled={!onCustomize} aria-pressed={editing}>{editing ? '편집 완료' : '사용자 구성'}</button>
       <button type="button" className="is-logout" onClick={() => void requestLogout()}>로그아웃</button>
     </div>
   </section>
@@ -354,8 +355,8 @@ function App() {
     <div className="system-body">
       <aside className={`sidebar${activePage === 'onnuri' ? ' chat-launcher-away' : ''}`} aria-label="주 메뉴">
         <SidebarClock />
-        <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈으로 이동" title="홈으로 이동">
-          <Icon name="dashboard" size={20} />홈
+        <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈 화면으로 이동" title="홈 화면으로 이동">
+          <Icon name="dashboard" size={20} />홈 화면
         </button>
         {featurePages.map(page => {
           const hasSubmenus = page.id === 'reserve' || page.id === 'resource' || page.id === 'worklog' || page.id === 'training'
@@ -396,7 +397,7 @@ function App() {
       <main className="workspace">
         <div className={`workspace-content${activePage === 'onnuri' ? ' is-onnuri' : ''}`}>
           {activePage === 'home'
-            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} onOpenChat={() => { setMessengerOpen(false); setChatOpen(true) }} />
+            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} dataRevision={dataRevision} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} onOpenChat={() => { setMessengerOpen(false); setChatOpen(true) }} />
             : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={setResourceLanding}
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
@@ -461,7 +462,8 @@ function MiniCalendar({ schedules, unitSchedules, trainingEvents, todos, onPickD
   </section>
 }
 
-function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOpenChat, startEditing }: {
+function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOpenChat, startEditing, dataRevision }: {
+  dataRevision: number
   onOpenTraining: (scheduleId: number) => void
   startEditing: boolean
   onNavigate: (page: HomeDestination) => void
@@ -470,20 +472,21 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   onOpenChat: () => void
 }) {
   const { items: briefingItems, loaded: briefingLoaded, error: briefingError } = useTodo()
-  useEffect(() => startTodoPolling(), [])
+  useEffect(() => { void refreshTodo() }, [])
   const [summary, setSummary] = useState<(Record<typeof demoDashboard.metrics[number]['key'], number> & { composition: Composition }) | null>(null)
   const [summaryError, setSummaryError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
     const refresh = async () => {
       try {
-        const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? '/api'}/dashboard/summary`, { signal: controller.signal, cache: 'no-store' })
+        const response = await authenticatedFetch(`${apiBase()}/dashboard/summary`, { signal: controller.signal, cache: 'no-store' })
         if (!response.ok) throw new Error('인원 현황을 불러오지 못했습니다.')
         const payload = await response.json()
         if (!isComposition(payload.composition) || !demoDashboard.metrics.every(metric => Number.isInteger(payload[metric.key]) && payload[metric.key] >= 0)) {
           throw new Error('인원 현황 응답을 확인해 주세요. 백엔드 재시작이 필요할 수 있습니다.')
         }
-        if (!controller.signal.aborted) setSummary(payload)
+        if (controller.signal.aborted) return
+        setSummary(payload)
         setSummaryError('')
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -494,7 +497,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     }
     void Promise.resolve().then(() => { if (!controller.signal.aborted) return refresh() })
     return () => controller.abort()
-  }, [])
+  }, [dataRevision])
   const [schedules, setSchedules] = useSchedules(readAuth()?.user.username ?? 'guest')
   const [todos, setTodos] = useTodos(readAuth()?.user.username ?? 'guest')
   const { unitCode: viewedUnit } = useViewedUnit()
@@ -780,7 +783,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
         {!showScheduleInfo && editingSchedule === null && schedules.length === 0 && <p className="home-schedule-add-hint">+ 버튼으로 일정을 추가하세요.</p>}
       </section>
     </>,
-    today: <DailyPanel />,
+    today: <DailyPanel dataRevision={dataRevision} />,
     work: <>
       <section className="home-panel is-notify is-work" aria-label="내 할 일">
         <span className="home-panel-chip"><Icon name="check" size={14} />내 할 일 {todos.filter(item => !item.done).length}건</span>
@@ -851,10 +854,10 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     </>,
   }
 
-  return <section className="home-dashboard" aria-label="홈">
+  return <section className="home-dashboard" aria-label="홈 화면">
     {editing && <div className="dash-toolbar">
       <div className="dash-toolbar-head">
-        <strong>홈 편집</strong>
+        <strong>홈 화면 편집</strong>
         <span>위젯을 끌어서 옮기고, 표시 여부와 크기를 고르세요. 변경은 자동 저장됩니다.</span>
         <div className="dash-toolbar-buttons">
           <button type="button" onClick={reset}>기본값으로 되돌리기</button>
@@ -1127,10 +1130,11 @@ function AuthGate() {
     authenticatedFetch(`${apiBase()}/auth/me`)
       .then(async res => {
         if (!res.ok) throw new Error('서버에 연결할 수 없습니다.')
-        const me = await res.json() as { username: string }
-        if (cancelled) return
+        const me = await res.json() as AuthUser
+        if (cancelled || readAuth()?.token !== token) return
         // 개발 모드에선 만료 토큰도 200 + 'unauthenticated'로 와서 직접 걸러줌
         if (me.username === 'unauthenticated') clearAuth()
+        else storeAuth({ token, user: me })
         setSession({ token, retry, error: '' })
       })
       .catch(e => { if (!cancelled) setSession({ token, retry, error: e instanceof Error ? e.message : '세션 확인에 실패했습니다.' }) })
@@ -1144,46 +1148,3 @@ function AuthGate() {
 }
 
 export default AuthGate
-
-const dailyLabels = { departure: '출국자', arrival: '귀국자', transfer_in: '전입자', transfer_out: '전출자' }
-type DailyPayload = { date: string; counts: Record<'hold' | 'delay', number> }
-
-function koreaDate(offset = 0) {
-  const date = new Date(Date.now() + 9 * 3600000)
-  date.setUTCDate(date.getUTCDate() + offset)
-  return date.toISOString().slice(0, 10)
-}
-
-function DailyPanel() {
-  const [offset, setOffset] = useState(0)
-  const [data, setData] = useState<(DailyPayload & { offset: number }) | null>(null)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    const controller = new AbortController()
-    const refresh = async () => {
-      try {
-        const response = await fetch(`${import.meta.env.VITE_API_BASE_URL ?? '/api'}/dashboard/daily?day=${koreaDate(offset)}`, { signal: controller.signal, cache: 'no-store' })
-        if (!response.ok) throw new Error('당일 현황을 불러오지 못했습니다.')
-        const payload = await response.json() as DailyPayload
-        if (!(['hold', 'delay'] as const).every(key => Number.isInteger(payload.counts?.[key as 'hold' | 'delay']))) throw new Error('당일 현황 응답 오류')
-        if (!controller.signal.aborted) { setData({ ...payload, offset }); setError('') }
-      } catch (reason) {
-        if (!controller.signal.aborted) { setData(null); setError(reason instanceof Error ? reason.message : '조회 오류') }
-      }
-    }
-    void Promise.resolve().then(() => { if (!controller.signal.aborted) return refresh() })
-    return () => controller.abort()
-  }, [offset])
-  const current = data?.offset === offset ? data : null
-  const demoMovements: Record<string, number> = { transfer_in: 0, transfer_out: 3, departure: 10, arrival: 4 }
-  return <section className="home-today" aria-label="날짜별 인원 현황">
-    <div className="home-today-header">
-      <button type="button" aria-label="이전 날짜" onClick={() => setOffset(value => value - 1)}>‹</button>
-      <strong>{offset === 0 ? 'Today' : koreaDate(offset)}</strong>
-      <button type="button" aria-label="다음 날짜" onClick={() => setOffset(value => value + 1)}>›</button>
-    </div>
-    <div className="home-today-grid">{Object.entries(dailyLabels).map(([key, label]) => <div className="home-today-tile" key={key}><span>{label}</span><strong>{key in demoMovements ? (offset === 0 ? demoMovements[key] : '—') : current ? current.counts[key as 'hold' | 'delay'].toLocaleString('ko-KR') : '—'}</strong></div>)}</div>
-    {error && <p role="alert" className="home-data-note">{error}</p>}
-
-  </section>
-}

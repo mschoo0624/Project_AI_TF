@@ -35,7 +35,7 @@ class ApplicationExample:
 
     @property
     def source_pdf(self) -> Path:
-        return BACKEND.parent / 'frontend' / 'public' / 'pdfs' / f'{self.applicant_name}.pdf'
+        return BACKEND.parent / 'frontend' / 'public' / 'pdfs' / '보류연기자예시' / f'{self.applicant_name}.pdf'
 
     @property
     def submission_id(self) -> str:
