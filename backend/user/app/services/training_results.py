@@ -917,6 +917,57 @@ def schedule_assignment_candidates(
     ]
 
 
+def assignment_selection_data(
+    db: Session, schedule_id: int, targets: list[dict[str, object]],
+) -> dict[str, object]:
+    """Display metadata for the existing assignment cohort; never changes eligibility."""
+    from user.app.services.training_planning import training_planning
+
+    schedule = db.get(TrainingSchedule, schedule_id)
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="Training schedule not found")
+    report = training_planning(db)
+    planning = {row.military_number: row for row in report.people}
+    assigned = set(db.scalars(select(Education.person_id).where(Education.schedule_id == schedule_id)))
+    target_map = {str(row["military_number"]): row for row in targets}
+    people = db.scalars(select(Person).where(
+        Person.military_number.in_(set(target_map) | assigned),
+    ).order_by(Person.name, Person.military_number))
+    rows = []
+    counts = {"assignable": 0, "assigned": 0, "unavailable": 0}
+    reasons: dict[str, int] = {}
+    for person in people:
+        target = target_map.get(person.military_number)
+        error = target["assignment_error"] if target is not None else None
+        state = "assigned" if person.military_number in assigned else "unavailable" if error else "assignable"
+        counts[state] += 1
+        reason = "이미 이 일정에 부과됨" if state == "assigned" else str(error) if error else None
+        if state == "unavailable" and reason:
+            reasons[reason] = reasons.get(reason, 0) + 1
+        hours = planning[person.military_number]
+        rows.append({
+            "military_number": person.military_number, "name": person.name,
+            "branch": person.branch, "rank": person.rank, "service_year": person.service_year,
+            "specialty": person.specialty, "personnel_category": hours.personnel_category,
+            "registration_status": person.status,
+            "training_round": target["training_round"] if target is not None else None,
+            "assignment_state": state, "assignment_reason": reason,
+            "hours_state": hours.hours_state, "hours_label": hours.hours_label,
+            "current_hours": hours.current_hours.model_dump(),
+            "warnings": hours.review_reasons,
+        })
+    return {
+        "people": rows, "counts": {**counts, "all": len(rows)},
+        "unavailable_by_reason": reasons, "as_of": report.as_of.isoformat(),
+        "schedule": {
+            "id": schedule.id, "title": schedule.title, "training_type": schedule.training_type,
+            "training_round": schedule.training_round, "service_year": schedule.service_year,
+            "status": schedule.status, "version": schedule.version,
+            "sessions": [{"session_date": row.session_date.isoformat()} for row in schedule.sessions],
+        },
+    }
+
+
 # Subset of resolve_person_status labels that block taking part in a training session.
 SCHEDULE_BLOCKING_LABELS = (
     "보류", "연기", "비활성", "휴가 중", "국외 체류", "등록 상태 확인 필요", "직책 미등록", "동원 상태 확인 필요",

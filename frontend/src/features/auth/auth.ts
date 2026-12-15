@@ -68,12 +68,14 @@ export function clearAuth(): void {
   window.dispatchEvent(new Event('training-auth-change'))
 }
 
-export async function authenticatedFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+export async function authenticatedFetch(
+  input: RequestInfo | URL, init: RequestInit = {}, options: { preserveSessionOnUnauthorized?: boolean } = {},
+): Promise<Response> {
   const headers = new Headers(init.headers)
   const token = readAuth()?.token
   if (token) headers.set('Authorization', `Bearer ${token}`)
   const response = await fetch(input, { ...init, headers })
-  if (response.status === 401 && token) clearAuth()
+  if (response.status === 401 && token && !options.preserveSessionOnUnauthorized) clearAuth()
   return response
 }
 

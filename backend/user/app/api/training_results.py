@@ -27,6 +27,7 @@ from user.app.services.training_results import (
     RESULT_CSV_MAX_BYTES,
     ResultBatchValidationError,
     assign_schedule_roster,
+    assignment_selection_data,
     cancel_schedule,
     complete_schedule,
     confirm_result_batch,
@@ -221,6 +222,7 @@ def get_training_assignment_candidates(
 ) -> dict[str, object]:
     targets = schedule_assignment_targets(db, schedule_id, actor.role)
     return {
+        **assignment_selection_data(db, schedule_id, targets),
         "military_numbers": [
             target["military_number"]
             for target in targets if target["assignment_error"] is None

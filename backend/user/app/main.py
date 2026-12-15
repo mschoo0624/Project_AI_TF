@@ -1,9 +1,11 @@
 import asyncio
 import logging
 import os
+from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
 # Importing the files from the other folders. 
 from user.app.database import SessionLocal, engine, init_db
@@ -42,13 +44,39 @@ _training_reconciliation_task: asyncio.Task[None] | None = None
 
 app = FastAPI(title="Project AI TF API")
 app.add_middleware(WorkLogMiddleware)
+
+
+@app.middleware("http")
+async def assignment_request_id(request: Request, call_next):
+    path = request.url.path
+    tracked = path.startswith("/reservists/training-schedules/") and path.endswith(
+        ("/roster", "/assignment-candidates")
+    )
+    if not tracked:
+        return await call_next(request)
+    supplied = request.headers.get("X-Request-ID", "")
+    request_id = supplied if len(supplied) == 32 and all(c in "0123456789abcdef" for c in supplied) else uuid4().hex
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception("Training assignment request failed request_id=%s", request_id)
+        response = JSONResponse(status_code=500, content={"detail": "요청을 처리하지 못했습니다. 다시 시도해 주세요."})
+    response.headers["X-Request-ID"] = request_id
+    logger.info("Training assignment request_id=%s method=%s path=%s status=%s",
+                request_id, request.method, path, response.status_code)
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
+
+
 app.include_router(auth_router)
 app.include_router(training_results_router)
 app.include_router(training_planning_router)
