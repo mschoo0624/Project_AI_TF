@@ -857,7 +857,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
   return <section className="home-dashboard" aria-label="홈 화면">
     {editing && <div className="dash-toolbar">
       <div className="dash-toolbar-head">
-        <strong>홈 화면 편집</strong>
+        <strong>사용자 구성</strong>
         <span>위젯을 끌어서 옮기고, 표시 여부와 크기를 고르세요. 변경은 자동 저장됩니다.</span>
         <div className="dash-toolbar-buttons">
           <button type="button" onClick={reset}>기본값으로 되돌리기</button>

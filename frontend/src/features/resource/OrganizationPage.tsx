@@ -620,7 +620,6 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
             {open ? '▲' : '▼'}</button> : <span className="rm-org-toggle-placeholder" />}
           <button type="button" className="rm-org-tree-select" onClick={() => selectNode(node)}
             aria-current={selectedId === node.id ? 'page' : undefined}>
-            <span aria-hidden="true" className="rm-org-folder">{node.kind === 'squad' ? '▢' : '▱'}</span>
             <span className="rm-org-tree-name">{node.name}<small>{unitNames[node.kind]}</small></span>
           </button>
           <span className={`rm-org-tree-count is-${display.tone}`} aria-label={`${display.label}, ${display.count}명`}>
