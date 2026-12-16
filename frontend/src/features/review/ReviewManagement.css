@@ -115,6 +115,13 @@
 .review-evidence-table tbody td { background:#fff; }
 .review-evidence-table tbody tr:hover td, .review-evidence-table tbody tr:focus td { background:#edf5ff; }
 .review-evidence-table tbody tr:focus-visible { outline:2px solid #317de0; outline-offset:-2px; }
+.review-evidence-check.review-evidence-check--warning { background:#fff5d6; border-color:#d8b65b; }
+.review-evidence-check.review-evidence-check--error { background:#fbe5e5; border-color:#d69a9a; }
+.review-evidence-check--warning:hover, .review-evidence-check--warning:focus-within { box-shadow:0 0 0 1px #d8b65b; }
+.review-evidence-check--error:hover, .review-evidence-check--error:focus-within { box-shadow:0 0 0 1px #d69a9a; }
+.review-evidence-check--warning .review-evidence-table th, .review-evidence-check--warning .review-evidence-table td,
+.review-evidence-check--error .review-evidence-table th, .review-evidence-check--error .review-evidence-table td,
+.review-evidence-check--warning .review-db-comparison, .review-evidence-check--error .review-db-comparison { background:transparent; }
 .review-evidence-warning { color:#946415; font-weight:500; }
 .review-db-comparison { padding:8px; background:#eff4fa; font-size:12px; }
 .review-db-comparison p { margin:5px 0; }

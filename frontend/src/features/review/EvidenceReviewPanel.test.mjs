@@ -90,6 +90,41 @@ function harness(submission = source(), context = profile(), handleContext, extr
   }
 }
 
+test('review boxes distinguish unresolved evidence, errors and unaffected items even when checked', async t => {
+  const h = harness(source({
+    extraction: { fields: {
+      diagnosis: { value: '진단', status: 'unresolved', evidence: [] },
+      document_title: { value: '진단서', status: 'conflicting', evidence: [] },
+      subject_name: { value: '대상자', status: 'observed', evidence: [] },
+    } },
+    review_items: [
+      { id: 'injury', label: '질병', fields: ['diagnosis'] },
+      { id: 'document_type', label: '서류', fields: ['document_title'] },
+      { id: 'issuer', label: '발급기관', fields: [] },
+      { id: 'normal', label: '정상', fields: ['subject_name'] },
+    ],
+    review_checks: { injury: true, document_type: true },
+  }))
+  t.after(() => h.dispose())
+  const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
+  assert.match(boxes[0].props.className, /--warning/)
+  assert.match(boxes[1].props.className, /--error/)
+  assert.match(boxes[2].props.className, /--warning/)
+  assert.equal(boxes[3].props.className, 'review-evidence-check')
+})
+
+test('failed checks color only their related box and override review warnings', async t => {
+  const h = harness(source({
+    extraction: { fields: { diagnosis: { value: '진단', status: 'unresolved', evidence: [] } } },
+    review_items: [{ id: 'injury', label: '질병', fields: ['diagnosis'] }, { id: 'other', label: '기타', fields: ['document_title'] }],
+    verification: { checks: [{ id: 'condition', status: 'fail', values: { diagnosis: '진단' } }] },
+  }))
+  t.after(() => h.dispose())
+  const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
+  assert.match(boxes[0].props.className, /--error/)
+  assert.equal(boxes[1].props.className, 'review-evidence-check')
+})
+
 test('completed corrections preserve saved and manually edited dates while period suggestions refresh', async t => {
   const original = source({ status: 'approved', review_checks: { identity: true } })
   const context = profile({ application: { start_date: '2026-05-01', end_date: '2026-05-03', education_record_id: 7 } })
