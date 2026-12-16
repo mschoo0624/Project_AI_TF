@@ -9,7 +9,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from classifier_agent import submissions
-from classifier_agent.periods import suggest_period
+from classifier_agent.periods import document_period, suggest_period
+from classifier_agent.verification import rules_catalog
 from user.app import models  # noqa: F401
 from user.app.api import postponements as api
 from user.app.database import Base, get_db
@@ -34,6 +35,17 @@ def submission(kind='postponement.illness', values=None, **changes):
     }
 
 
+@pytest.mark.parametrize('kind', rules_catalog()['types'])
+def test_receipt_is_initial_start_for_every_application_type(kind):
+    item = submission(kind, {'issued_on': '2026-04-01'}, received_on='2026-04-10')
+    result = suggest_period(item)
+
+    assert result['start_date'] == '2026-04-10'
+    start = result['date_evidence']['start_date']
+    assert start['fields'] == ['received_on'] and start['evidence'] == []
+    assert '신청 접수일' in start['basis']
+
+
 @pytest.mark.parametrize('opinion', [
     '진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.',
     '8주의 안정 및 가료가 필요할 것으로 사료됩니다.',
@@ -42,7 +54,7 @@ def test_illness_duration_uses_diagnosis_date_and_includes_first_day(opinion):
     item = submission(values={'diagnosis_date': '2026-04-16', 'treatment_opinion': opinion})
     before = deepcopy(item)
 
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert (result['start_date'], result['end_date']) == ('2026-04-16', '2026-06-10')
     assert result['status'] == 'suggested'
@@ -61,10 +73,13 @@ def test_illness_duration_uses_diagnosis_date_and_includes_first_day(opinion):
     assert result['date_evidence']['end_date']['basis'] == '진단일 2026-04-16 기준 8주(56일), 시작일 포함 → 2026-06-10'
     assert ('별도 기산점이 없어' in result['date_evidence']['start_date']['basis']) == ('진단일' not in opinion)
     assert item == before
+    application = suggest_period({**item, 'received_on': '2026-04-17', 'created_at': '2026-04-28T00:00:00Z'})
+    assert (application['start_date'], application['end_date']) == ('2026-04-17', '2026-06-10')
+    assert application['date_evidence']['end_date'] == result['date_evidence']['end_date']
 
 
 def test_calendar_month_duration_is_not_converted_to_180_days():
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': '2026-01-31',
         'treatment_opinion': '진단일로부터 6개월 치료가 필요함.',
     }))
@@ -81,7 +96,7 @@ def test_calendar_month_duration_is_not_converted_to_180_days():
     ('2026-02-28', '2026-03-27'),
 ])
 def test_calendar_month_end_respects_missing_corresponding_day(start, end):
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': start, 'treatment_opinion': '진단일로부터 1개월 치료가 필요함.',
     }))
 
@@ -93,7 +108,7 @@ def test_explicit_hospital_period_does_not_require_numeric_treatment_opinion():
         'admission_date': '2026-04-16', 'discharge_date': '2026-04-30',
         'treatment_opinion': '입원하여 치료 중입니다.',
     })
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert (result['start_date'], result['end_date']) == ('2026-04-16', '2026-04-30')
     assert result['status'] == 'suggested'
@@ -106,7 +121,7 @@ def test_explicit_hospital_period_does_not_require_numeric_treatment_opinion():
 
 
 def test_differing_hospital_and_treatment_periods_need_review():
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'admission_date': '2026-04-16', 'discharge_date': '2026-04-30',
         'diagnosis_date': '2026-04-16', 'treatment_opinion': '진단일로부터 8주 치료가 필요함.',
     }))
@@ -122,7 +137,7 @@ def test_differing_hospital_and_treatment_periods_need_review():
     ('treatment_end', '2026-06-11'),
 ])
 def test_partial_explicit_treatment_dates_cannot_be_hidden_by_calculated_period(field, value):
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         field: value,
         'diagnosis_date': '2026-04-16', 'treatment_opinion': '진단일로부터 8주 치료가 필요함.',
     }))
@@ -137,7 +152,7 @@ def test_partial_explicit_treatment_dates_cannot_be_hidden_by_calculated_period(
     '진단일로부터 8주 치료가 필요하지 않습니다.',
 ])
 def test_ambiguous_negated_or_unavailable_anchor_does_not_invent_end(opinion):
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': '2026-04-16', 'treatment_opinion': opinion,
     }))
 
@@ -146,7 +161,7 @@ def test_ambiguous_negated_or_unavailable_anchor_does_not_invent_end(opinion):
 
 
 def test_after_surgery_duration_requires_surgery_date_instead_of_diagnosis():
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': '2026-04-16', 'treatment_opinion': '수술 후 8주 치료가 필요합니다.',
     }))
 
@@ -160,7 +175,7 @@ def test_after_surgery_duration_uses_verified_surgery_date():
         'admission_date': '2026-04-20',
         'treatment_opinion': '수술 후 8주 치료가 필요합니다.',
     })
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert (result['start_date'], result['end_date']) == ('2026-04-20', '2026-06-14')
     assert result['status'] == 'suggested'
@@ -179,7 +194,7 @@ def test_literal_duration_anchor_uses_only_the_opinion_proof():
         'diagnosis_date': '2026-04-16',
         'treatment_opinion': '2026년 4월 20일부터 8주 치료가 필요합니다.',
     })
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert (result['start_date'], result['end_date']) == ('2026-04-20', '2026-06-14')
     for endpoint in result['date_evidence'].values():
@@ -193,7 +208,7 @@ def test_identical_accepted_candidates_merge_only_matching_endpoint_proofs():
         'treatment_start': '2026-04-16', 'treatment_end': '2026-06-10',
         'treatment_opinion': '치료시작일로부터 8주 치료가 필요합니다.',
     })
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert result['status'] == 'suggested'
     for key, fields in [
@@ -209,7 +224,7 @@ def test_identical_accepted_candidates_merge_only_matching_endpoint_proofs():
 
 @pytest.mark.parametrize('anchor', ['재진 후', '수술을 받은 날부터'])
 def test_unrecognized_explicit_anchor_does_not_fall_back_to_diagnosis(anchor):
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': '2026-04-16', 'treatment_opinion': f'{anchor} 8주 치료가 필요합니다.',
     }))
 
@@ -218,7 +233,7 @@ def test_unrecognized_explicit_anchor_does_not_fall_back_to_diagnosis(anchor):
 
 
 def test_prior_cast_aftercare_does_not_replace_explicit_treatment_anchor():
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': '2026-04-16',
         'treatment_opinion': '6주간의 고정이 필요하며, 고정 제거 후 재활 치료를 시행하고, '
                              '진단일로부터 약 8주의 안정 및 가료가 필요할 것으로 사료됩니다.',
@@ -230,7 +245,7 @@ def test_prior_cast_aftercare_does_not_replace_explicit_treatment_anchor():
 
 @pytest.mark.parametrize('duration', ['1.5주', '4~8주', '4주~8주', '8주 이상'])
 def test_fractional_range_or_bounded_duration_does_not_become_exact_period(duration):
-    result = suggest_period(submission(values={
+    result = document_period(submission(values={
         'diagnosis_date': '2026-04-16',
         'treatment_opinion': f'진단일로부터 {duration} 치료가 필요합니다.',
     }))
@@ -252,7 +267,7 @@ def test_invalid_or_unresolved_document_fact_cannot_supply_period(invalidity):
     else:
         opinion['status'] = invalidity
 
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert result['end_date'] is None
     assert result['status'] != 'suggested'
@@ -293,12 +308,12 @@ def test_long_illness_missing_receipt_date_does_not_use_today():
     assert 'created_at' not in result['date_evidence']['end_date']['fields']
 
 
-def test_exam_uses_document_registration_not_submission_day():
+def test_exam_registration_is_document_evidence_only():
     item = submission('postponement.exam', {
         'registration_date': '2026-04-01', 'exam_date': ['2026-05-12', '2026-05-13'],
         'issued_on': '2026-04-30',
-    }, created_at='2026-04-20T00:00:00Z')
-    result = suggest_period(item)
+    }, received_on='2026-04-12', created_at='2026-04-20T00:00:00Z')
+    result = document_period(item)
 
     assert (result['start_date'], result['end_date']) == ('2026-04-01', '2026-05-13')
     assert result['status'] == 'suggested'
@@ -310,9 +325,12 @@ def test_exam_uses_document_registration_not_submission_day():
         assert endpoint['value'] == result[key]
         assert endpoint['fields'] == [field]
         assert endpoint['evidence'] == item['extraction']['fields'][field]['evidence']
+    application = suggest_period(item)
+    assert (application['start_date'], application['end_date']) == ('2026-04-12', '2026-05-13')
+    assert application['date_evidence']['end_date'] == result['date_evidence']['end_date']
 
 
-def test_exam_missing_registration_uses_korean_application_day_without_changing_extraction():
+def test_legacy_exam_uses_korean_upload_day_without_changing_extraction():
     item = submission('postponement.exam', {
         'exam_date': ['2027-01-13', '2027-01-12'], 'exam_stage': '제2차',
         'issued_on': '2026-12-10',
@@ -325,8 +343,8 @@ def test_exam_missing_registration_uses_korean_application_day_without_changing_
     assert (result['start_date'], result['end_date'], result['status']) == ('2026-12-11', '2027-01-13', 'suggested')
     start = result['date_evidence']['start_date']
     assert start['value'] == '2026-12-11' and start['evidence'] == [] and start['fields'] == ['created_at']
-    assert '접수일 미기재' in start['basis'] and '연기 신청일(한국시간) 2026-12-11 적용' in start['basis']
-    assert '초깃값' in result['basis']
+    assert '업로드일(한국시간)' in start['basis'] and '2026-12-11' in start['basis']
+    assert '신청 접수일' in result['basis']
     assert any(source['field'] == 'created_at' and source['evidence'] == [] for source in result['sources'])
     assert any('합격 발표 대기' in message for message in result['warnings'])
     assert any('최초 훈련 부과일 기준 6개월' in message for message in result['warnings'])
@@ -348,16 +366,19 @@ def test_exam_missing_registration_and_application_day_leave_start_empty(created
     assert (result['start_date'], result['end_date'], result['status']) == (None, '2027-01-13', 'partial')
     start = result['date_evidence']['start_date']
     assert start['value'] is None and start['evidence'] == [] and start['fields'] == []
-    assert '응시원서 접수일과 연기 신청일' in start['basis']
-    assert start['basis'] in result['warnings']
+    assert any('신청 접수일' in message for message in result['warnings'])
 
 
-def test_exam_application_after_exam_does_not_reverse_or_clamp_period():
-    result = suggest_period(submission('postponement.exam', {'exam_date': ['2027-01-12', '2027-01-13']},
-                                       created_at='2027-01-14T00:00:00Z'))
+@pytest.mark.parametrize(('kind', 'values', 'received_on', 'end'), [
+    ('postponement.exam', {'exam_date': ['2027-01-12', '2027-01-13']}, '2027-01-14', '2027-01-13'),
+    ('policy.basic_livelihood', {'designation_end': '2026-12-01'}, '2026-12-14', '2026-12-01'),
+])
+def test_end_before_receipt_is_left_blank_with_a_warning(kind, values, received_on, end):
+    result = suggest_period(submission(kind, values, received_on=received_on, created_at='2027-01-15T00:00:00Z'))
     assert result['status'] == 'needs_review'
-    assert result['start_date'] is None and result['end_date'] is None
-    assert any('종료일이 시작일보다 빠릅니다' in message for message in result['warnings'])
+    assert result['start_date'] == received_on and result['end_date'] is None
+    assert result['date_evidence']['end_date']['value'] is None
+    assert any(received_on in message and end in message for message in result['warnings'])
 
 
 @pytest.mark.parametrize('problem', ['conflicting', 'unresolved', 'invalid', 'forged_evidence'])
@@ -374,23 +395,24 @@ def test_exam_bad_registration_evidence_is_not_mislabeled_as_a_missing_date(prob
     result = suggest_period(item)
 
     assert result['status'] == 'needs_review'
-    assert result['start_date'] is None and result['end_date'] is None
+    assert result['start_date'] == '2026-04-17' and result['end_date'] is None
     assert any('상충 값' in message for message in result['warnings'])
     assert not any('응시원서 접수일 확인 필요' in message for message in result['warnings'])
-    assert all(endpoint == {'value': None, 'basis': '', 'evidence': [], 'fields': []}
-               for endpoint in result['date_evidence'].values())
+    assert result['date_evidence']['end_date'] == {'value': None, 'basis': '', 'evidence': [], 'fields': []}
 
 
 @pytest.mark.parametrize(('kind', 'start_field', 'end_field'), [
     ('policy.school_student', 'enrollment_start', 'enrollment_end'),
     ('statutory.police', 'employment_start', 'employment_end'),
 ])
-def test_status_hold_uses_explicit_document_period(kind, start_field, end_field):
-    result = suggest_period(submission(kind, {
+def test_status_hold_keeps_document_end_and_uses_receipt_to_start(kind, start_field, end_field):
+    item = submission(kind, {
         start_field: '2026-03-01', end_field: '2026-08-31',
-    }))
+    }, received_on='2026-04-10')
+    assert document_period(item)['start_date'] == '2026-03-01'
+    result = suggest_period(item)
 
-    assert (result['start_date'], result['end_date']) == ('2026-03-01', '2026-08-31')
+    assert (result['start_date'], result['end_date']) == ('2026-04-10', '2026-08-31')
     assert result['status'] == 'suggested'
 
 
@@ -401,10 +423,10 @@ def test_status_hold_uses_explicit_document_period(kind, start_field, end_field)
 def test_ongoing_status_does_not_invent_year_end_or_one_year_expiry(kind, start_field):
     result = suggest_period(submission(kind, {start_field: '2026-03-01'}))
 
-    assert result['start_date'] == '2026-03-01'
+    assert result['start_date'] == '2026-04-17'
     assert result['end_date'] is None
     assert result['status'] != 'suggested'
-    assert result['date_evidence']['start_date']['fields'] == [start_field]
+    assert result['date_evidence']['start_date']['fields'] == ['created_at']
     assert result['date_evidence']['end_date'] == {'value': None, 'basis': '', 'evidence': [], 'fields': []}
 
 
@@ -412,9 +434,11 @@ def test_own_wedding_has_fourteen_day_window():
     item = submission('postponement.family_event', {
         'event_kind': '본인 결혼', 'event_date': '2026-05-20',
     })
-    result = suggest_period(item)
+    result = document_period(item)
 
     assert (result['start_date'], result['end_date']) == ('2026-05-06', '2026-06-03')
+    application = suggest_period({**item, 'received_on': '2026-04-11'})
+    assert (application['start_date'], application['end_date']) == ('2026-04-11', '2026-06-03')
     for key, direction in [('start_date', '14일 전'), ('end_date', '14일 후')]:
         endpoint = result['date_evidence'][key]
         assert endpoint['fields'] == ['event_date']
@@ -423,7 +447,7 @@ def test_own_wedding_has_fourteen_day_window():
 
 
 def test_generic_wedding_does_not_assume_own_wedding():
-    result = suggest_period(submission('postponement.family_event', {
+    result = document_period(submission('postponement.family_event', {
         'event_kind': '결혼', 'event_date': '2026-05-20',
     }))
 
@@ -432,7 +456,7 @@ def test_generic_wedding_does_not_assume_own_wedding():
 
 
 def test_spouse_birth_has_thirty_day_window():
-    result = suggest_period(submission('postponement.family_event', {
+    result = document_period(submission('postponement.family_event', {
         'event_kind': '배우자 출산', 'relationship': '배우자', 'birth_date': '2026-05-20',
     }))
 
@@ -440,14 +464,14 @@ def test_spouse_birth_has_thirty_day_window():
 
 
 def test_birth_date_without_spouse_evidence_does_not_select_spouse_rule():
-    result = suggest_period(submission('postponement.family_event', {'birth_date': '2026-05-20'}))
+    result = document_period(submission('postponement.family_event', {'birth_date': '2026-05-20'}))
 
     assert result['end_date'] is None
     assert result['status'] != 'suggested'
 
 
 def test_actual_spouse_birth_date_takes_priority_over_expected_date():
-    result = suggest_period(submission('postponement.family_event', {
+    result = document_period(submission('postponement.family_event', {
         'event_kind': '배우자 출산', 'relationship': '배우자',
         'birth_date': '2026-05-20', 'expected_birth_date': '2026-05-30',
     }))
@@ -485,7 +509,7 @@ def test_review_context_returns_suggestion_without_saving_application_or_submiss
     Base.metadata.create_all(engine)
     item = submission('postponement.exam', {
         'registration_date': '2026-04-01', 'exam_date': '2026-05-10',
-    }, military_number='22-1', filename='exam.pdf')
+    }, military_number='22-1', filename='exam.pdf', received_on='2026-04-13')
     submissions.save(item)
     saved_submission = deepcopy(submissions.get(SUBMISSION_ID))
     with Session(engine) as db:
@@ -506,8 +530,8 @@ def test_review_context_returns_suggestion_without_saving_application_or_submiss
         first = client.get(f'/postponements/submissions/{SUBMISSION_ID}/review-context')
         assert first.status_code == 200, first.text
         result = first.json()['period_suggestion']
-        assert (result['start_date'], result['end_date']) == ('2026-04-01', '2026-05-10')
-        assert result['date_evidence']['start_date']['fields'] == ['registration_date']
+        assert (result['start_date'], result['end_date']) == ('2026-04-13', '2026-05-10')
+        assert result['date_evidence']['start_date']['fields'] == ['received_on']
         assert result['date_evidence']['end_date']['fields'] == ['exam_date']
         second = client.get(f'/postponements/submissions/{SUBMISSION_ID}/review-context')
         assert second.json()['period_suggestion'] == result

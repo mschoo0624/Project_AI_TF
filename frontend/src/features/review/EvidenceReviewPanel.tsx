@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation,
+import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation, submissionDates,
   type ApprovalScope, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
 import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './approvalScope'
 import ProvisionDialog from './ProvisionDialog'
@@ -118,6 +118,7 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   </div>
   return <div className="review-action-body">
     <h3>{item.applicant_name || '성명 미확인'} · {item.reason_category}</h3>
+    <p className="review-muted">{submissionDates(item)}</p>
     {correcting && <h4>처리 결과 수정</h4>}
     {!item.military_number && (correcting ? <p>대상자가 연결되지 않은 문서는 반려 내용만 수정할 수 있습니다.</p> : <div className="review-reason-picker"><p>본인확인을 위해 대상자를 연결하세요.</p><input aria-label="연결할 군번" value={number} onChange={e => setNumber(e.target.value)} placeholder="군번" /><button type="button" disabled={busy || !number.trim()} onClick={() => void run(async () => {
       const result = await request<{ submission: Submission; message: string }>(`${API_BASE}/postponements/resolve-applicant`, jsonRequest('POST', { submission_id: item.id, military_number: number.trim() }))
@@ -200,13 +201,13 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
             onChange={event => updateScope({ [field]: event.target.value })} />
           <span id={tooltipId} className="review-date-tooltip" role="tooltip" hidden={activeDate !== field}>
             <strong>최초 추천 {field === 'start_date' ? '시작일' : '종료일'}: {originalValue || '확인 필요'}</strong>
-            <span>{evidence?.basis || suggestion?.basis || '문서에서 추천한 날짜가 없습니다. 적용 날짜를 직접 확인하세요.'}</span>
+            <span>{evidence?.basis || suggestion?.basis || '추천 날짜가 없습니다. 적용 날짜를 직접 확인하세요.'}</span>
             {currentValue !== originalValue && <span>현재 입력: {currentValue || '미입력'} · 최초 추천과 다릅니다.</span>}
           </span>
         </label>
       })}</div>
       {suggestion && <section aria-label="적용 기간 추천 근거">
-        <small><strong>{suggestion.status === 'suggested' ? '문서 기반 추천' : suggestion.status === 'partial' ? '일부 날짜 추천' : '기간 확인 필요'}</strong> · {suggestion.basis}</small>
+        <small><strong>{suggestion.status === 'suggested' ? '적용 기간 추천' : suggestion.status === 'partial' ? '일부 날짜 추천' : '기간 확인 필요'}</strong> · {suggestion.basis}</small>
         {suggestion.provision && <small>관련 조항: {suggestion.provision}</small>}
         {suggestion.warnings.map((warning, index) => <small key={index}><span className="review-evidence-warning">{warning}</span></small>)}
         {suggestion.sources.filter(source => source.evidence.length > 0).map(source => <button key={source.field} type="button" className="review-scope-link"
