@@ -14,7 +14,7 @@ type Options = { branches: string[]; statuses: Record<string, string>; mobilizat
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const labels: Record<keyof Draft, string> = { name: '성명', military_number: '군번', unit: '소속 부대', branch: '군별', status: '상태', mobilization_status: '동원구분', position: '직책', specialty: '주특기', callup_unit: '소집부대', assembly_time: '집결일시', response_time: '응소시간', address: '주소' }
 
-export default function PersonProfileFields({ person, squadName, onSaved }: { person: Profile; squadName: string; onSaved: (person: Profile) => void }) {
+export default function PersonProfileFields({ person, squadName, onSaved, readOnly = false }: { person: Profile; squadName: string; onSaved: (person: Profile) => void; readOnly?: boolean }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [options, setOptions] = useState<Options | null>(null)
   const [busy, setBusy] = useState(false)
@@ -78,7 +78,7 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
     {fields[key] && <small id={`profile-error-${key}`} className="rm-profile-field-error">{fields[key]}</small>}</>
   }
   return <form className="rm-profile-form" onSubmit={event => { event.preventDefault(); void save() }}>
-    <div className="rm-profile-actions">{draft ? <>
+    {!readOnly && <div className="rm-profile-actions">{draft ? <>
       <button key="save" type="submit" disabled={busy}>{busy ? '저장 중…' : '확인'}</button>
       <button key="cancel" type="button" disabled={busy} onClick={() => { setDraft(null); setFields({}); setError('') }}>취소</button>
     </> : <button key="edit" type="button" disabled={!options} onClick={event => {
@@ -87,7 +87,7 @@ export default function PersonProfileFields({ person, squadName, onSaved }: { pe
       setFields({}); setError('')
       setDraft({ name: person.name, military_number: person.military_number, unit: person.unit ?? '', branch: person.branch, status: person.status, mobilization_status: person.mobilization_status ?? '', position: person.position ?? '', specialty: person.specialty ?? '',
         callup_unit: person.callup_unit ?? '', assembly_time: person.assembly_time ?? '', response_time: person.response_time ?? '', address: person.address ?? '' })
-    }}>수정</button>}</div>
+    }}>수정</button>}</div>}
     {error && <p className="rm-profile-error" role="alert">{error}</p>}
     <dl className="rm-detail-fields">
       {(draft ? ['name', 'military_number', 'unit'] as const : ['unit'] as const)

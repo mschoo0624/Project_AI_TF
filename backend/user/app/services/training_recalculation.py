@@ -214,6 +214,26 @@ def _status_policy_map(db: Session) -> dict[str, dict[str, object]]:
     return policies
 
 
+def transfer_hours_for_year(
+    db: Session, records: list[Education], service_year: int, calendar_year: int,
+    *, policies: dict[str, dict[str, object]] | None = None,
+) -> int:
+    transfer_records = [
+        record for record in records
+        if record.education_year == service_year
+        and record.training_year == calendar_year
+        and record.source_kind == "transfer"
+    ]
+    if not transfer_records:
+        return 0
+    if policies is None:
+        policies = _status_policy_map(db)
+    return sum(
+        record.training_hours for record in transfer_records
+        if policies.get(record.attendance_status, {}).get("counts_hours")
+    )
+
+
 def _mobilization_status(
     db: Session, person: Person, service_year: int
 ) -> tuple[str | None, bool | None]:
@@ -373,27 +393,26 @@ def _rounds_for_person(
     return advances
 
 
-def recalculate_person(
+@dataclass
+class CalculatedTrainingState:
+    current_year: int
+    results: dict[tuple[int, str], dict[str, object]]
+    debts: dict[tuple[int, str, int], _Debt]
+    allocations: list[_Allocation]
+    rounds: dict[tuple[int, str], int]
+    imported_rows: list[TrainingCarryover]
+    education_years: dict[int, int]
+
+
+def calculate_training_state(
     db: Session,
-    person_id: str,
-    from_year: int = 1,
-    reason: str = "manual",
-    actor: str = "system",
+    person: Person,
     today: date | None = None,
-    actor_user_id: int | None = None,
     *,
     preserve_history: bool = False,
-    reconcile_assignments: bool = True,
-) -> dict[str, object]:
-    """Rebuild one person's derived training state; caller commits the transaction.
-
-    Ordinarily the calculation replays from year one so edits to old records
-    cannot leave stale carryover. Formation changes may preserve existing history
-    and recalculate only the current year without rewriting carryover allocations.
-    """
-    person = db.get(Person, person_id)
-    if person is None:
-        raise ValueError("Reservist not found")
+) -> CalculatedTrainingState:
+    """Calculate the recalculation service's outputs without persisting any rows."""
+    person_id = person.military_number
     today = today or _today_korea()
     current_year, date_review = _current_service_year(person, today)
     current_year = max(0, current_year)
@@ -635,20 +654,51 @@ def recalculate_person(
                 carried_count_by_year[service_year] = carried_count_by_year.get(service_year, 0) + unmet
 
         if service_year == current_year:
-            transfer_hours = sum(
-                record.training_hours
-                for record in records
-                if record.education_year == service_year
-                and record.training_year == today.year
-                and record.source_kind == "transfer"
-                and policies.get(record.attendance_status, {}).get("counts_hours")
-            )
+            transfer_hours = transfer_hours_for_year(db, year_records, service_year, today.year, policies=policies)
             if transfer_hours >= 8:
                 for (result_year, _), values in result_values.items():
                     if result_year == service_year:
                         values["unmet_hours"] = 0
                         values["carryover_status"] = "none"
 
+    return CalculatedTrainingState(
+        current_year=current_year,
+        results=result_values,
+        debts=debt_by_key,
+        allocations=allocations,
+        rounds=rounds,
+        imported_rows=imported_rows,
+        education_years={record.id: record.education_year for record in records},
+    )
+
+
+def recalculate_person(
+    db: Session,
+    person_id: str,
+    from_year: int = 1,
+    reason: str = "manual",
+    actor: str = "system",
+    today: date | None = None,
+    actor_user_id: int | None = None,
+    *,
+    preserve_history: bool = False,
+    reconcile_assignments: bool = True,
+) -> dict[str, object]:
+    """Rebuild derived training state; caller commits the transaction.
+
+    Formation changes can preserve history and rebuild only current-year results.
+    """
+    person = db.get(Person, person_id)
+    if person is None:
+        raise ValueError("Reservist not found")
+    today = today or _today_korea()
+    calculated = calculate_training_state(db, person, today, preserve_history=preserve_history)
+    current_year = calculated.current_year
+    result_values = calculated.results
+    debt_by_key = calculated.debts
+    allocations = calculated.allocations
+    rounds = calculated.rounds
+    imported_rows = calculated.imported_rows
     before = _derived_snapshot(db, person_id)
     existing_carryovers = {
         (row.origin_year, row.training_type, row.origin_round): row
@@ -808,6 +858,29 @@ class RecalculatedTrainingInputs:
     results: list[TrainingYearResult] = field(default_factory=list)
     carryovers: list[TrainingCarryover] = field(default_factory=list)
     allocations: list[tuple[int, int, int]] = field(default_factory=list)
+
+
+def calculated_training_inputs(state: CalculatedTrainingState) -> RecalculatedTrainingInputs:
+    """Adapt computed values to the same progress overlay, using transient rows only."""
+    debts = list(state.debts.items())
+    debt_ids = {key: -(index + 1) for index, (key, _) in enumerate(debts)}
+    return RecalculatedTrainingInputs(
+        results=[
+            TrainingYearResult(service_year=year, training_type=kind, **values)
+            for (year, kind), values in state.results.items()
+        ],
+        carryovers=[
+            TrainingCarryover(
+                id=debt_ids[key], origin_year=debt.origin_year,
+                original_hours=debt.original_hours, remaining_hours=debt.remaining_hours,
+            )
+            for key, debt in debts
+        ],
+        allocations=[
+            (debt_ids[allocation.debt_key], state.education_years[allocation.education_id], allocation.hours)
+            for allocation in state.allocations
+        ],
+    )
 
 
 def load_recalculated_training_inputs(

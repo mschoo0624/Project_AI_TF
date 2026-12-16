@@ -235,8 +235,10 @@ def test_supported_business_write_routes_use_actual_prefixes():
     excluded = {'/postponements/resolve-applicant', '/postponements/verify', '/prosecution-documents/preview',
                 '/prosecution-documents/download-bundle',
                 '/reservists/training-schedules/{schedule_id}/enable-demo-early-save',
+                '/reservists/training-schedules/{schedule_id}/results-import/preview',
                 '/organization/{node_id}/auto-fill/preview',
                 '/organization/{node_id}/auto-fill/validate',
+                '/organization/{node_id}/ranking-rules/try',
                 '/squads/assignments/review-warning'}
     for router in routers:
         for route in router.routes:

@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from .extraction import ModelError, catalog, extract_application, selected_fields
 from .verification import BASE, Evaluation, rules_catalog, verify_application
-from .periods import suggest_period
+from .periods import document_period
 from . import submissions
 from .layout import refine_evidence_boxes
 from .review_decision import apply_decision, linked_postponement, prepare_review, require_complete
@@ -79,12 +79,21 @@ def queue_analysis(id):
 
 
 def review_item(item):
+    item['received_on'] = submissions.received_on(item)
     try:
         refine_evidence_boxes(submissions.root()/(item['id']+'.pdf'), item.get('extraction', {}).get('fields', {}))
     except Exception:
         # Coordinate refinement must not prevent review of a damaged original.
         logging.getLogger(__name__).warning('Could not refine PDF evidence positions for %s', item['id'])
     return prepare_review(item)
+
+
+def _verification_context(item, context):
+    # 신청일은 접수 기록에서만 읽는다. 시험 원서 접수일 등 PDF의 날짜는 별도 근거다.
+    received = submissions.received_on(item)
+    if received:
+        context['application_date'] = {'value': received, 'source': f"submission:{item['id']}:received_on"}
+    return context
 
 
 def analyze_submission(id):
@@ -102,7 +111,7 @@ def analyze_submission(id):
             extraction = extract_application(submissions.root()/(id+'.pdf'), item['application_type'],
                 applicant_name=item['applicant_name'] or None,
                 cancelled=cancelled)
-            verification = verify_application([extraction], {})
+            verification = verify_application([extraction], _verification_context(item, {}))
             def finish(row):
                 if row.get('analysis_state') != 'analyzing' or row.get('analysis_run') != run_id: return
                 field = extraction.get('fields', {}).get('subject_name', {})
@@ -178,11 +187,9 @@ def training_overlap(id: str, start: date, end: date):
                 yield evaluator.evaluate(rule)
             yield from periods(rule.get('children', []))
     checks = list(periods(entry.get('common', []) + entry['checks'] + entry.get('comparison_checks', [])))
-    suggestion = suggest_period(item)
+    suggestion = document_period(item)
     endpoints = [suggestion['date_evidence'][key] for key in ('start_date', 'end_date')]
-    if suggestion['status'] == 'suggested' and all(
-            point['value'] and point['evidence'] and 'created_at' not in point['fields']
-            for point in endpoints):
+    if suggestion['status'] == 'suggested' and all(point['value'] and point['evidence'] for point in endpoints):
         period_start, period_end = (date.fromisoformat(point['value']) for point in endpoints)
         overlaps = period_start <= end and start <= period_end
         checks.append({
@@ -288,13 +295,16 @@ def submission_pdf(id: str, download: bool = False):
 
 @router.post('/submissions', status_code=202)
 def create_submission(application_type: str = Form(...), military_number: str = Form(''),
-                      applicant_name: str = Form(''), file: UploadFile = File(...)):
+                      applicant_name: str = Form(''), file: UploadFile = File(...),
+                      received_on: str | None = Form(None)):
     try: application, _ = selected_fields(application_type)
     except ValueError as exc: raise HTTPException(422, str(exc)) from exc
     id = 'qwen_' + uuid4().hex
     path = None
     completed = False
     try:
+        created_at = submissions.now()
+        received_on = submissions.validate_receipt(received_on, created_at)
         path = submissions.root() / (id + '.pdf')
         write_upload(file, path)
         item = submissions.save({'id': id, 'filename': Path(file.filename or 'document.pdf').name,
@@ -303,7 +313,8 @@ def create_submission(application_type: str = Form(...), military_number: str = 
             'reason_category': application['label'], 'extraction': {'fields': {}, 'application_type': application_type},
             'analysis_state': 'queued', 'analysis_error': None, 'review_checks': {}, 'review_revision': 0,
             'verification': None, 'context': {}, 'status': 'pending', 'note': None,
-            'confirmation_requested': False, 'created_at': submissions.now(), 'decided_at': None})
+            'confirmation_requested': False, 'created_at': created_at, 'received_on': received_on,
+            'decided_at': None})
         completed = True
         queue_analysis(id)
         return review_item(item)
@@ -402,7 +413,7 @@ def set_identity(id: str, payload: IdentityRequest):
 def verify_submission(id: str, payload: StoredVerification):
     item = stored(id)
     require_complete(item)
-    context = {k: v.model_dump() for k, v in payload.context.items()}
+    context = _verification_context(item, {k: v.model_dump() for k, v in payload.context.items()})
     if context.get('applicant_service_number', {}).get('value', '') != item['military_number']:
         raise HTTPException(422, '제출 대상자와 검증 대상자가 다릅니다.')
     result = verify_application([item['extraction']], context)

@@ -1,5 +1,5 @@
 """Durable submission storage for the Qwen service, kept in the shared business database."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from contextlib import contextmanager
 import json
 import os
@@ -23,12 +23,39 @@ def validate_schema(db) -> None:
 
 SUMMARY_KEYS = (
     'id', 'filename', 'military_number', 'applicant_name', 'application_type',
-    'reason_category', 'status', 'note', 'confirmation_requested', 'created_at',
+    'reason_category', 'status', 'note', 'confirmation_requested', 'created_at', 'received_on',
     'decided_at', 'approved_at', 'revoked_at', 'analysis_state', 'analysis_error',
     'analysis_completed_at', 'reanalysis', 'review_revision',
 )
 SUMMARY_FIELDS = {'document_title': 'document_title', 'issued_on': 'issued_on',
                   'document_number': 'document_number', 'occupation': 'job_title'}
+
+
+def received_on(item: dict) -> str | None:
+    """Use the application receipt date. Older uploads only recorded a UTC timestamp."""
+    value = item.get('received_on')
+    try:
+        if value is not None:
+            return value if date.fromisoformat(value).isoformat() == value else None
+        uploaded = datetime.fromisoformat(item['created_at'].replace('Z', '+00:00'))
+        if uploaded.tzinfo is None:
+            uploaded = uploaded.replace(tzinfo=timezone.utc)
+        return uploaded.astimezone(timezone(timedelta(hours=9))).date().isoformat()
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def validate_receipt(value: str | None, created_at: str) -> str:
+    uploaded = received_on({'created_at': created_at})
+    if not uploaded:
+        raise ValueError('업로드 일시를 확인하세요.')
+    if value is None:
+        return uploaded
+    if not received_on({'received_on': value}):
+        raise ValueError('신청 접수일을 YYYY-MM-DD 형식의 유효한 날짜로 입력하세요.')
+    if value > uploaded:
+        raise ValueError('신청 접수일은 업로드 날짜보다 늦을 수 없습니다.')
+    return value
 
 
 def root():
@@ -134,6 +161,7 @@ def list_summaries():
         for row in db.execute(query, paths):
             values = json.loads(row[0])
             item = dict(zip(SUMMARY_KEYS, values))
+            item['received_on'] = received_on(item)
             for index, name in enumerate(SUMMARY_FIELDS):
                 status, value = values[len(SUMMARY_KEYS)+index*2:len(SUMMARY_KEYS)+index*2+2]
                 item[name] = value if status == 'observed' else None

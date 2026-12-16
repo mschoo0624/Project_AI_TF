@@ -289,7 +289,9 @@ def list_assignment_candidates(
 ) -> dict[str, dict[str, list[dict[str, object]]]]:
 	
 	people = db.scalars(select(Person).order_by(Person.military_number)).all()
-	groups = grouped_candidates(people, position, branch)
+	from user.app.services.ranking_rules import rules_by_unit
+
+	groups = grouped_candidates(people, position, branch, rules_by_unit(db))
 	return {
 		branch_name: {
 			personnel_category: [

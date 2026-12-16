@@ -64,7 +64,7 @@ def test_cancellation_stops_followup_model_calls():
 
 
 def test_medical_pdf_period_uses_split_date_cells_and_ignores_blank_hospital_dates():
-    from backend.classifier_agent.periods import suggest_period
+    from backend.classifier_agent.periods import document_period, suggest_period
 
     path = Path(__file__).resolve().parents[3] / 'frontend/public/pdfs/보류연기자예시/홍길동.pdf'
 
@@ -86,8 +86,11 @@ def test_medical_pdf_period_uses_split_date_cells_and_ignores_blank_hospital_dat
     extraction = ex.extract_application(path, 'postponement.illness', client=client)
     assert extraction['fields']['admission_date']['status'] == 'missing'
     assert extraction['fields']['discharge_date']['status'] == 'missing'
-    period = suggest_period({'application_type': 'postponement.illness',
-                             'analysis_state': 'completed', 'extraction': extraction})
+    item = {'application_type': 'postponement.illness', 'analysis_state': 'completed',
+            'extraction': extraction, 'received_on': '2026-12-14'}
+    application = suggest_period(item)
+    assert (application['start_date'], application['end_date']) == ('2026-12-14', '2027-02-03')
+    period = document_period(item)
     assert (period['start_date'], period['end_date']) == ('2026-12-10', '2027-02-03')
     for endpoint in period['date_evidence'].values():
         quotes = [proof['quote'] for proof in endpoint['evidence']]

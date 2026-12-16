@@ -38,6 +38,7 @@ from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.user import User
+from user.app.services.person_training_results import past_result
 from user.app.models.training_recalculation import (
 	TrainingCarryover,
 	TrainingCarryoverResolution,
@@ -66,9 +67,11 @@ from user.app.services.training import (
 	training_round_sequence_error,
 )
 from user.app.services.training_recalculation import (
+	_today_korea,
 	postponement_limit_warnings,
 	recalculate_all_people,
 	recalculate_person,
+	transfer_hours_for_year,
 )
 from user.app.services.auth import require_approver, require_scheduler, require_viewer
 
@@ -272,6 +275,11 @@ def get_training_hours(
 	person = _get_person_or_404(military_number, db)
 	inputs = load_training_inputs(db, [person])[military_number]
 	progress = all_training_progress(db, person, inputs=inputs)
+	if person.service_year is not None and 0 <= person.service_year < len(progress):
+		year = person.service_year
+		progress[year]["transfer_hours"] = transfer_hours_for_year(
+			db, inputs.records_by_year.get(year, []), year, _today_korea().year,
+		)
 	trigger_ids = {item['record_id'] for item in training_absence_assessment(db, person, inputs=inputs).triggers}
 	year_results = db.scalars(
 		select(TrainingYearResult).where(TrainingYearResult.person_id == military_number)
@@ -367,6 +375,7 @@ def get_training_hours(
 				"source_kind": record.source_kind,
 				"confirmed_by": record.confirmed_by,
 				"version": record.version,
+				"correction_reason_required": past_result(record, person, _today_korea()),
 				"required_hours": training_record_required_hours(
 					record.training_type, record.education_year,
 					mobilization_status_for_year(db, person, record.education_year, inputs=inputs),

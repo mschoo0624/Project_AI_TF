@@ -115,6 +115,7 @@ def test_main_server_connects_classifier_lifecycle_and_routes(client, monkeypatc
         monkeypatch.setenv('DB_REPAIR_LEGACY_DATA', repair_mode)
     initialization_calls = []
     monkeypatch.setattr(main, 'init_db', lambda **kwargs: initialization_calls.append(kwargs))
+    monkeypatch.setattr(main, 'seed_debug_accounts', lambda bind: None)
     monkeypatch.setattr(main, 'seed_initial_examples', lambda bind: None)
     for name in ('initialize_prediction_cache', 'initialize_attendance_cache', '_reconcile_due_training_records'):
         monkeypatch.setattr(main, name, lambda: None)
@@ -232,16 +233,17 @@ def test_display_overlap_rejects_incomplete_or_untrusted_periods(client, fault):
     assert api.submissions.get(item['id']) == before
 
 
-def test_exam_application_day_fallback_is_not_document_overlap_evidence(client):
+def test_exam_application_receipt_is_not_document_overlap_evidence(client):
+    from backend.classifier_agent.periods import suggest_period
     from backend.tests.classifier.helpers import document
     item = upload(client)
     api.submissions.update(item['id'], lambda row: row.update(
-        application_type='postponement.exam', created_at='2026-12-10T16:00:00Z',
+        application_type='postponement.exam', created_at='2026-12-10T16:00:00Z', received_on='2026-12-09',
         extraction=document('postponement.exam', {'exam_date': ['2027-01-12', '2027-01-13']})))
     before = api.submissions.get(item['id'])
-    suggestion = api.suggest_period(before)
+    suggestion = suggest_period(before)
     assert suggestion['status'] == 'suggested'
-    assert suggestion['start_date'] == '2026-12-11'
+    assert suggestion['start_date'] == '2026-12-09'
     response = client.get(f"/submissions/{item['id']}/training-overlap?start=2027-01-04&end=2027-01-06")
     assert response.status_code == 200
     assert response.json()['overlaps'] is False
@@ -356,6 +358,45 @@ def enqueue(client):
                            files={'file': ('test.pdf', b'%PDF-fixture')})
     assert response.status_code == 202
     return response.json()
+
+
+def test_received_on_is_independent_of_upload_and_survives_reanalysis(client, monkeypatch):
+    uploaded = '2026-12-14T16:30:00+00:00'  # December 15 in Korea
+    monkeypatch.setattr(api.submissions, 'now', lambda: uploaded)
+    response = client.post('/submissions', data={
+        'application_type': 'postponement.illness', 'received_on': '2026-12-12', 'military_number': '22-1',
+    }, files={'file': ('test.pdf', b'%PDF-fixture')})
+    assert response.status_code == 202
+    item = response.json()
+    key = item['id']
+    api.analyze_submission(key)
+    assert client.post(f'/submissions/{key}/reanalyze').status_code == 202
+    api.analyze_submission(key)
+    assert client.post(f'/submissions/{key}/verify', json={'context': {
+        'applicant_service_number': {'value': '22-1', 'source': 'DB'},
+        'application_date': {'value': '2026-01-01', 'source': 'manual'},
+    }}).status_code == 200
+    recorded = api.submissions.get(key)
+    assert recorded['context']['application_date']['value'] == '2026-12-12'
+    for row in (item, recorded, client.get(f'/submissions/{key}').json(),
+                client.get('/submissions?summary=true').json()[0]):
+        assert row['received_on'] == '2026-12-12'
+        assert row['created_at'] == uploaded
+    assert enqueue(client)['received_on'] == '2026-12-15'
+    api.submissions.update(key, lambda row: row.pop('received_on'))
+    assert client.get(f'/submissions/{key}').json()['received_on'] == '2026-12-15'
+    assert 'received_on' not in api.submissions.get(key)
+
+
+@pytest.mark.parametrize('received_on', ['2026-02-29', '20261212', '2026-12-16'])
+def test_invalid_receipt_rejected_before_upload(client, monkeypatch, received_on):
+    monkeypatch.setattr(api.submissions, 'now', lambda: '2026-12-14T16:30:00Z')
+    response = client.post('/submissions', data={
+        'application_type': 'postponement.illness', 'received_on': received_on,
+    }, files={'file': ('test.pdf', b'%PDF-fixture')})
+    assert response.status_code == 422 and '접수일' in response.json()['detail']
+    assert not api.submissions.list_all()
+    assert not list(api.submissions.root().glob('*.pdf'))
 
 
 def test_submission_is_saved_before_analysis_and_queued_cancel_prevents_work(client, monkeypatch):

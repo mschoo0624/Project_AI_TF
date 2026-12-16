@@ -11,6 +11,7 @@ __pycache__/
 !/backend/project_ai_tf_demo.db
 *.db-wal
 *.db-shm
+*.bak-*
 # Preserve retired classifier uploads locally without tracking them after code removal.
 /backend/classifier_agent_old/
 

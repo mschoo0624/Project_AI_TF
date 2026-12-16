@@ -47,6 +47,38 @@ beforeEach(() => {
   }
 })
 
+test('PDF upload sends the received date separately and rejects missing or future dates', async () => {
+  const file = new File(['%PDF'], 'proof.pdf', { type: 'application/pdf' })
+  await classifier.uploadSubmission(file, rows[0].application_type, '2020-03-02', person)
+  const sent = calls[0]
+  assert.equal(sent.url, '/classifier-api/submissions')
+  assert.equal(sent.method, 'POST')
+  assert.equal(sent.body.get('file').name, file.name)
+  assert.equal(sent.body.get('received_on'), '2020-03-02')
+  assert.equal(sent.body.get('military_number'), person.military_number)
+  assert.equal(sent.body.has('created_at'), false)
+  for (const invalid of ['', '9999-12-31']) {
+    await assert.rejects(classifier.uploadSubmission(file, rows[0].application_type, invalid, null), /신청 접수일/)
+  }
+  assert.equal(calls.length, 1)
+})
+
+test('all review views use receipt dates, falling back to the Korean upload date for older records', async () => {
+  rows[0].received_on = '2026-04-27'
+  rows[0].issued_on = '2026-04-01'
+  rows[1].created_at = '2026-05-01T15:01:00Z'
+  rows[2].received_on = '2026-04-22'
+  const { people, queue, completed, as_of } = await api.fetchBootstrap()
+  assert.equal(queue[0].application_date, '2026-04-27')
+  assert.equal(queue[0].issued, '2026-04-01')
+  const koreaToday = classifier.koreaDate(new Date(as_of))
+  assert.equal(queue[0].waiting_days, Math.max(0, (Date.parse(koreaToday) - Date.parse('2026-04-27')) / 86400000))
+  assert.equal(queue[1].application_date, '2026-05-02')
+  assert.equal(completed[0].application_date, '2026-04-22')
+  assert.deepEqual(people[0].documents.map(doc => doc.application_date), ['2026-04-27', '2026-05-02', '2026-04-22'])
+  assert.match(classifier.submissionDates(rows[0]), /신청 접수일 2026-04-27.*업로드 일시 2026-05-01 09:00:00/)
+})
+
 test('all views share real submissions and pending confirmation counts', async () => {
   const data = await api.fetchBootstrap()
   assert.equal(data.people.length, 1)

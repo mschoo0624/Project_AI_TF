@@ -17,7 +17,6 @@ from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.user import User
-from user.app.models.training_recalculation import TrainingCarryover
 from user.app.schemas.transfer_intake import (
 	TransferIntakeCreate,
 	TransferIntakeRead,
@@ -229,6 +228,11 @@ def confirm_transfer_intake(
 			raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Transfer submission is no longer pending")
 		if db.get(Person, transfer.military_number) is not None:
 			raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Military number already exists")
+		if transfer.carryovers:
+			raise HTTPException(
+				status_code=status.HTTP_409_CONFLICT,
+				detail="이월 훈련 기록이 포함되어 있습니다. 이월 내역을 검토하고 승인하기 전에는 전입을 확정할 수 없습니다.",
+			)
 
 		choice = payload or TransferConfirmation()
 		person_details = dict(transfer.person_details)
@@ -255,24 +259,13 @@ def confirm_transfer_intake(
 				confirmed_by=item.get("confirmed_by"),
 				notes=item.get("notes"),
 			))
-		for item in transfer.carryovers or []:
-			db.add(TrainingCarryover(
-				person_id=transfer.military_number,
-				origin_year=item["origin_year"],
-				training_type=item["training_type"],
-				origin_round=item["origin_round"],
-				current_round=item["current_round"],
-				original_hours=item["hours"],
-				imported_hours=item["hours"],
-				remaining_hours=item["hours"],
-				status="open",
-				reason_code="transfer_import",
-			))
 		transfer.status = "confirmed"
 		transfer.reviewed_at = datetime.now(timezone.utc)
+		db.flush()
 		recalculate_person(
 			db, person.military_number, 1, "transfer", actor.username if isinstance(actor, User) else "transfer intake",
 			actor_user_id=actor.id if isinstance(actor, User) else None,
+			preserve_history=True,
 		)
 		if choice.leave_unassigned:
 			assignment_reason = "등록 후 편성 대상으로 남겨 두었습니다."

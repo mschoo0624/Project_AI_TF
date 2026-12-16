@@ -416,17 +416,24 @@ def test_database_failure_removes_only_new_file_and_rolls_back(store):
     assert install(store)['created'] is True
 
 
-def test_shared_seed_keeps_both_applications_separate_and_preserves_later_decisions(store):
+def test_shared_seed_registers_each_document_once_and_preserves_later_decisions(store):
     engine, folder = store
     first = example.seed_demo_applications(engine, pdf_dir=folder)
-    assert set(first) == {'postponement.illness', 'postponement.exam'}
+    assert set(first) == {
+        'postponement.illness', 'postponement.exam', 'statutory.police', 'statutory.firefighter',
+        'policy.basic_livelihood', 'policy.school_teacher', 'policy.long_illness', 'postponement.family_event',
+    }
     assert all(result['created'] for result in first.values())
+    assert {seed.source_pdf for seed in example.EXAMPLES} == set(example.SOURCE_PDF.parent.glob('*.pdf'))
     for seed in example.EXAMPLES:
         item = payload(engine, seed.submission_id)
         fixture = json.loads(seed.fixture_path.read_text(encoding='utf-8'))
         assert item['applicant_name'] == seed.applicant_name
         assert item['application_type'] == seed.application_type
         assert item['military_number'] == seed.person_id
+        assert item['received_on'] == {'홍길동': '2026-12-10', '홍진호': '2026-12-11'}.get(
+            seed.applicant_name, '2026-12-14')
+        assert item['created_at'] == fixture['provenance']['submitted_at']
         assert item['extraction'] == fixture['extraction']
         assert item['status'] == 'pending' and item['analysis_state'] == 'completed'
         assert item['review_checks'] == {} and item['decided_at'] is None
@@ -447,11 +454,16 @@ def test_shared_seed_keeps_both_applications_separate_and_preserves_later_decisi
     assert payload(engine, exam['id']) == exam
     assert payload(engine)['status'] == 'pending'
     with Session(engine) as db:
-        assert len(db.scalars(select(Person)).all()) == 2
+        assert len(db.scalars(select(Person)).all()) == len(first)
         applications = db.scalars(select(Postponement)).all()
-        assert len(applications) == 2
+        assert len(applications) == len(first)
+        assert {row.category for row in applications if row.type == 'delay'} == {
+            'postponement.illness', 'postponement.exam', 'postponement.family_event'}
+        assert {row.category for row in applications if row.type == 'hold'} == {
+            'statutory.police', 'statutory.firefighter', 'policy.basic_livelihood',
+            'policy.school_teacher', 'policy.long_illness'}
         assert {item.person_id for item in applications} == {seed.person_id for seed in example.EXAMPLES}
-        assert db.scalar(text('SELECT COUNT(*) FROM submissions')) == 3
+        assert db.scalar(text('SELECT COUNT(*) FROM submissions')) == len(first) + 1
         assert not db.execute(text('PRAGMA foreign_key_check')).all()
 
 

@@ -19,14 +19,14 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
 from user.app.services.assignment import (
-    begin_assignment_write_lock, cadre_priority_for_root, personnel_category, place_person,
+    begin_assignment_write_lock, personnel_category, place_person,
 )
 from user.app.services.audit import record_change
 from user.app.services.formation_rules import (
     CATEGORY_LABELS, CATEGORY_ORDER, DRIVER_POSITION, SQUAD_CATEGORIES, PlacementContext, RankedCandidate,
-    _normalized_unit, group_order, person_categories, rank_people, resolve_cadre_priority,
-    saved_cadre_priority, training_info, validate_cadre_priority,
+    _normalized_unit, group_order, person_categories, rank_people, training_info,
 )
+from user.app.services.ranking_rules import TIER_LABELS, RankingRules, rules_for_root
 
 KINDS = {"root", "company", "platoon", "squad"}
 ALLOWED_CHILDREN = {
@@ -364,12 +364,13 @@ def _copy_members(context: PlacementContext) -> dict[int, list[Person]]:
 
 def plan_vacancies(
     db: Session, selected_id: int, people: list[Person] | None = None,
-    cadre_priority: Iterable[str] | None = None, context: PlacementContext | None = None,
+    rules: RankingRules | None = None, context: PlacementContext | None = None,
 ) -> dict[str, object]:
     """Dry-run the scoped auto-fill with the shared ranking and target ordering (no writes).
 
     People are processed by squad category (5~6년차, 7~8년차, 동원지정, 동원미지정), then
-    compatible group, then 1/2/3순위; each goes to the first squad of the shared ordering.
+    compatible group, then 1·2·3순위·기타 under the 동대's ranking rules; each goes to the
+    first squad of the shared ordering.
     """
     _, root, scope_ids, _ = _scope(db, selected_id)
     if not scope_ids:
@@ -379,7 +380,7 @@ def plan_vacancies(
     unassigned = [person for person in population if person.squad_id is None]
     context = context or PlacementContext.load(db, unassigned)
     context.add_people(db, unassigned)
-    order, source = cadre_priority_for_root(db, root.name, cadre_priority)
+    rules = rules or rules_for_root(root)
     excluded: dict[str, str] = {}
     available: list[Person] = []
     for person in unassigned:
@@ -388,7 +389,7 @@ def plan_vacancies(
             available.append(person)
         else:
             excluded[person.military_number] = reason
-    ranked = rank_people(available, order)
+    ranked = rank_people(available, rules)
     ranking = {item.person.military_number: item for item in ranked}
     members = _copy_members(context)
     planned: list[tuple[Person, int]] = []
@@ -422,13 +423,13 @@ def plan_vacancies(
         "unplaced": unplaced,
         "unplaced_by_reason": dict(Counter(unplaced.values())),
         "ranking": ranking, "members": members, "context": context, "scope_ids": scope_ids,
-        "cadre_priority": list(order), "cadre_priority_source": source,
+        "rules": rules,
     }
 
 
 def _snapshot_id(
     db: Session, context: PlacementContext, node_ids: list[int], people: list[Person],
-    statuses: dict[str, list[str]], cadre_priority: list[str],
+    statuses: dict[str, list[str]], rules: RankingRules,
 ) -> str:
     """Digest of everything a preview depends on; any change forces a new preview."""
     nodes = _nodes(db)
@@ -446,7 +447,8 @@ def _snapshot_id(
         "blockers": {key: context.blockers[key] for key in sorted(context.blockers)},
         "categories": {key: context.categories[key] for key in sorted(context.categories)},
         "statuses": statuses,
-        "cadre_priority": cadre_priority,
+        # The ranking rules decide the plan; a saved change forces a new preview.
+        "ranking_rules": {"version": rules.version, "fingerprint": rules.fingerprint},
         "audit_log_watermark": db.scalar(select(func.max(AuditLog.id))) or 0,
     }
     return sha256(json.dumps(
@@ -518,13 +520,14 @@ def _driver_report(
 
 
 def _formation_plan_data(
-    db: Session, selected_id: int, cadre_priority: Iterable[str] | None = None,
+    db: Session, selected_id: int, rules: RankingRules | None = None,
 ) -> dict[str, object]:
     from user.app.services.person_status import operational_statuses, prosecution_review_people
 
     _, root, scope_ids, node_ids = _scope(db, selected_id)
     people = list(db.scalars(select(Person).order_by(Person.military_number)))
-    plan = plan_vacancies(db, selected_id, people=people, cadre_priority=cadre_priority)
+    plan = plan_vacancies(db, selected_id, people=people, rules=rules)
+    rules = plan["rules"]
     context: PlacementContext = plan["context"]
     ranking: dict[str, RankedCandidate] = plan["ranking"]
     statuses = operational_statuses(db, people)
@@ -569,10 +572,10 @@ def _formation_plan_data(
         for squad in squads if squad["driver_count"] == 0
     ]
     available = [
-        {"priority": priority, "label": f"{priority}순위",
+        {"priority": priority, "label": TIER_LABELS[priority - 1],
          "people": [{**row(item.person), "unplaced_reason": plan["unplaced"].get(item.person.military_number)}
                     for item in leftover if item.priority == priority]}
-        for priority in (1, 2, 3)
+        for priority in range(1, len(TIER_LABELS) + 1)
     ]
     rows = []
     for person in people:
@@ -593,9 +596,8 @@ def _formation_plan_data(
     return {
         "scope_id": selected_id,
         "root_name": root.name,
-        "snapshot_id": _snapshot_id(db, context, node_ids, people, statuses, plan["cadre_priority"]),
-        "cadre_priority": plan["cadre_priority"],
-        "cadre_priority_source": plan["cadre_priority_source"],
+        "snapshot_id": _snapshot_id(db, context, node_ids, people, statuses, rules),
+        "ranking_rules": rules.summary(),
         "counts": {
             "total_people": len(people),
             "assigned": sum(person.squad_id is not None for person in people),
@@ -617,11 +619,9 @@ def _formation_plan_data(
     }
 
 
-def formation_overview(
-    db: Session, selected_id: int, cadre_priority: Iterable[str] | None = None,
-) -> dict[str, object]:
+def formation_overview(db: Session, selected_id: int) -> dict[str, object]:
     """Dry-run preview: proposed people per squad, remaining people by 순위, exclusions and counts."""
-    return _formation_plan_data(db, selected_id, cadre_priority)
+    return _formation_plan_data(db, selected_id)
 
 
 def _validate_plan(
@@ -686,7 +686,7 @@ def _validate_plan(
 def validate_formation_plan(
     db: Session, selected_id: int, placements: list[tuple[str, int]],
     focus_person: str | None = None, focus_squad: int | None = None,
-    releases: Iterable[str] = (), cadre_priority: Iterable[str] | None = None,
+    releases: Iterable[str] = (),
 ) -> dict[str, object]:
     """Validate an edited (swapped) plan and, for focus_person, list valid targets.
 
@@ -694,7 +694,7 @@ def validate_formation_plan(
     every per-squad rejection reason come from the shared placement rules here.
     With focus_squad, also list every person who may take a seat in that squad under the
     edited plan, even when it is full: each row says whether an open seat accepts them
-    and which seated members they may replace (ranked with the shared 1/2/3순위 rule).
+    and which seated members they may replace (ranked with the shared 순위 rule of the 동대).
     """
     _, root, scope_ids, _ = _scope(db, selected_id)
     releases = list(releases)
@@ -743,8 +743,8 @@ def validate_formation_plan(
                 options[person.military_number] = (error is None, replaceable)
             else:
                 blocked[error.split(" (")[0]] += 1
-        order, source = cadre_priority_for_root(db, root.name, cadre_priority)
-        ranked = sorted(rank_people(assignable, order), key=lambda item: item.key)
+        rules = rules_for_root(root)
+        ranked = sorted(rank_people(assignable, rules), key=lambda item: item.key)
         training = training_info(db, [item.person for item in ranked])
         from user.app.services.person_status import prosecution_review_people
 
@@ -769,8 +769,7 @@ def validate_formation_plan(
             "seated": seated,
             "remaining_seats": max(0, info.capacity - seated),
             "seated_members": [member.military_number for member in seated_members],
-            "cadre_priority": list(order),
-            "cadre_priority_source": source,
+            "ranking_rules": rules.summary(),
             "assignable": rows,
             "blocked_by_reason": dict(blocked),
             "driver_count": sum(_is_driver(member) for member in seated_members),
@@ -783,18 +782,24 @@ def confirm_formation_preview(
     db: Session, selected_id: int, snapshot_id: str,
     actor_user_id: int, actor_label: str,
     placements: list[tuple[str, int]] | None = None,
-    cadre_priority: Iterable[str] | None = None,
     releases: Iterable[str] | None = None,
+    ranking_rules_version: int | None = None,
 ) -> dict[str, object]:
     """Apply the reviewed (possibly edited) plan in one write transaction.
 
-    Takes the same write lock as manual assign and release, rejects a stale preview,
-    re-validates the whole edited plan (swapped-out members and every placement) with the
-    shared rules and audits each person. Training, carryover and annual rows are untouched.
+    Takes the same write lock as manual assign and release, rejects a stale preview
+    (including one built with older ranking rules), re-validates the whole edited plan
+    (swapped-out members and every placement) with the shared rules and audits each
+    person. Training, carryover and annual rows are untouched.
     """
     try:
         begin_assignment_write_lock(db)
-        current = _formation_plan_data(db, selected_id, cadre_priority)
+        current = _formation_plan_data(db, selected_id)
+        rules_now = current["ranking_rules"]
+        if ranking_rules_version is not None and ranking_rules_version != rules_now["version"]:
+            raise FormationPreviewChanged(
+                "미리보기 후 순위 기준이 변경되었습니다. 다시 미리보기해 주세요."
+            )
         if current["snapshot_id"] != snapshot_id:
             raise FormationPreviewChanged(
                 "미리보기 후 인원·자격·분대 정보가 변경되었습니다. 다시 미리보기해 주세요."
@@ -876,8 +881,7 @@ def confirm_formation_preview(
             after_data=json.dumps({
                 "assigned": len(assigned), "released": len(released),
                 "released_people": [row["military_number"] for row in released],
-                "cadre_priority": current["cadre_priority"],
-                "cadre_priority_source": current["cadre_priority_source"],
+                "ranking_rules": {key: rules_now[key] for key in ("version", "fingerprint", "source")},
                 "edited": placements != default_plan or bool(released),
                 "review_warnings": sorted(flagged),
             }, ensure_ascii=False),
@@ -904,7 +908,7 @@ def confirm_formation_preview(
             "remaining_eligible": current["counts"]["eligible_candidates"] - len(assigned),
             "excluded_candidates": current["counts"]["excluded_candidates"],
             "excluded_by_reason": current["excluded_by_reason"],
-            "cadre_priority": current["cadre_priority"],
+            "ranking_rules": current["ranking_rules"],
         }
     except Exception:
         db.rollback()
@@ -943,27 +947,144 @@ def set_squad_category(
         raise
 
 
-def save_cadre_priority(
-    db: Session, node_id: int, order: Iterable[str] | None,
-    actor_user_id: int | None = None, actor_label: str = "system",
+class RankingRulesChanged(ValueError):
+    """The saved ranking rules changed since the editor loaded them."""
+
+
+def _ranking_pool(db: Session, root: OrganizationNode) -> tuple[PlacementContext, list[Person]]:
+    """Unassigned, formation-eligible people of the 동대: the pool the 순위 lists show."""
+    root_name = _normalized_unit(root.name)
+    people = list(db.scalars(select(Person).where(Person.squad_id.is_(None)).order_by(Person.military_number)))
+    context = PlacementContext.load(db, people)
+    pool = [person for person in people
+            if _normalized_unit(person.unit) == root_name and context.exclusion(person) is None]
+    return context, pool
+
+
+def _ranking_positions(
+    context: PlacementContext, pool: list[Person], rules: RankingRules,
+) -> dict[str, tuple[int, int, RankedCandidate]]:
+    """military_number -> (tier, ordinal inside the person's compatible group, ranking)."""
+    counters: Counter = Counter()
+    positions = {}
+    for item in sorted(rank_people(pool, rules), key=lambda ranked: (context.group(ranked.person), ranked.key)):
+        group = context.group(item.person)
+        counters[group] += 1
+        positions[item.person.military_number] = (item.priority, counters[group], item)
+    return positions
+
+
+def ranking_rules_diff(
+    db: Session, root: OrganizationNode, before: RankingRules, after: RankingRules,
 ) -> dict[str, object]:
-    """Save (or clear with None) the 동대's default 부사관·장교 1/2/3순위 criteria order."""
+    """Who moves under the new rules: tier label or order inside the compatible group."""
+    context, pool = _ranking_pool(db, root)
+    old = _ranking_positions(context, pool, before)
+    new = _ranking_positions(context, pool, after)
+    changes = []
+    for person in pool:
+        old_tier, old_order, old_rank = old[person.military_number]
+        new_tier, new_order, new_rank = new[person.military_number]
+        if (old_tier, old_order) == (new_tier, new_order):
+            continue
+        changes.append({
+            "military_number": person.military_number, "name": person.name,
+            "rank": person.rank, "position": person.position, "specialty": person.specialty,
+            "before": {"priority": old_tier, "label": TIER_LABELS[old_tier - 1], "order": old_order,
+                       "reason": old_rank.reason},
+            "after": {"priority": new_tier, "label": TIER_LABELS[new_tier - 1], "order": new_order,
+                      "reason": new_rank.reason},
+        })
+    changes.sort(key=lambda row: (row["after"]["priority"], row["after"]["order"], row["military_number"]))
+    return {
+        "pool_count": len(pool),
+        "changed_count": len(changes),
+        "tier_changed_count": sum(row["before"]["priority"] != row["after"]["priority"] for row in changes),
+        "changes": changes,
+    }
+
+
+def ranking_rules_view(db: Session, node_id: int) -> dict[str, object]:
+    from user.app.services.ranking_rules import SUB_ORDERS, catalog, describe
+
     root = _root_node(_nodes(db), node_id)
-    validated = validate_cadre_priority(order) if order is not None else None
+    rules = rules_for_root(root)
+    return {"root_id": root.id, "root_name": root.name, **describe(rules),
+            "catalog": catalog(), "sub_orders": SUB_ORDERS}
+
+
+def try_ranking_rules(db: Session, node_id: int, payload: object) -> dict[str, object]:
+    """Validate a draft rule set and list whose 순위 would change. Nothing is saved."""
+    from user.app.services.ranking_rules import describe, validate_rules
+
+    root = _root_node(_nodes(db), node_id)
+    current = rules_for_root(root)
+    trial = validate_rules(payload, current, version=current.version)
+    return {"root_id": root.id, "rules": describe(trial), **ranking_rules_diff(db, root, current, trial)}
+
+
+def _save_rules(
+    db: Session, node_id: int, expected_version: int, actor_user_id: int | None, actor_label: str,
+    build, action: str,
+) -> dict[str, object]:
+    from user.app.services.ranking_rules import describe, stored_version
+
     try:
-        previous = saved_cadre_priority(root)
-        root.cadre_priority = json.dumps(list(validated), ensure_ascii=False) if validated else None
+        begin_assignment_write_lock(db)
+        root = _root_node(_nodes(db), node_id)
+        current_version = stored_version(root)
+        if current_version != expected_version:
+            raise RankingRulesChanged(
+                "다른 사용자가 순위 기준을 먼저 변경했습니다. 새로 불러온 뒤 다시 저장해 주세요."
+            )
+        before = rules_for_root(root)
+        stored, after_cadre = build(before, current_version + 1)
+        previous_cadre = root.cadre_priority
+        root.ranking_rules = stored
+        root.cadre_priority = after_cadre
+        after = rules_for_root(root)
+        diff = ranking_rules_diff(db, root, before, after)
         _audit_organization(
-            db, actor_user_id, actor_label, "organization.cadre_priority", root.id,
-            {"cadre_priority": list(previous) if previous else None},
-            {"cadre_priority": list(validated) if validated else None},
+            db, actor_user_id, actor_label, action, root.id,
+            {"version": before.version, "source": before.source, "fingerprint": before.fingerprint,
+             "rules": before.canonical(), "cadre_priority": previous_cadre},
+            {"version": after.version, "source": after.source, "fingerprint": after.fingerprint,
+             "rules": after.canonical(), "cadre_priority": after_cadre,
+             "changed_count": diff["changed_count"]},
         )
         db.commit()
-        resolved, source = resolve_cadre_priority(None, validated)
-        return {"root_id": root.id, "cadre_priority": list(resolved), "source": source}
+        return {"root_id": root.id, "rules": describe(after), **diff}
     except Exception:
         db.rollback()
         raise
+
+
+def save_ranking_rules(
+    db: Session, node_id: int, payload: object, expected_version: int,
+    actor_user_id: int | None = None, actor_label: str = "system",
+) -> dict[str, object]:
+    """Save the 동대's 1·2·3순위·기타 rule set (optimistic version check, audited)."""
+    from user.app.services.ranking_rules import storage_json, validate_rules
+
+    def build(before: RankingRules, version: int):
+        rules = validate_rules(payload, before, version=version)
+        # The legacy 부사관·장교 order is superseded by the saved rules.
+        return storage_json(rules), None
+
+    return _save_rules(db, node_id, expected_version, actor_user_id, actor_label, build,
+                       "organization.ranking_rules")
+
+
+def reset_ranking_rules(
+    db: Session, node_id: int, expected_version: int,
+    actor_user_id: int | None = None, actor_label: str = "system",
+) -> dict[str, object]:
+    """Return the 동대 to the built-in default ranking (audited; the version keeps counting)."""
+    def build(before: RankingRules, version: int):
+        return json.dumps({"version": version, "reset": True}), None
+
+    return _save_rules(db, node_id, expected_version, actor_user_id, actor_label, build,
+                       "organization.ranking_rules_reset")
 
 
 def undo_formation_auto_fill(

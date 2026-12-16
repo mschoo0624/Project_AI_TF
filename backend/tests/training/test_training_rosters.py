@@ -22,6 +22,107 @@ from backend.tests.support.database import make_session
 from backend.tests.support.training_api import authenticated_client, make_result_record
 
 
+def test_assignment_display_contract_is_read_only_and_matches_existing_decisions(caplog) -> None:
+    from user.app.database import Base
+
+    db = make_session()
+    current_year = date.today().year
+    people = [
+        Person(military_number=key, name=f"합성 {key}", branch="육군", rank="병장",
+               service_year=1, discharge_date=date(current_year - 1, 1, 1),
+               mobilization_status="동원미지정", status="active", is_test_data=True)
+        for key in ("FREE", "ASSIGNED", "ROUND2")
+    ]
+    schedule = TrainingSchedule(
+        title="합성 부과 명단", training_type="동원훈련Ⅱ형", training_round=1, service_year=1,
+        sessions=[TrainingSession(day_number=1, session_date=date.today() + timedelta(days=10), credited_hours=8)],
+    )
+    db.add_all([*people, schedule])
+    db.flush()
+    db.add_all([
+        Education(person_id="ASSIGNED", education_year=1, training_year=current_year, training_hours=0,
+                  training_type="동원훈련Ⅱ형", training_round=1, attendance_status="scheduled",
+                  schedule_id=schedule.id, scheduled_date=schedule.sessions[0].session_date),
+        Education(person_id="ROUND2", education_year=1, training_year=current_year, training_hours=0,
+                  training_type="동원훈련Ⅱ형", training_round=1, attendance_status="무단불참",
+                  confirmed_by="synthetic", scheduled_date=date.today() - timedelta(days=10)),
+    ])
+    client, headers = authenticated_client(db, User(username="selection-test", password_hash="unused", role="scheduler"))
+
+    def snapshot():
+        db.expire_all()
+        return {table.name: db.execute(select(table)).all() for table in Base.metadata.sorted_tables}
+
+    try:
+        before = snapshot()
+        request_id = "abcdef0123456789abcdef0123456789"
+        with caplog.at_level("INFO", logger="user.app.main"):
+            response = client.get(
+                f"/reservists/training-schedules/{schedule.id}/assignment-candidates",
+                headers={**headers, "X-Request-ID": request_id},
+            )
+        assert response.status_code == 200
+        assert response.headers["X-Request-ID"] == request_id
+        assert request_id in caplog.text
+        data = response.json()
+        assert data["counts"] == {"all": 3, "assignable": 1, "assigned": 1, "unavailable": 1}
+        assert data["military_numbers"] == ["FREE"]
+        rows = {row["military_number"]: row for row in data["people"]}
+        assert rows["FREE"]["hours_label"] == "잔여 32시간"
+        assert rows["FREE"]["personnel_category"] == "병사"
+        assert rows["ASSIGNED"]["assignment_state"] == "assigned"
+        assert rows["ROUND2"]["training_round"] == 2
+        assert rows["ROUND2"]["assignment_state"] == "unavailable"
+        assert list(data["unavailable_by_reason"].values()) == [1]
+        assert data["schedule"]["version"] == schedule.version
+        assert snapshot() == before
+
+        rejected = client.post(
+            f"/reservists/training-schedules/{schedule.id}/roster",
+            headers=headers, json={"person_ids": ["FREE", "ROUND2"]},
+        )
+        assert rejected.status_code == 422
+        assert rejected.headers["X-Request-ID"]
+        assert snapshot() == before
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_assignment_failures_keep_request_id_and_cors_without_leaking_server_errors(monkeypatch, caplog) -> None:
+    from user.app.api import training_results as api
+
+    db = make_session()
+    actor = User(username="selection-errors", password_hash="unused", role="viewer")
+    client, headers = authenticated_client(db, actor)
+    request_id = "abcdef0123456789abcdef0123456789"
+    headers = {**headers, "X-Request-ID": request_id, "Origin": "http://localhost:5173"}
+    try:
+        denied = client.post("/reservists/training-schedules/1/roster", headers=headers, json={"person_ids": ["TEST"]})
+        assert denied.status_code == 403
+        assert denied.headers["X-Request-ID"] == request_id
+        assert db.scalars(select(Education)).all() == []
+        actor.role = "scheduler"
+        db.commit()
+        monkeypatch.setattr(api, "schedule_assignment_targets", lambda *args: [])
+
+        def fail(*args):
+            raise RuntimeError("synthetic internal details")
+
+        monkeypatch.setattr(api, "assignment_selection_data", fail)
+        failed = client.get("/reservists/training-schedules/1/assignment-candidates", headers=headers)
+        assert failed.status_code == 500
+        assert failed.json() == {"detail": "요청을 처리하지 못했습니다. 다시 시도해 주세요."}
+        assert failed.headers["X-Request-ID"] == request_id
+        assert failed.headers["access-control-allow-origin"] == "http://localhost:5173"
+        assert failed.headers["access-control-expose-headers"] == "X-Request-ID"
+        assert request_id in caplog.text
+        assert "synthetic internal details" in caplog.text
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
 def test_schedule_assignment_candidates_match_training_plan_type() -> None:
     db = make_session()
     type_i_person = Person(

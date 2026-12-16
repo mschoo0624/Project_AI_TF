@@ -15,6 +15,7 @@ from user.app.models.organization import OrganizationNode
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.training_recalculation import TrainingCarryover, TrainingYearResult
 from user.app.schemas.transfer_intake import (
+	TransferCarryover,
 	TransferIntakeCreate,
 	TransferPersonDetails,
 	TransferTrainingRecord,
@@ -335,46 +336,21 @@ def test_transfer_squad_information_uses_configured_capacity_and_disables_full_o
 		assert "분대 구분 불일치" in incompatible["reason"]
 
 
-def test_transfer_assignment_preserves_carryover_and_annual_history(monkeypatch: pytest.MonkeyPatch) -> None:
-	import user.app.api.transfers as transfer_api
-
-	original_assign = transfer_api.confirm_assignment_selections
+def test_transfer_with_unapproved_carryover_stays_pending() -> None:
 	with make_session() as db:
-		add_squad(db, 1, name="squad")
-		db.commit()
-		transfer = submit_transfer_intake(transfer_payload(), db)
-		stored = db.get(TransferIntake, transfer.id)
-		stored.carryovers = [{
-			"origin_year": 24, "training_type": "동원훈련Ⅰ형",
-			"origin_round": 1, "current_round": 2, "hours": 8,
-		}]
-		db.commit()
-		snapshots: dict[str, tuple[tuple[object, ...], ...]] = {}
-
-		def snapshot(model, person_id: str) -> tuple[tuple[object, ...], ...]:
-			query = select(model).where(model.person_id == person_id)
-			if model is TrainingYearResult:
-				query = query.where(TrainingYearResult.service_year < 2)
-			return tuple(tuple(getattr(row, column.name) for column in model.__table__.columns)
-			             for row in db.scalars(query))
-
-		def check_preserved(*args, **kwargs):
-			person_id = args[1][0][0]
-			db.flush()
-			snapshots["carryovers_before"] = snapshot(TrainingCarryover, person_id)
-			snapshots["history_before"] = snapshot(TrainingYearResult, person_id)
-			result = original_assign(*args, **kwargs)
-			db.flush()
-			snapshots["carryovers_after"] = snapshot(TrainingCarryover, person_id)
-			snapshots["history_after"] = snapshot(TrainingYearResult, person_id)
-			return result
-
-		monkeypatch.setattr(transfer_api, "confirm_assignment_selections", check_preserved)
-		confirmed = confirm(db, transfer.id)
-		assert confirmed.assigned_squad_id == 1
-		assert snapshots["carryovers_before"] == snapshots["carryovers_after"]
-		assert snapshots["history_before"]
-		assert snapshots["history_before"] == snapshots["history_after"]
+		payload = transfer_payload()
+		payload.carryovers = [TransferCarryover(
+			origin_year=1, training_type="동원훈련Ⅰ형", origin_round=1, current_round=2, hours=8,
+		)]
+		transfer = submit_transfer_intake(payload, db)
+		with pytest.raises(HTTPException, match="이월 내역") as error:
+			confirm(db, transfer.id, leave_unassigned=True)
+		assert error.value.status_code == 409
+		assert db.get(TransferIntake, transfer.id).status == "pending"
+		assert db.get(Person, transfer.military_number) is None
+		assert not db.scalars(select(Education)).all()
+		assert not db.scalars(select(TrainingCarryover)).all()
+		assert not db.scalars(select(TrainingYearResult)).all()
 
 
 @pytest.mark.parametrize("mobilization", ["학생예비군", "일부보류"])

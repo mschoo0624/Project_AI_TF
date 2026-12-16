@@ -457,11 +457,13 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
         record = db.scalar(select(Education).where(Education.person_id == "TEST-0081",
                                                    Education.education_year == 1))
         record_id, version = record.id, record.version
+        token, _ = issue_session(db, db.scalar(select(User).where(User.username == "demo-chief")))
+        db.commit()
     response = client.post("/reservists/training-results/bulk-confirm", json={
         "idempotency_key": "demo-training-result", "entries": [{
             "education_id": record_id, "expected_version": version, "attendance_status": "이수", "training_hours": 32,
         }],
-    })
+    }, headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200, response.text
     changed = {row["military_number"]: row for row in get_json(client, "/persons/roster")}
     assert changed["TEST-0081"]["training_hours_summary"]["unmet_required_hours"] == 0

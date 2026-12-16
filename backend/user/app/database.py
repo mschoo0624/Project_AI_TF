@@ -45,6 +45,41 @@ def ensure_formation_category_columns(connection: Connection) -> None:
     node_columns = {column["name"] for column in inspect(connection).get_columns("organization_node")}
     if "cadre_priority" not in node_columns:
         connection.execute(text("ALTER TABLE organization_node ADD COLUMN cadre_priority VARCHAR(64)"))
+    if "ranking_rules" not in node_columns:
+        connection.execute(text("ALTER TABLE organization_node ADD COLUMN ranking_rules TEXT"))
+
+
+def backup_before_ranking_rules_migration(bind: Engine) -> Path | None:
+    """Online-backup a file DB once, right before the ranking_rules column is added.
+
+    Returns the backup path, or None when no migration is needed (new DB, column present,
+    or an in-memory DB). Any backup failure stops startup before the schema changes.
+    """
+    import logging
+    import sqlite3
+    from datetime import datetime
+
+    if bind.url.get_backend_name() != "sqlite":
+        return None
+    database = bind.url.database
+    if not database or database == ":memory:":
+        return None
+    inspector = inspect(bind)
+    if "organization_node" not in inspector.get_table_names():
+        return None
+    if "ranking_rules" in {column["name"] for column in inspector.get_columns("organization_node")}:
+        return None
+    source_path = Path(database)
+    target = source_path.with_name(f"{source_path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+    try:
+        with sqlite3.connect(str(source_path)) as source, sqlite3.connect(str(target)) as copy:
+            source.backup(copy)
+    except Exception as error:
+        raise RuntimeError(
+            f"순위 기준 컬럼 추가 전 DB 백업에 실패했습니다 ({target}). 서버 시작을 중단합니다: {error}"
+        ) from error
+    logging.getLogger(__name__).warning("ranking_rules migration: backed up %s to %s", source_path, target)
+    return target
 
 
 def main_db_path() -> Path:
@@ -141,6 +176,7 @@ def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> N
     from user.app import models  # noqa: F401
 
     bind = bind if bind is not None else engine
+    backup_before_ranking_rules_migration(bind)
     Base.metadata.create_all(bind=bind)
     ensure_prosecution_document_schema(bind)
 
