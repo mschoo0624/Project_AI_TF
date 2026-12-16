@@ -30,6 +30,7 @@ import type { UnitSchedule } from './features/unit/types'
 import ministryLogo from './assets/국방부 마크_컬러본.png'
 import { forecastThreshold } from './forecastThreshold'
 import ResourceManagement from './features/resource/ResourceManagement'
+import { navigateRosterDetail, readRosterRoute, ROSTER_ROUTE_EVENT } from './features/resource/rosterNavigation'
 import TrainingManagementPage from './features/training/TrainingManagementPage'
 import { resourceTabs } from './features/resource/resourceTabs'
 import type { ResourceTabId } from './features/resource/resourceTabs'
@@ -269,12 +270,38 @@ function App() {
   useAutoLogout()
   useWorkLogDay()
   const [homeRevision, setHomeRevision] = useState(0)
-  const [activePage, setActivePageState] = useState<PageId>('home')
+  const [activePage, setActivePageState] = useState<PageId>(() => readRosterRoute(window.location) ? 'resource' : 'home')
   const setActivePage = (page: PageId) => {
-    if (page !== activePage && !window.dispatchEvent(new Event('app-before-page-change', { cancelable: true }))) return
+    if (page !== activePage && !window.dispatchEvent(new Event('app-before-page-change', { cancelable: true }))) return false
+    if (page !== 'resource' && readRosterRoute(window.location)) {
+      window.history.replaceState(window.history.state, '', '/')
+      setRosterRoute(null)
+    }
     setActivePageState(page)
+    return true
   }
-  const [resourceLanding, setResourceLanding] = useState<ResourceTabId>('organization')
+  const [resourceLanding, setResourceLanding] = useState<ResourceTabId>(() => readRosterRoute(window.location) ? 'roster' : 'organization')
+  const [rosterRoute, setRosterRoute] = useState(() => readRosterRoute(window.location))
+  useEffect(() => {
+    const sync = () => {
+      const route = readRosterRoute(window.location)
+      setRosterRoute(route)
+      if (route) { setResourceLanding('roster'); setActivePageState('resource') }
+    }
+    window.addEventListener('popstate', sync)
+    window.addEventListener(ROSTER_ROUTE_EVENT, sync)
+    return () => {
+      window.removeEventListener('popstate', sync)
+      window.removeEventListener(ROSTER_ROUTE_EVENT, sync)
+    }
+  }, [])
+  const selectResourceTab = (tab: ResourceTabId) => {
+    setResourceLanding(tab)
+    if (tab !== 'roster' && readRosterRoute(window.location)) {
+      window.history.replaceState(window.history.state, '', '/')
+      setRosterRoute(null)
+    }
+  }
   const [trainingLanding, setTrainingLanding] = useState<TrainingTabId>('schedule')
   const [trainingScheduleFocus, setTrainingScheduleFocus] = useState<number | null>(null)
   const [unitLanding, setUnitLanding] = useState<UnitTabId>('schedule')
@@ -326,14 +353,14 @@ function App() {
     setCustomizeOnHome(false)
     if (destination === 'home') setHomeRevision(value => value + 1)
     if (destination === 'resource:hold' || destination === 'resource:prosecution' || destination === 'resource:travel') {
-      setResourceLanding(destination === 'resource:hold' ? 'hold' : destination === 'resource:prosecution' ? 'prosecution' : 'travel')
-      setActivePage('resource')
+      if (!setActivePage('resource')) return
+      selectResourceTab(destination === 'resource:hold' ? 'hold' : destination === 'resource:prosecution' ? 'prosecution' : 'travel')
     } else {
-      setResourceLanding('organization')
+      if (!setActivePage(destination)) return
+      selectResourceTab('organization')
       if (destination === 'training') setTrainingScheduleFocus(null)
       if (destination === 'training') setTrainingLanding('schedule')
       if (destination === 'reserve') setUnitLanding('schedule')
-      setActivePage(destination)
     }
   }
   const openTrainingEvent = (scheduleId: number) => {
@@ -374,7 +401,7 @@ function App() {
                 onClick={() => { setUnitLanding(tab.id); setActivePage('reserve') }}>{tab.label}</button>)
                 : page.id === 'resource' ? resourceTabs.map(tab => <button key={tab.id} type="button"
                 aria-current={activePage === 'resource' && resourceLanding === tab.id ? 'page' : undefined}
-                onClick={() => { setResourceLanding(tab.id); setActivePage('resource') }}>{tab.label}</button>)
+                onClick={() => { selectResourceTab(tab.id); setActivePage('resource') }}>{tab.label}</button>)
 
                 : page.id === 'training' ? trainingTabs.map(tab => <button key={tab.id} type="button"
                   aria-current={activePage === 'training' && trainingLanding === tab.id ? 'page' : undefined}
@@ -398,7 +425,8 @@ function App() {
         <div className={`workspace-content${activePage === 'onnuri' ? ' is-onnuri' : ''}`}>
           {activePage === 'home'
             ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} dataRevision={dataRevision} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} onOpenChat={() => { setMessengerOpen(false); setChatOpen(true) }} />
-            : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={setResourceLanding}
+            : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={selectResourceTab}
+              detailRoute={rosterRoute} onPersonDetailNavigate={navigateRosterDetail}
               copilotView={copilotView} dataRevision={dataRevision}
               onOpenTrainingEvent={scheduleId => { setTrainingScheduleFocus(scheduleId); setActivePage('training') }}
               onClearCopilotFilter={() => setCopilotView(current => current && { ...current, filter: null })} />

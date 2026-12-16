@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import PanelDialog from '../../components/PanelDialog'
 import ResourceRosterPage from '../resource/ResourceRosterPage'
 import { personStatusLabel } from '../resource/personStatus'
 import {
@@ -19,45 +19,6 @@ const states: [Filter, string][] = [['assignable', '부과 가능'], ['assigned'
 const groupKey = (row: AssignmentPerson, group: Group) => group === 'rank' ? row.rank ?? '미등록'
   : group === 'branch' ? row.branch : group === 'rankYear' ? `${row.rank ?? '미등록'} / ${row.service_year ?? '미등록'}년차`
   : group === 'specialty' ? row.specialty ?? '미등록' : ''
-
-function PanelDialog({ title, onClose, children, drawer = false, alert = false }: {
-  title: string; onClose: () => void; children: ReactNode; drawer?: boolean; alert?: boolean
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
-    const trigger = document.activeElement
-    const dialog = ref.current
-    dialog?.showModal()
-    return () => {
-      dialog?.close()
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
-    }
-  }, [])
-  return <dialog ref={ref} className={`assignment-dialog${drawer ? ' assignment-drawer' : ''}`}
-    role={alert ? 'alertdialog' : 'dialog'} aria-label={title}
-    onKeyDownCapture={event => {
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose() }
-    }}
-    onKeyDown={event => {
-      event.stopPropagation()
-      if (event.key !== 'Tab') return
-      const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(
-        'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])',
-      )].filter(element => element.getClientRects().length > 0)
-      const first = buttons[0], last = buttons.at(-1)
-      if (!first) { event.preventDefault(); event.currentTarget.focus(); return }
-      if (!event.currentTarget.contains(document.activeElement)
-        || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
-        event.preventDefault()
-        const next = event.shiftKey ? last : first
-        next?.focus()
-      }
-    }}
-    onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose() }}>
-    {!drawer && <header><h2>{title}</h2><button type="button" aria-label="닫기" onClick={onClose}>×</button></header>}
-    {children}
-  </dialog>
-}
 
 function HoursBadge({ row }: { row: AssignmentPerson }) {
   return <span className={`assignment-hours is-${row.hours_state}`}>{row.hours_label}</span>

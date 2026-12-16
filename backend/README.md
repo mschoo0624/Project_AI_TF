@@ -462,6 +462,10 @@ The education-training workflow has separate schedule, roster assignment, and re
 
 훈련결과 CSV 가져오기는 선택한 훈련일정 단위입니다. `GET /reservists/training-schedules/{id}/results-template.csv`로 양식(UTF-8 BOM, 열: 군번, 결과, 인정시간, 시간 초과 허용, 메모)을 받고, `POST /reservists/training-schedules/{id}/results-import/preview`로 올리면 백엔드가 군번을 그 일정 명단과 맞춰 **초안만** 돌려줍니다(DB·감사 기록 변경 없음). UTF-8(BOM 포함)과 CP949를 읽고 1MB·2000행을 넘으면 거부하며, 명단 밖·중복·잘못된 값·인정시간 초과(연간 잔여시간과 일정 상한 중 작은 값) 행은 검토 목록으로 보고합니다. 연기·보류 결과는 기존 규칙대로 승인된 연기 기록이 연결되어야 합니다. 저장은 기존 `bulk-confirm` 한 트랜잭션으로 처리되고 사람별 감사 기록에 `input_source`(`csv`/`manual`)가 남습니다. 양식·가져오기·저장은 로그인한 scheduler 이상만 가능합니다. 내보내는 CSV에서 `= + - @`로 시작하는 칸은 수식으로 실행되지 않도록 앞에 `'`를 붙입니다. There is no automatic-absence setting: staff confirmation is required to record an absence.
 
+편성인원목록의 연차별 결과 정정은 `POST /reservists/training-results/people/{군번}/preview` → `.../confirm`을 사용합니다. 두 요청 모두 실제 로그인한 scheduler/approver가 필요하며 입력은 `idempotency_key`, 기존 `TrainingResultEntry` 한 건인 `entry`, `correction_reason`, 저장 시 `preview_token`입니다. 다른 인원의 기록은 거부하고 과거 훈련연도/복무연차에는 정정 사유가 필수입니다. 결과 상한, 승인된 연기/보류 연결, 불참 정정 권한, 종료/취소 일정 잠금은 기존 `confirm_result_batch` 그대로입니다.
+
+미리보기는 읽기 트랜잭션의 SQLite를 **메모리에만 복사**하여 공통 결과 서비스와 `training_planning`을 실행합니다. 원본 훈련/이월/연간 이력/감사 행은 쓰지 않습니다. 현재 연도 시간, 다음 연도 예상 이월, 후속 연차와 생성·변경·삭제 행을 반환하며 생성/재계산 시각은 실제 저장 시각으로 표시합니다. 저장은 `BEGIN IMMEDIATE` 안에서 관련 인원 입력·일정·정책, 요청·사용자·역할·날짜와 예상 행을 다시 비교합니다. 변경되면 409이며, 실제 행 차이가 미리보기와 다르면 전체 롤백합니다. 기존 결과 감사에 `source: 훈련현황`, `correction_reason`이 추가되고 재시도는 동일 키로 중복 저장하지 않습니다. 이 정정 경로는 기록 생성/삭제나 일정/연차 메타데이터 수정 기능이 아닙니다.
+
 Roster assignment currently records a pending notification state, but there is no delivery channel or reservist contact/account mapping configured. No notification is sent; define the approved delivery channel and recipient source before enabling delivery. The configured early-dismissal rule, Type I conversion, deferral-counter scope, and prosecution thresholds must be verified against current authoritative policy before operational use.
 
 | Setting | Default | Status |

@@ -53,6 +53,7 @@ def _person_at_year(person: Person, service_year: int) -> Person:
 
 def training_planning(
     db: Session, target_year: int | None = None, *, as_of: datetime | None = None,
+    person_id: str | None = None,
 ) -> TrainingPlanningResponse:
     as_of = (as_of or planning_now()).astimezone(KOREA)
     today = as_of.date()
@@ -60,7 +61,10 @@ def training_planning(
     if not today.year < target_year <= date.max.year:
         raise ValueError("대상 연도는 현재 연도 이후의 유효한 연도여야 합니다.")
     target_date = date(target_year, 1, 1)
-    people = list(db.scalars(select(Person).order_by(Person.name, Person.military_number)))
+    query = select(Person).order_by(Person.name, Person.military_number)
+    if person_id is not None:
+        query = query.where(Person.military_number == person_id)
+    people = list(db.scalars(query))
     sources = load_training_inputs(db, people)
     stored: dict[str, list[TrainingCarryover]] = {}
     for row in db.scalars(select(TrainingCarryover)):

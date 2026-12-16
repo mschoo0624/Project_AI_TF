@@ -14,6 +14,7 @@ from user.app.models.audit_log import AuditLog
 from user.app.models.training_schedule import TrainingSchedule
 from user.app.models.user import User
 from user.app.schemas.training_results import (
+    PersonResultCorrection,
     TrainingResultBatchConfirm,
     TrainingRosterAssignment,
     TrainingScheduleCreate,
@@ -23,6 +24,7 @@ from user.app.schemas.training_results import (
     TrainingScheduleVersion,
 )
 from user.app.services.auth import get_current_user, require_approver, require_authenticated_scheduler, require_scheduler, require_viewer
+from user.app.services.person_training_results import preview_person_result, save_person_result
 from user.app.services.training_results import (
     RESULT_CSV_MAX_BYTES,
     ResultBatchValidationError,
@@ -258,6 +260,43 @@ def bulk_confirm_training_results(
             status_code=error.status_code,
             detail={"message": str(error), "errors": error.errors},
         ) from error
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.post("/training-results/people/{military_number}/preview")
+def preview_person_training_result(
+    military_number: str,
+    payload: PersonResultCorrection,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        if not db.connection().connection.driver_connection.in_transaction:
+            db.execute(text("BEGIN"))
+        return preview_person_result(db, military_number, payload, actor)
+    except ResultBatchValidationError as error:
+        raise HTTPException(error.status_code, {"message": str(error), "errors": error.errors}) from error
+    finally:
+        db.rollback()
+
+
+@router.post("/training-results/people/{military_number}/confirm")
+def confirm_person_training_result(
+    military_number: str,
+    payload: PersonResultCorrection,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        db.execute(text("BEGIN IMMEDIATE"))
+        result = save_person_result(db, military_number, payload, actor)
+        db.commit()
+        return result
+    except ResultBatchValidationError as error:
+        db.rollback()
+        raise HTTPException(error.status_code, {"message": str(error), "errors": error.errors}) from error
     except Exception:
         db.rollback()
         raise

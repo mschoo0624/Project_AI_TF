@@ -38,6 +38,7 @@ from user.app.models.audit_log import AuditLog
 from user.app.models.education import Education
 from user.app.models.person import Person
 from user.app.models.user import User
+from user.app.services.person_training_results import past_result
 from user.app.models.training_recalculation import (
 	TrainingCarryover,
 	TrainingCarryoverResolution,
@@ -374,6 +375,7 @@ def get_training_hours(
 				"source_kind": record.source_kind,
 				"confirmed_by": record.confirmed_by,
 				"version": record.version,
+				"correction_reason_required": past_result(record, person, _today_korea()),
 				"required_hours": training_record_required_hours(
 					record.training_type, record.education_year,
 					mobilization_status_for_year(db, person, record.education_year, inputs=inputs),

@@ -1,5 +1,6 @@
 const ZERO_HOUR_STATES = new Set(['무단불참', '연기', '보류'])
 const TYPE_II_AUTO_STATES = new Set(['이수', '참석'])
+export const TRAINING_RESULT_STATES = ['이수', '참석', '무단불참', '연기', '보류', '조기퇴소']
 
 export function buildTrainingHourPresets(sessions) {
   let totalHours = 0

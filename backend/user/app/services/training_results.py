@@ -1534,6 +1534,7 @@ def _entry_errors(
 def confirm_result_batch(
     db: Session, payload: TrainingResultBatchConfirm, actor: User,
     today: date | None = None,
+    *, audit_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     today = today or date.today()
     if payload.source_kind not in {"manual", "기록 초안"}:
@@ -1546,6 +1547,8 @@ def confirm_result_batch(
         ])
 
     normalized_request = payload.model_dump(mode="json", exclude={"idempotency_key"})
+    if audit_context is not None:
+        normalized_request["audit_context"] = audit_context
     normalized_request["entries"] = sorted(normalized_request["entries"], key=lambda row: row["education_id"])
     request_hash = hashlib.sha256(
         json.dumps(normalized_request, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -1662,6 +1665,7 @@ def confirm_result_batch(
                 "override_reason": entry.override_reason,
                 "reversal_reason": entry.reversal_reason,
                 "input_source": entry.input_source,
+                **(audit_context or {}),
             },
                                   ensure_ascii=False, sort_keys=True),
             created_at=_now(),

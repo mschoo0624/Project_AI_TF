@@ -608,6 +608,44 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-person-information>summary { padding:9px 2px; color:#40516a; font-size:14px; font-weight:650; cursor:pointer; }
 .rm-person-information>summary:focus-visible { outline:2px solid #174caf; outline-offset:2px; }
 .rm-person-information .rm-detail-fields { margin-top:4px; }
+.rm-detail-card { padding:0 0 12px; }
+.rm-detail-card>.rm-training-panel-heading { margin:0 20px; }
+.rm-detail-body [role=tabpanel][hidden] { display:none; }
+.rm-detail-tabs [role=tab]:focus-visible { outline:3px solid #2670ed; outline-offset:2px; }
+.rm-year-heading-actions { display:flex; align-items:center; gap:10px; }
+.rm-year-edit { font-size:13px; padding:5px 12px; }
+.rm-training-panel.rm-training-panel--annual { margin:12px 0 0; padding:0; }
+.rm-training-panel--annual .rm-round-grid-row { grid-template-columns:1fr; }
+.rm-annual-records { margin-top:12px; font-size:13px; }
+.rm-annual-records>summary { color:#40516a; font-weight:650; cursor:pointer; padding:8px 0; }
+.rm-annual-records .rm-record-table td { white-space:normal; overflow-wrap:anywhere; }
+.rm-result-dialog { width:min(820px,94vw); max-height:90dvh; margin:auto; padding:0; color:#20324c; background:#fff; border:1px solid #cbd9ed; border-radius:10px; box-shadow:0 12px 48px #132a4d40; font-family:inherit; font-size:14px; line-height:1.5; }
+.rm-result-dialog::backdrop { background:#14203680; }
+.rm-result-dialog>header,.rm-result-dialog>footer { display:flex; align-items:center; gap:10px; padding:14px 20px; background:#f6f8fc; }
+.rm-result-dialog>header { justify-content:space-between; border-bottom:1px solid #dfe7f3; }
+.rm-result-dialog h2 { margin:0; font-size:19px; }
+.rm-result-dialog h3 { font-size:15px; }
+.rm-result-dialog button { font:inherit; padding:7px 12px; border:1px solid #cbd9ed; border-radius:5px; background:white; color:#2162c7; cursor:pointer; }
+.rm-result-dialog button:disabled { opacity:.55; cursor:not-allowed; }
+.rm-result-dialog button.rm-btn-primary { background:#2162c7; color:#fff; }
+.rm-result-dialog :focus-visible { outline:3px solid #2670ed; outline-offset:2px; }
+.rm-result-dialog>footer { justify-content:flex-end; border-top:1px solid #dfe7f3; }
+.rm-result-dialog-body { padding:8px 20px 20px; max-height:65dvh; overflow:auto; overflow-wrap:anywhere; }
+.rm-result-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; padding:0; border:0; margin:18px 0; }
+.rm-result-fields label { display:grid; gap:5px; font-weight:600; }
+.rm-result-fields input,.rm-result-fields select,.rm-result-fields textarea { min-width:0; padding:8px; border:1px solid #cbd9ed; border-radius:5px; color:inherit; font:inherit; }
+.rm-result-fields .wide { grid-column:1/-1; }
+.rm-result-fields .rm-result-check { display:flex; align-items:center; gap:8px; }
+.rm-result-preview table { width:100%; border-collapse:collapse; margin:12px 0; font-size:13px; table-layout:fixed; }
+.rm-result-preview caption { text-align:left; font-weight:650; }
+.rm-result-preview th,.rm-result-preview td { text-align:left; padding:8px; border:1px solid #dfe7f3; white-space:normal; overflow-wrap:anywhere; }
+.rm-result-preview th { background:#f6f8fc; }
+.rm-result-preview details { border:1px solid #dfe7f3; padding:10px; margin:10px 0; border-radius:6px; }
+.rm-result-preview summary { font-weight:650; cursor:pointer; }
+.rm-preview-approval { display:flex; align-items:start; gap:8px; padding:12px; background:#f6f8fc; border:1px solid #cbd9ed; border-radius:6px; font-weight:650; }
+.rm-year-record-choice { display:block; width:100%; margin:10px 0; text-align:left; }
+.rm-result-alert { width:min(560px,94vw); }
+@media(max-width:600px) { .rm-result-fields { grid-template-columns:1fr; } }
 .rm-detail-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:22px; margin:10px 20px 20px; }
 .rm-profile-actions { display:flex; justify-content:flex-end; gap:8px; margin:10px 20px 0; }
 .rm-profile-actions button { padding:7px 11px; border:1px solid #cbd9ed; border-radius:5px; background:#fff; color:#2162c7; font-size:14px; }

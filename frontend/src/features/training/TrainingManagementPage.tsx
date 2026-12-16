@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { apiBase, authenticatedFetch } from '../auth/auth'
 import { hasTrainingRounds } from './trainingRounds'
-import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours } from './trainingHours.mjs'
+import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours, TRAINING_RESULT_STATES as states } from './trainingHours.mjs'
 import { MonthCalendar, MonthList, PageHeading, SummaryCards } from '../unit/ScheduleBoard'
 import type { CalendarEvent, ListItem } from '../unit/ScheduleBoard'
 import AssignmentSelectionPanel from './AssignmentSelectionPanel'
@@ -83,7 +83,6 @@ const TRAINING_SESSION_HOURS: Record<string, number[]> = {
   '학생예비군': [8],
 }
 const API = apiBase()
-const states = ['이수', '참석', '무단불참', '연기', '보류', '조기퇴소']
 const ZERO_HOUR_STATES = new Set(['무단불참', '연기', '보류'])
 const COUNTED_RESULT_STATES = new Set(['이수', '참석', '조기퇴소'])
 const CSV_IMPORT_MAX_BYTES = 1024 * 1024
