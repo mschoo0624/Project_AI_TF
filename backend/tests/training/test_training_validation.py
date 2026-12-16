@@ -145,6 +145,54 @@ def test_future_completed_and_unexcused_records_are_rejected() -> None:
     db.close()
 
 
+def test_future_service_year_accepts_scheduled_record_only() -> None:
+    db = make_session()
+    person = Person(
+        military_number="26-70100306", name="다음 연차 예정", branch="육군", rank="병장",
+        service_year=1, position="소총수", mobilization_status="동원미지정", status="active",
+    )
+    db.add(person)
+    db.commit()
+    future_date = date.today() + timedelta(days=2)
+
+    record = add_training_record(
+        person.military_number,
+        TrainingRecordCreate(
+            service_year=2,
+            training_year=future_date.year,
+            scheduled_date=future_date,
+            training_type="기본훈련",
+            training_round=1,
+            attendance_status="scheduled",
+            training_hours=0,
+        ),
+        db,
+    )
+    assert record.education_year == 2
+    assert record.attendance_status == "scheduled"
+    assert all_training_progress(db, person)[2]["training_status"] == "훈련 예정"
+
+    try:
+        add_training_record(
+            person.military_number,
+            TrainingRecordCreate(
+                service_year=2,
+                training_year=future_date.year,
+                scheduled_date=future_date,
+                training_type="기본훈련",
+                training_round=1,
+                attendance_status="completed",
+                training_hours=8,
+            ),
+            db,
+        )
+        assert False, "A future service year must not accept an attendance result"
+    except HTTPException as error:
+        assert error.status_code == 400
+        assert error.detail == "Cannot record training for a future service year"
+    db.close()
+
+
 def test_round_two_rejected_after_first_round_requirement_is_satisfied() -> None:
     db = make_session()
     person = Person(

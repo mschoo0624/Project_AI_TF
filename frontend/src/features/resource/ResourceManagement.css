@@ -614,6 +614,18 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-detail-tabs [role=tab]:focus-visible { outline:3px solid #2670ed; outline-offset:2px; }
 .rm-year-heading-actions { display:flex; align-items:center; gap:10px; }
 .rm-year-edit { font-size:13px; padding:5px 12px; }
+.rm-year-add { display:grid; place-items:center; width:34px; height:34px; margin:8px auto 0; border:1px solid #b8c8dd; border-radius:50%; color:#2162c7; background:#fff; font-size:24px; line-height:1; cursor:pointer; }
+.rm-year-add:hover { background:#f0f6ff; border-color:#2162c7; }
+.rm-year-add:focus-visible { outline:3px solid #2670ed; outline-offset:2px; }
+.rm-training-create-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:8px 20px 20px; }
+.rm-training-create-form label { display:grid; gap:5px; color:#40516a; font-weight:600; }
+.rm-training-create-form input,.rm-training-create-form select,.rm-training-create-form textarea { min-width:0; padding:8px; border:1px solid #cbd9ed; border-radius:5px; font:inherit; }
+.rm-training-create-form .wide,.rm-training-create-form>p,.rm-training-create-form>footer,.rm-training-create-form>[role=alert] { grid-column:1/-1; }
+.rm-training-create-form textarea { min-height:72px; resize:vertical; }
+.rm-training-create-form>p { margin:0; color:#52657e; }
+.rm-training-create-form>footer { display:flex; justify-content:flex-end; gap:10px; padding:12px 0 0; border-top:1px solid #dfe7f3; }
+.rm-training-create-form .rm-create-training-error { color:#b42318; }
+@media (max-width:560px) { .rm-training-create-form { grid-template-columns:1fr; } }
 .rm-training-panel.rm-training-panel--annual { margin:12px 0 0; padding:0; }
 .rm-training-panel--annual .rm-round-grid-row { grid-template-columns:1fr; }
 .rm-annual-records { margin-top:12px; font-size:13px; }
