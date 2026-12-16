@@ -34,7 +34,7 @@ function label(node) {
   if (Array.isArray(node)) return node.map(label).join('')
   return label(node?.props?.children ?? '')
 }
-function harness(submission = source(), context = profile(), handleContext, extraProps = {}) {
+function harness(submission = source(), context = profile(), handleContext, extraProps = {}, overlaps = false) {
   let cursor = 0, changed = false, disposed = false, active = true
   const slots = [], effects = [], requests = [], highlights = [], corrections = []
   const react = {
@@ -63,7 +63,7 @@ function harness(submission = source(), context = profile(), handleContext, extr
       request: async (url, init = {}) => {
         requests.push({ url, ...init })
         if (url.endsWith('/review-context')) return handleContext ? handleContext(url, init, context) : context
-        if (url.includes('/training-overlap?')) return { overlaps: false }
+        if (url.includes('/training-overlap?')) return { overlaps }
         if (url.endsWith('/review-checks')) return { ...submission, extraction: { ...submission.extraction }, review_checks: JSON.parse(init.body).checks, review_revision: submission.review_revision + 1 }
         throw new Error(`Unexpected request ${url}`)
       },
@@ -89,7 +89,7 @@ function harness(submission = source(), context = profile(), handleContext, extr
   }
 }
 
-test('review boxes distinguish unresolved evidence, errors and unaffected items even when checked', async t => {
+test('review boxes retain the yellow visible field warnings even when checked', async t => {
   const h = harness(source({
     extraction: { fields: {
       diagnosis: { value: '진단', status: 'unresolved', evidence: [] },
@@ -107,12 +107,12 @@ test('review boxes distinguish unresolved evidence, errors and unaffected items 
   t.after(() => h.dispose())
   const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
   assert.match(boxes[0].props.className, /--warning/)
-  assert.match(boxes[1].props.className, /--error/)
+  assert.match(boxes[1].props.className, /--warning/)
   assert.match(boxes[2].props.className, /--warning/)
   assert.equal(boxes[3].props.className, 'review-evidence-check')
 })
 
-test('failed checks color only their related box and override review warnings', async t => {
+test('hidden failed checks do not override visible review warnings', async t => {
   const h = harness(source({
     extraction: { fields: { diagnosis: { value: '진단', status: 'unresolved', evidence: [] } } },
     review_items: [{ id: 'injury', label: '질병', fields: ['diagnosis'] }, { id: 'other', label: '기타', fields: ['document_title'] }],
@@ -120,8 +120,51 @@ test('failed checks color only their related box and override review warnings', 
   }))
   t.after(() => h.dispose())
   const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
-  assert.match(boxes[0].props.className, /--error/)
+  assert.match(boxes[0].props.className, /--warning/)
   assert.equal(boxes[1].props.className, 'review-evidence-check')
+})
+
+test('linked identity and overlapping dates stay neutral despite hidden missing and review checks', async t => {
+  const observed = value => ({ value, status: 'observed', evidence: [] })
+  const h = harness(source({
+    extraction: { fields: {
+      subject_name: observed('검토 대상자'), subject_birth_date: { value: null, status: 'missing', evidence: [] },
+      diagnosis: observed('진단'), diagnosis_date: observed('2026-12-10'),
+      admission_date: { value: null, status: 'invalid', evidence: [] },
+    } },
+    review_items: [
+      { id: 'identity', label: '본인확인', fields: ['subject_name', 'subject_birth_date'], person_fields: ['name'] },
+      { id: 'injury', label: '질병', fields: ['diagnosis'] },
+      { id: 'dates', label: '날짜', fields: ['diagnosis_date', 'admission_date'] },
+      { id: 'issuer', label: '발급주체', fields: [] },
+    ],
+    verification: { checks: [
+      { id: 'patient_identity', status: 'missing', values: { subject_name: '검토 대상자' } },
+      { id: 'opinion', status: 'review', values: { diagnosis: '진단' } },
+      { id: 'period', status: 'missing', values: { diagnosis_date: '2026-12-10' } },
+    ] },
+  }), profile({ person: { name: '검토 대상자', military_number: '22-1', branch: '육군' } }), undefined, {}, true)
+  t.after(() => h.dispose())
+  const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
+  for (const box of boxes.slice(0, 3)) {
+    assert.equal(box.props.className, 'review-evidence-check')
+    assert.doesNotMatch(label(box), /확인 필요|불일치/)
+  }
+  assert.match(label(boxes[2]), /날짜 겹침/)
+  assert.match(label(boxes[3]), /확인 필요/)
+  assert.match(boxes[3].props.className, /--warning/)
+})
+
+test('visible name mismatch takes precedence over a yellow field warning', async t => {
+  const h = harness(source({
+    extraction: { fields: { subject_name: { value: '다른 이름', status: 'unresolved', evidence: [] } } },
+    review_items: [{ id: 'identity', label: '본인확인', fields: ['subject_name'], person_fields: ['name'] }],
+  }), profile({ person: { name: '검토 대상자', military_number: '22-1', branch: '육군' } }))
+  t.after(() => h.dispose())
+  const box = nodes(await h.flush()).find(node => node.type === 'section')
+  assert.match(label(box), /불일치/)
+  assert.match(label(box), /확인 필요/)
+  assert.match(box.props.className, /--error/)
 })
 
 test('completed corrections preserve saved and manually edited dates while period suggestions refresh', async t => {
