@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { analysisComplete, formatApprovalTime, type Proof, type Submission } from './classifierApi'
+import { analysisComplete, formatApprovalTime, submissionDates, type Proof, type Submission } from './classifierApi'
 import { decisionActionLabels, decisionHistoryRows, decisionLabels } from './decisionHistory'
 import EvidenceReviewPanel from './EvidenceReviewPanel'
 
@@ -21,6 +21,7 @@ export default function DecisionResultPanel({ submission, loading, error, onRefr
     <header className="review-decision-heading"><strong className={current.status}>{decisionLabels[current.status]}</strong>
       <button type="button" className="review-document-link" disabled={loading || !!error || !analysisComplete(current)} onClick={() => setEditing(current)}>결과 수정</button>
     </header>
+    <p>{submissionDates(current)}</p>
     <p>처리 일시: {formatApprovalTime(current.status === 'revoked' ? current.revoked_at : current.decided_at)} (한국시간)</p>
     {current.note && <p>{current.note}</p>}
     {error && <p role="alert" className="review-action-error">{error}<button type="button" onClick={onRefresh}>다시 불러오기</button></p>}

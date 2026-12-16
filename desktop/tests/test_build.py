@@ -118,12 +118,14 @@ class BuildTests(unittest.TestCase):
                     self.assertEqual(backend_path, backend)
                     self.assertFalse((seed / f'classifier/{profile}.pdf').exists())
                     with closing(sqlite3.connect(seed / 'business.sqlite3')) as db:
-                        db.execute("INSERT INTO submissions VALUES ('new-example')")
+                        if profile == 'demo':
+                            db.execute("INSERT INTO submissions VALUES ('new-example')")
                         db.execute('CREATE TABLE prepared (value TEXT)')
                         db.execute("INSERT INTO prepared VALUES ('ready')")
                         db.commit()
-                    (seed / 'classifier').mkdir()
-                    (seed / 'classifier/new-example.pdf').write_bytes(b'new PDF')
+                    if profile == 'demo':
+                        (seed / 'classifier').mkdir()
+                        (seed / 'classifier/new-example.pdf').write_bytes(b'new PDF')
                     worklog_template.parent.mkdir(parents=True)
                     with closing(sqlite3.connect(worklog_template)) as db:
                         db.execute('CREATE TABLE worklog_day (date TEXT)')
@@ -150,11 +152,12 @@ class BuildTests(unittest.TestCase):
                 db_files = [p.relative_to(resources).as_posix() for p in resources.rglob('*')
                             if p.is_file() and p.suffix in {'.db', '.sqlite', '.sqlite3'}]
                 self.assertCountEqual(db_files, ['seed/business.sqlite3', 'templates/worklogs.sqlite3'])
+                expected = ['demo', 'new-example'] if profile == 'demo' else ['debug']
                 with closing(sqlite3.connect(resources / 'seed/business.sqlite3')) as db:
-                    self.assertEqual(db.execute('SELECT id FROM submissions').fetchall(), [(profile,), ('new-example',)])
+                    self.assertEqual(db.execute('SELECT id FROM submissions').fetchall(), [(key,) for key in expected])
                     self.assertEqual(db.execute('SELECT value FROM prepared').fetchone()[0], 'ready')
                 self.assertCountEqual([p.name for p in (resources / 'seed/classifier').iterdir()],
-                                      [f'{profile}.pdf', 'new-example.pdf'])
+                                      [f'{key}.pdf' for key in expected])
                 for filename, original in source_bytes.items():
                     self.assertEqual((backend / filename).read_bytes(), original)
 
@@ -176,6 +179,7 @@ class BuildTests(unittest.TestCase):
                 options = run.call_args.kwargs
                 self.assertEqual(command[1:3], ['-m', 'user.app.database_setup'])
                 self.assertEqual(command[command.index('--db') + 1], str(staged.resolve()))
+                self.assertEqual(command[command.index('--db-profile') + 1], profile)
                 self.assertEqual(command[command.index('--worklog-template') + 1], str(archive.resolve()))
                 self.assertEqual(command[command.index('--classifier-data-dir') + 1], str((seed / 'classifier').resolve()))
                 self.assertEqual(options['cwd'], root / 'backend')

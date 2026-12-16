@@ -1,4 +1,4 @@
-import { API_BASE, analysisComplete, loadSubmissionData, pdfUrl, request,
+import { API_BASE, analysisComplete, koreaDate, loadSubmissionData, pdfUrl, receivedOn, request,
   type MatchedPerson, type Postponement, type SubmissionSummary } from './classifierApi'
 
 export type Document = {
@@ -6,6 +6,7 @@ export type Document = {
   filename: string
   type: string
   issued: string
+  application_date: string
   expiry: string
   status: '검토대기' | '승인' | '반려' | '확인요청' | '승인 취소'
   owner: string
@@ -55,7 +56,6 @@ export type Person = {
 
 export type QueueItem = Document & {
   submission: SubmissionSummary
-  application_date?: string
   person_id: string
   person_name: string
   occupation: string | null
@@ -88,6 +88,7 @@ function classification(type: string): string {
 }
 function toDocument(item: SubmissionSummary): Document {
   return { id: item.id, filename: item.filename, type: item.document_title || '—', issued: item.issued_on || '—', expiry: '—',
+    application_date: receivedOn(item),
     status: item.status === 'approved' ? '승인' : item.status === 'declined' ? '반려' : item.status === 'revoked' ? '승인 취소' : item.confirmation_requested ? '확인요청' : '검토대기',
     owner: item.reason_category, file_path: pdfUrl(item.id), verify_number: item.document_number ?? null,
     reject_reason: item.status === 'declined' ? item.note : null, verify_reason: item.confirmation_requested ? item.note : null,
@@ -157,7 +158,8 @@ export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
   const byId = new Map(roster.map(person => [person.military_number, person]))
   const docsByPerson = groupBy(submissions, item => item.military_number)
   const recordsByPerson = groupBy(records, item => item.person_id)
-  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date())
+  const now = new Date()
+  const today = koreaDate(now)
   const people: Person[] = ids.map(id => {
     const person = byId.get(id)
     const docs = docsByPerson.get(id) ?? []
@@ -181,7 +183,7 @@ export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
   const peopleById = addTravelPeople(people, travel, byId)
   const queue: QueueItem[] = []
   const completed: QueueItem[] = []
-  const now = Date.now()
+  const todayStart = Date.parse(today)
   for (const submission of submissions) {
     const id = submission.military_number
     const person = peopleById.get(id)
@@ -192,10 +194,10 @@ export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
       ...document, submission, person_id: id || '대상자 미연결',
       person_name: byId.get(id)?.name ?? (submission.applicant_name || '성명 미확인'),
       occupation: submission.occupation ?? null,
-      waiting_days: Math.max(0, Math.floor((now - Date.parse(submission.created_at)) / 86400000)),
+      waiting_days: document.application_date ? Math.max(0, (todayStart - Date.parse(document.application_date)) / 86400000) : 0,
       current_classification: person?.classification ?? '해당없음',
-      if_accepted_classification: classification(submission.application_type), application_date: submission.created_at,
+      if_accepted_classification: classification(submission.application_type),
     })
   }
-  return { as_of: new Date(now).toISOString(), training_date: '—', people, queue, completed }
+  return { as_of: now.toISOString(), training_date: '—', people, queue, completed }
 }

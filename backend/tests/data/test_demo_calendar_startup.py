@@ -111,11 +111,18 @@ def test_simultaneous_preparations_only_apply_once(store):
     assert len(markers(store)) == 1
 
 
-@pytest.mark.parametrize('entrypoint', ['development', 'build'])
-def test_shared_example_preparation_aligns_calendar_before_application_seed(store, tmp_path, monkeypatch, entrypoint):
+@pytest.mark.parametrize('entrypoint,profile', [
+    ('development', 'demo'), ('development', 'debug'), ('development', 'custom'),
+    ('build', 'demo'), ('build', 'debug'),
+])
+def test_calendar_runs_for_all_profiles_but_only_demo_seeds_applications(tmp_path, monkeypatch, entrypoint, profile):
+    from user.app import database
     from user.app.seeds import demo_postponement
 
-    add_example(store)
+    monkeypatch.setattr(database, 'DEFAULT_DB_PATH', tmp_path / 'project_ai_tf.db')
+    filename = {'demo': 'project_ai_tf_demo.db', 'debug': 'project_ai_tf.db', 'custom': 'custom.db'}
+    path = tmp_path / (filename[profile] if entrypoint == 'development' else 'business.sqlite3')
+    store = create_engine(f'sqlite:///{path}')
     calls = []
 
     def application_seed(bind, *, pdf_dir):
@@ -125,10 +132,14 @@ def test_shared_example_preparation_aligns_calendar_before_application_seed(stor
 
     monkeypatch.setattr(demo_postponement, 'seed_demo_applications', application_seed)
     folder = tmp_path / 'pdfs'
-    if entrypoint == 'development':
-        assert seed_initial_examples(store, classifier_data_dir=folder) == {'created': False}
-    else:
-        from pathlib import Path
-        prepare_database(Path(store.url.database), classifier_data_dir=folder)
-    assert calls == [folder]
-    assert len(markers(store)) == 1
+    try:
+        Base.metadata.create_all(store)
+        add_example(store)
+        if entrypoint == 'development':
+            seed_initial_examples(store, classifier_data_dir=folder)
+        else:
+            prepare_database(path, classifier_data_dir=folder, db_profile=profile)
+        assert calls == ([folder] if profile == 'demo' else [])
+        assert len(markers(store)) == 1
+    finally:
+        store.dispose()
