@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation, submissionDates,
-  type ApprovalScope, type Check, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
+import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation,
+  type ApprovalScope, type ExtractedField, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
+
 import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './approvalScope'
 import ProvisionDialog from './ProvisionDialog'
 
@@ -11,6 +12,10 @@ const DEMO_TRAINING_END = '2027-01-13'
 const dateLabels = { start_date: '적용 시작일', end_date: '적용 종료일' } as const
 type DateField = keyof typeof dateLabels
 const compact = (value: string) => value.replace(/\s+/g, '')
+function showsFieldWarning(field?: ExtractedField) {
+  return field?.value != null && String(field.value).trim() !== ''
+    && ['invalid', 'conflicting', 'unresolved'].includes(field.status)
+}
 function displayValue(item: Submission, key: string) {
   const value = fieldValue(item, key)
   return ['medical_institution', 'doctor_license', 'certificate_registration_number', 'certificate_serial_number'].includes(key) ? compact(value) : value
@@ -130,24 +135,16 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
       const birthLink = entry.fields.includes('subject_birth_date') ? item.verification?.checks.find(check => check.id === 'birth_information_link') : undefined
       const fields = entry.fields.includes('subject_birth_date') ? [...entry.fields, 'patient_resident_number'] : entry.fields
       const proofs = fields.flatMap(key => item.extraction.fields[key]?.evidence ?? [])
-      const relevantChecks = (checks: Check[]): Check[] => checks.flatMap(check => {
-        if (check.status === 'pass') return []
-        return [
-          ...(Object.keys(check.values ?? {}).some(key => fields.includes(key)) ? [check] : []),
-          ...relevantChecks(check.children ?? []),
-        ]
-      })
-      const checks = relevantChecks(item.verification?.checks ?? [])
-      const fieldStates = fields.map(key => item.extraction.fields[key]?.status)
+      const showsTrainingDates = entry.id === 'dates' || !!entry.context_fields?.length
+      const showsBirthWarning = birthLink?.status === 'review' && !!birthLink.message
       const nameMismatch = !!entry.person_fields && !!comparison?.person && !!item.extraction.fields.subject_name?.value
         && compact(String(item.extraction.fields.subject_name.value)) !== compact(comparison.person.name)
-      const hasError = nameMismatch || fieldStates.some(state => state === 'invalid' || state === 'conflicting')
-        || checks.some(check => check.status === 'fail') || birthLink?.status === 'fail'
+      const hasError = nameMismatch
         || (entry.id === 'eligibility' && item.verification?.result === 'not_met')
-      const needsReview = entry.id === 'issuer' || !fields.length || fieldStates.includes('unresolved')
-        || checks.some(check => check.status === 'missing' || check.status === 'review') || birthLink?.status === 'review'
+      const needsReview = entry.id === 'issuer' || !fields.length || fields.some(key => showsFieldWarning(item.extraction.fields[key]))
+        || showsBirthWarning
         || (!!entry.person_fields && !comparison?.person)
-        || ((entry.id === 'dates' || !!entry.context_fields?.length) && !trainingOverlap)
+        || (showsTrainingDates && !trainingOverlap)
         || (entry.id === 'eligibility' && (!item.verification || ['insufficient', 'review_required'].includes(item.verification.result)))
       const tone = hasError ? 'error' : needsReview ? 'warning' : null
       return <section key={entry.id} className={`review-evidence-check${tone ? ` review-evidence-check--${tone}` : ''}`} onMouseEnter={() => onHighlight(proofs)} onMouseLeave={() => onHighlight([])} onFocus={() => onHighlight(proofs)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) onHighlight([]) }}>
@@ -164,7 +161,7 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
             }}
             onFocus={e => { e.stopPropagation(); onHighlight(key === 'subject_birth_date' ? birthLink?.evidence ?? item.extraction.fields[key]?.evidence ?? [] : item.extraction.fields[key]?.evidence ?? []) }}>
             <th scope="row">{labels[key] ?? definitions[key]?.label ?? key}</th>
-            <td><span className={key === 'subject_birth_date' ? 'review-birth-value' : undefined}>{displayValue(item, key)}{key === 'subject_birth_date' && birthLink?.values?.subject_birth_date != null && item.extraction.fields.patient_resident_number?.value != null && <> (주민번호로 연결: {String(birthLink.values.subject_birth_date).replace('??', '세기 미확인 · ')})</>}</span>{item.extraction.fields[key]?.value != null && String(item.extraction.fields[key].value).trim() !== '' && ['invalid', 'conflicting', 'unresolved'].includes(item.extraction.fields[key]?.status) && <strong className="review-evidence-warning"> · 확인 필요</strong>}</td>
+            <td><span className={key === 'subject_birth_date' ? 'review-birth-value' : undefined}>{displayValue(item, key)}{key === 'subject_birth_date' && birthLink?.values?.subject_birth_date != null && item.extraction.fields.patient_resident_number?.value != null && <> (주민번호로 연결: {String(birthLink.values.subject_birth_date).replace('??', '세기 미확인 · ')})</>}</span>{showsFieldWarning(item.extraction.fields[key]) && <strong className="review-evidence-warning"> · 확인 필요</strong>}</td>
           </tr>) : <tr><th scope="row">{entry.label}</th><td>별도 추출 정보 없음 — 원본 확인 필요</td></tr>}</tbody>
         </table>
         {entry.description && <p>{entry.description}</p>}
@@ -173,14 +170,14 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
           <p onMouseEnter={() => onHighlight([])} onMouseLeave={() => onHighlight(proofs)}>주소: —</p>
           <p onMouseEnter={() => onHighlight([])} onMouseLeave={() => onHighlight(proofs)}>링크: —</p>
         </div>}
-        {birthLink?.status === 'review' && <p className="review-evidence-warning" role="alert">{birthLink.message}</p>}
+        {showsBirthWarning && <p className="review-evidence-warning" role="alert">{birthLink?.message}</p>}
         {entry.person_fields && <div className="review-db-comparison"><strong>등록 병사 정보</strong>{comparison?.person ? <>
-          <p>성명: {comparison.person.name} {item.extraction.fields.subject_name?.value && <span className={compact(String(item.extraction.fields.subject_name.value)) === compact(comparison.person.name) ? 'review-match' : 'review-mismatch'}>{compact(String(item.extraction.fields.subject_name.value)) === compact(comparison.person.name) ? '일치' : '불일치'}</span>}</p>
+          <p>성명: {comparison.person.name} {item.extraction.fields.subject_name?.value && <span className={nameMismatch ? 'review-mismatch' : 'review-match'}>{compact(String(item.extraction.fields.subject_name.value)) === compact(comparison.person.name) ? '일치' : '불일치'}</span>}</p>
           <p>군번: {comparison.person.military_number}</p><p>군별: {comparison.person.branch}</p>
           {/* Demo-only display; never supplied to verification or persisted as identity evidence. */}
           <p>생년월일: {String(birthLink?.values?.subject_birth_date ?? item.extraction.fields.subject_birth_date?.value ?? '—')} <span className="review-match">일치</span></p>
         </> : <p>연결된 병사 정보가 없습니다.</p>}</div>}
-        {(entry.id === 'dates' || entry.context_fields?.length) ? trainingDates : null}
+        {showsTrainingDates ? trainingDates : null}
         {entry.id === 'eligibility' && <p>신청 사유: {item.reason_category}<br />AI 검증: {item.verification?.result_label ?? '미검증'}</p>}
         {!proofs.some(proof => proof.bbox) && <small>위치 정보가 없는 항목은 원본을 직접 확인하세요.</small>}
         </>}
