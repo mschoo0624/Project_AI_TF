@@ -38,6 +38,7 @@ from user.app.services.training import (
     TYPE_I_TRAINING_NAMES,
     TYPE_II_TRAINING_NAMES,
     UNEXCUSED_ABSENCE,
+    TrainingInputs,
     all_training_progress,
     is_officer_reservist,
     is_local_reserve_command_position,
@@ -235,8 +236,15 @@ def transfer_hours_for_year(
 
 
 def _mobilization_status(
-    db: Session, person: Person, service_year: int
+    db: Session, person: Person, service_year: int, *, inputs: TrainingInputs | None = None,
 ) -> tuple[str | None, bool | None]:
+    if inputs is not None:
+        annual = inputs.annual.get(service_year)
+        if annual is not None:
+            return annual.mobilization_status, annual.semester_completed
+        if service_year in inputs.formation_history:
+            return inputs.formation_history[service_year], None
+        return person.mobilization_status, None
     annual = db.get(AnnualStatus, (person.military_number, service_year))
     if annual is not None:
         return annual.mobilization_status, annual.semester_completed
@@ -323,6 +331,7 @@ def _approved_for_record(
 def _rounds_for_person(
     db: Session, person: Person, records: list[Education], postponements: list[Postponement],
     policies: dict[str, dict[str, object]], progress: list[dict[str, object]],
+    *, inputs: TrainingInputs | None = None,
 ) -> dict[tuple[int, str], int]:
     advances: dict[tuple[int, str], int] = {}
     approved_deferrals = {
@@ -367,7 +376,7 @@ def _rounds_for_person(
             and training_type == "동원훈련Ⅱ형"
             and record.attendance_status == "조기퇴소"
         ):
-            mobilization_status, _ = _mobilization_status(db, person, record.education_year)
+            mobilization_status, _ = _mobilization_status(db, person, record.education_year, inputs=inputs)
             year_progress = (
                 progress[record.education_year]
                 if 0 <= record.education_year < len(progress)
@@ -410,6 +419,9 @@ def calculate_training_state(
     today: date | None = None,
     *,
     preserve_history: bool = False,
+    inputs: TrainingInputs | None = None,
+    policies: dict[str, dict[str, object]] | None = None,
+    imported_rows: list[TrainingCarryover] | None = None,
 ) -> CalculatedTrainingState:
     """Calculate the recalculation service's outputs without persisting any rows."""
     person_id = person.military_number
@@ -419,22 +431,28 @@ def calculate_training_state(
     base_date = _base_date(person)
     if base_date is not None and person.service_year != current_year:
         raise ValueError("연차가 변경되었습니다. 전투편성 연차 변경 검토 후 재계산하세요.")
-    policies = _status_policy_map(db)
-    records = list(db.scalars(
-        select(Education).where(Education.person_id == person_id)
-        .order_by(Education.education_year, Education.training_year, Education.id)
-    ).all())
-    postponements = list(db.scalars(
+    if policies is None:
+        policies = _status_policy_map(db)
+    records = (
+        sorted(inputs.records, key=lambda row: (
+            row.education_year, row.training_year is not None, row.training_year or 0, row.id,
+        )) if inputs is not None else list(db.scalars(
+            select(Education).where(Education.person_id == person_id)
+            .order_by(Education.education_year, Education.training_year, Education.id)
+        ).all())
+    )
+    postponements = inputs.approved if inputs is not None else list(db.scalars(
         select(Postponement).where(Postponement.person_id == person_id)
     ).all())
-    imported_rows = list(db.scalars(
-        select(TrainingCarryover).where(
-            TrainingCarryover.person_id == person_id,
-            TrainingCarryover.imported_hours > 0,
-        )
-    ).all())
-    progress = all_training_progress(db, person)
-    rounds = _rounds_for_person(db, person, records, postponements, policies, progress)
+    if imported_rows is None:
+        imported_rows = list(db.scalars(
+            select(TrainingCarryover).where(
+                TrainingCarryover.person_id == person_id,
+                TrainingCarryover.imported_hours > 0,
+            )
+        ).all())
+    progress = all_training_progress(db, person, inputs=inputs)
+    rounds = _rounds_for_person(db, person, records, postponements, policies, progress, inputs=inputs)
     records_by_year_type: dict[tuple[int, str], list[Education]] = {}
     for record in records:
         key = (record.education_year, _training_type_key(record.training_type))
@@ -485,7 +503,7 @@ def calculate_training_state(
             debt_by_key[key] = debt
             pending_demands.append(debt)
             seeded_imports.add(key)
-        status, semester_completed = _mobilization_status(db, person, service_year)
+        status, semester_completed = _mobilization_status(db, person, service_year, inputs=inputs)
         review_reason: str | None = date_review
         year_records = [row for row in records if row.education_year == service_year]
         if any(row.attendance_status not in policies for row in year_records):

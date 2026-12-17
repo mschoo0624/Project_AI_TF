@@ -91,20 +91,21 @@ export default function ResourceManagement(
           </button>
         </nav>
         <div className="rm-roster-subtab-pane" hidden={rosterSubTab !== 'people'}>
-          <ResourceRosterPage revision={revision} onDataChanged={refreshResourceData}
+          <ResourceRosterPage active={activeTab === 'roster' && rosterSubTab === 'people'} revision={revision} onDataChanged={refreshResourceData}
             linkedPersonId={detailRoute?.person ?? null} linkedDetailTab={detailRoute?.tab ?? 'training'}
             onPersonDetailNavigate={onPersonDetailNavigate}
             copilotFilter={copilotView?.filter ?? null} onClearCopilotFilter={onClearCopilotFilter}
             onOpenTrainingEvent={onOpenTrainingEvent} />
         </div>
         <div className="rm-roster-subtab-pane" hidden={rosterSubTab !== 'transfers'}>
-          <TransferIntakePage revision={revision} onDataChanged={refreshResourceData} onPendingCountChange={setPendingTransfers}
+          <TransferIntakePage active={activeTab === 'roster' && rosterSubTab === 'transfers'} badgeActive={activeTab === 'roster'}
+            revision={revision} onDataChanged={refreshResourceData} onPendingCountChange={setPendingTransfers}
             highlightIds={copilotView?.highlight ?? []} />
         </div>
       </div>
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'organization'}>
-      <OrganizationPage revision={revision} onDataChanged={refreshResourceData} onOpenTrainingEvent={onOpenTrainingEvent} />
+      <OrganizationPage active={activeTab === 'organization'} revision={revision} onDataChanged={refreshResourceData} onOpenTrainingEvent={onOpenTrainingEvent} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
       <ReviewManagement active={activeTab === 'hold'} />

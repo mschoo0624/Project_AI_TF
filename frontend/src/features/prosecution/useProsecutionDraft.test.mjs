@@ -114,7 +114,7 @@ function harness(request = async path => { throw new Error(`Unexpected request $
     let value
     for (let turn = 0; turn < 50; turn += 1) {
       changed = false; cursor = 0
-      value = hook(0)
+      value = hook(options.revision ?? 0, options.active)
       effects.splice(0).forEach(effect => effect())
       if (!changed) return value
     }
@@ -161,6 +161,77 @@ test('direct writer initializes manual defaults without a roster request and blo
   assert.equal(h.render().printDocument, null)
   assert.equal(h.calls.length, 1)
   assert.ok(h.calls[0].path.startsWith('/prosecution-documents/defaults?'))
+})
+
+test('manual defaults pause while hidden, discard late responses, and refresh without losing typed fields', async t => {
+  let complete
+  const options = { active: false, defaults: () => new Promise(resolve => { complete = resolve }) }
+  const h = harness(undefined, options); t.after(() => h.dispose())
+  await h.flush()
+  assert.equal(h.calls.length, 0)
+  options.active = true
+  let state = await h.flush()
+  state.changeField('name', '유지할 입력')
+  const pending = h.calls[0]
+  options.active = false
+  await h.flush()
+  assert.equal(pending.init.signal.aborted, true)
+  complete({ fields: { ...common, commander: '취소한 응답' } })
+  state = await h.flush()
+  assert.equal(state.form.commander, '')
+  assert.equal(state.form.name, '유지할 입력')
+  options.defaults = async () => ({ fields: common })
+  options.active = true
+  state = await h.flush()
+  assert.equal(h.calls.length, 2)
+  assert.equal(state.form.commander, common.commander)
+  assert.equal(state.form.name, '유지할 입력')
+  state.changeField('reason', '')
+  options.active = false
+  options.revision = 1
+  await h.flush()
+  assert.equal(h.calls.length, 2)
+  options.active = true
+  state = await h.flush()
+  assert.equal(h.calls.length, 3)
+  assert.equal(state.form.reason, '')
+  assert.equal(state.form.name, '유지할 입력')
+})
+
+test('linked drafts retain edits and training selection while paused and resume current source reads', async t => {
+  let complete, defer = false
+  const options = { active: true }
+  const h = harness(async path => {
+    assert.ok(path.endsWith('/prosecution-draft'))
+    return defer ? new Promise(resolve => { complete = resolve }) : source()
+  }, options); t.after(() => h.dispose())
+  ;(await h.flush()).selectPerson('linked-1')
+  let state = await h.flush()
+  state.toggleTraining(2, false)
+  state.changeField('name', '직접 수정한 성명')
+  await h.flush()
+  options.active = false
+  options.revision = 1
+  await h.flush()
+  assert.equal(h.calls.filter(call => call.path.endsWith('/prosecution-draft')).length, 1)
+  defer = true
+  options.active = true
+  await h.flush()
+  const pending = h.calls.at(-1)
+  options.active = false
+  await h.flush()
+  assert.equal(pending.init.signal.aborted, true)
+  complete({ ...source(), records: [] })
+  state = await h.flush()
+  assert.deepEqual(state.selected, [1])
+  assert.equal(state.form.name, '직접 수정한 성명')
+  defer = false
+  options.active = true
+  state = await h.flush()
+  assert.equal(h.calls.filter(call => call.path.endsWith('/prosecution-draft')).length, 3)
+  assert.equal(state.loading, false)
+  assert.deepEqual(state.selected, [1])
+  assert.equal(state.form.name, '직접 수정한 성명')
 })
 
 test('changing only the manual date marks the draft dirty and restoring it clears the warning', async t => {

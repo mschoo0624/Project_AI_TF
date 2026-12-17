@@ -6,7 +6,7 @@ import json
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 
 from backend.tests.support.database import make_session
 from backend.tests.support.training_api import authenticated_client
@@ -79,6 +79,86 @@ def _snapshot(db):
         for table in Base.metadata.sorted_tables
         if table.name not in {"audit_log", "auth_session"}
     }
+
+
+def test_planning_reuses_sources_without_per_person_queries_or_changing_results(db, monkeypatch):
+    for index, year in enumerate((1, 4, 6, 8)):
+        _person(db, year=year, key=f"BATCH-{index}")
+    legacy_calculation = planning.calculate_training_state
+    with monkeypatch.context() as legacy:
+        legacy.setattr(planning, "calculate_training_state", lambda db, person, today, **kwargs:
+                       legacy_calculation(db, person, today))
+        expected = planning.training_planning(db)
+    statements = []
+
+    def record_select(connection, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    before = _snapshot(db)
+    db.execute(text("PRAGMA query_only=ON"))
+    event.listen(db.get_bind(), "before_cursor_execute", record_select)
+    try:
+        actual = planning.training_planning(db)
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", record_select)
+        db.execute(text("PRAGMA query_only=OFF"))
+    assert actual == expected
+    assert len(statements) <= 12
+    assert _snapshot(db) == before
+
+    # New requests must read current records rather than a retained cache.
+    record = db.scalar(select(Education).where(Education.person_id == "BATCH-0"))
+    record.training_hours = 16
+    db.commit()
+    assert planning.training_planning(db).people != actual.people
+
+
+def test_planning_subset_matches_full_report_and_empty_selection_stays_empty(db):
+    for key in ("SELECTED", "UNRELATED"):
+        _person(db, year=4, key=key)
+    full = planning.training_planning(db)
+    subset = planning.training_planning(db, person_ids={"SELECTED", "UNKNOWN"})
+    single = planning.training_planning(db, person_id="SELECTED")
+    assert subset == single
+    assert subset.people == [row for row in full.people if row.military_number == "SELECTED"]
+    assert subset.discrepancies == [row for row in full.discrepancies if row.military_number == "SELECTED"]
+    assert planning.training_planning(db, person_ids=set()).people == []
+    assert planning.training_planning(db, person_id="SELECTED", person_ids={"UNRELATED"}).people == []
+
+
+def test_assignment_display_calculates_only_targets_and_existing_roster(db, monkeypatch):
+    from user.app.models import TrainingSchedule, TrainingSession
+    from user.app.services.training_results import assignment_selection_data
+
+    for key in ("TARGET", "ASSIGNED", "UNRELATED"):
+        _person(db, key=key)
+    schedule = TrainingSchedule(
+        title="합성 후보 범위", training_type="동원훈련Ⅱ형", training_round=1, service_year=1,
+        sessions=[TrainingSession(day_number=1, session_date=date(2027, 1, 11), credited_hours=8)],
+    )
+    db.add(schedule)
+    db.flush()
+    db.add(Education(
+        person_id="ASSIGNED", education_year=1, training_year=2027,
+        training_type="동원훈련Ⅱ형", training_hours=0, attendance_status="scheduled",
+        schedule_id=schedule.id,
+    ))
+    db.commit()
+    calculated = set()
+    original = planning.calculate_training_state
+
+    def calculate(db, person, *args, **kwargs):
+        calculated.add(person.military_number)
+        return original(db, person, *args, **kwargs)
+
+    monkeypatch.setattr(planning, "calculate_training_state", calculate)
+    report = assignment_selection_data(db, schedule.id, [
+        {"military_number": "TARGET", "training_round": 1, "assignment_error": None},
+    ])
+    assert calculated == {"TARGET", "ASSIGNED"}
+    assert {row["military_number"] for row in report["people"]} == calculated
+    assert report["counts"] == {"all": 2, "assignable": 1, "assigned": 1, "unavailable": 0}
 
 
 @pytest.mark.parametrize("year,rank,designation,carryover,obligation", [

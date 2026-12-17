@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import OperationalStatusBadges from '../resource/OperationalStatusBadges'
 import {
-  fetchBootstrap, reviewReason,
+  createReviewLoader, reviewReason,
   type Bootstrap, type Person, type QueueItem,
 } from './api'
 import './ReviewManagement.css'
@@ -249,13 +249,15 @@ export default function ReviewManagement({ active = true }: { active?: boolean }
   useEffect(() => {
     if (!reviewing) return
     const controller = new AbortController()
+    const load = createReviewLoader()
     let running = false
     let changedWhileLoading = false
-    const reload = async () => {
-      if (running) { changedWhileLoading = true; return }
+    let refreshRosterPending = false
+    const reload = async (refreshRoster = false) => {
+      if (running) { changedWhileLoading = true; refreshRosterPending ||= refreshRoster; return }
       running = true
       try {
-        const payload = await fetchBootstrap(controller.signal)
+        const payload = await load(controller.signal, refreshRoster)
         if (!controller.signal.aborted) { setData(payload); setError('') }
       } catch (cause) {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '불러오지 못했습니다')
@@ -263,15 +265,23 @@ export default function ReviewManagement({ active = true }: { active?: boolean }
         running = false
         if (changedWhileLoading && !controller.signal.aborted) {
           changedWhileLoading = false
-          void reload()
+          const refresh = refreshRosterPending
+          refreshRosterPending = false
+          void reload(refresh)
         }
       }
     }
     void reload()
     const timer = window.setInterval(() => { if (!running) void reload() }, 5000)
-    window.addEventListener('review-data-changed', reload)
-    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('review-data-changed', reload) }
-  }, [reviewing, revision])
+    const refresh = () => { void reload(true) }
+    window.addEventListener('review-data-changed', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      controller.abort(); window.clearInterval(timer)
+      window.removeEventListener('review-data-changed', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [reviewing, tab, revision])
 
   return <div className="review-management">
     <Tabs tab={tab} setTab={setTab} />

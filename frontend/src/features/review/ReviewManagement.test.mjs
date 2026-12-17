@@ -147,6 +147,7 @@ test('an inactive inbox keeps the panel mounted but pauses detail requests until
 
 function managementHarness() {
   let cursor = 0, changed = false, active = true, data = { people: [], queue: [row(submission())], completed: [] }
+  let handleLoad
   const slots = [], effects = [], requests = [], timers = new Map(), listeners = new Map()
   let timerId = 0
   const react = {
@@ -164,7 +165,7 @@ function managementHarness() {
   }
   const stub = { __esModule: true, default: () => null }
   const module = load(inboxCode, {
-    react, './api': { fetchBootstrap: async signal => { requests.push({ signal }); return data } },
+    react, './api': { createReviewLoader: () => async (signal, refreshRoster) => { requests.push({ signal, refreshRoster }); return handleLoad ? handleLoad() : data } },
     './useSubmissionDetail': stub, './EvidenceReviewPanel': stub, './DecisionResultPanel': stub, './EvidencePdf': stub, './PostponementModule': stub,
     './classifierApi': {}, '../resource/OperationalStatusBadges': stub, '../../components/WorkspaceTabs': stub,
     '../../components/PersonnelRosterParts': {},
@@ -182,7 +183,7 @@ function managementHarness() {
     throw new Error('Management did not settle')
   }
   return {
-    requests, timers, listeners, setActive(value) { active = value }, setData(value) { data = value },
+    requests, timers, listeners, setActive(value) { active = value }, setData(value) { data = value }, setHandleLoad(value) { handleLoad = value },
     inbox() { return nodes(render()).find(entry => entry.node.type === module.InboxView) },
     setTab(tab) { nodes(render()).find(entry => entry.node.type?.name === 'Tabs').node.props.setTab(tab) },
     async flush() { for (let count = 0; count < 8; count += 1) { render(); await Promise.resolve() } return render() },
@@ -228,4 +229,36 @@ test('inactive management pauses polling and propagates inactivity without remov
   assert.equal(h.inbox().node.props.active, true)
   assert.equal(h.requests.length, 2)
   assert.equal(h.timers.size, 1)
+})
+
+test('polling uses a light refresh while focus, changes and tab entry refresh the roster', async t => {
+  const h = managementHarness(); t.after(() => h.dispose()); await h.flush()
+  const initial = h.inbox()
+  h.timers.values().next().value(); await h.flush()
+  assert.equal(h.requests.at(-1).refreshRoster, false)
+  for (const event of ['focus', 'review-data-changed']) {
+    h.listeners.get(event)(); await h.flush()
+    assert.equal(h.requests.at(-1).refreshRoster, true)
+    assert.equal(h.inbox().path, initial.path)
+  }
+  const previous = h.requests.at(-1)
+  h.setTab('roster'); await h.flush()
+  assert.equal(previous.signal.aborted, true)
+  assert.equal(h.inbox().path, initial.path)
+})
+
+test('changes received during a request trigger one full refresh after it finishes', async t => {
+  const h = managementHarness(); t.after(() => h.dispose())
+  let finish
+  const pending = new Promise(resolve => { finish = resolve })
+  h.setHandleLoad(() => pending)
+  await h.flush()
+  h.listeners.get('review-data-changed')()
+  h.listeners.get('focus')()
+  assert.equal(h.requests.length, 1)
+  h.setHandleLoad(undefined)
+  finish({ people: [], queue: [row(submission())], completed: [] })
+  await h.flush()
+  assert.equal(h.requests.length, 2)
+  assert.equal(h.requests[1].refreshRoster, true)
 })

@@ -16,8 +16,10 @@ const classifier = await import(classifierUrl)
 const originalFetch = globalThis.fetch
 const hadWindow = Object.hasOwn(globalThis, 'window')
 const originalWindow = globalThis.window
+const originalDateNow = Date.now
 afterEach(() => {
   globalThis.fetch = originalFetch
+  Date.now = originalDateNow
   if (hadWindow) globalThis.window = originalWindow
   else delete globalThis.window
 })
@@ -112,6 +114,72 @@ test('travel roster failure warns without losing review documents or changing th
   assert.deepEqual(people[0].documents.map(doc => doc.id), rows.map(row => row.id))
   assert.deepEqual(queue.map(doc => doc.id), ['qwen_pending', 'qwen_confirmation'])
   assert.deepEqual(completed.map(doc => doc.id), ['qwen_approved'])
+})
+
+test('review polling refreshes documents while roster data is scoped and expires after one minute', async () => {
+  let now = 1000
+  Date.now = () => now
+  const load = api.createReviewLoader()
+  await load()
+  rows[0].status = 'approved'
+  calls.length = 0
+  now += 5000
+  const updated = await load()
+  assert.deepEqual(calls.map(call => call.url).sort(), ['/api/postponements', '/classifier-api/submissions?summary=true'])
+  assert.ok(updated.completed.some(item => item.id === rows[0].id))
+  calls.length = 0
+  now += 55_000
+  await load()
+  assert.ok(calls.some(call => call.url === '/api/persons/roster'))
+  assert.ok(calls.some(call => call.url === '/api/travel-records/roster'))
+  calls.length = 0
+  await load(undefined, true)
+  assert.equal(calls.length, 4)
+  calls.length = 0
+  await api.createReviewLoader()()
+  assert.equal(calls.length, 4)
+})
+
+test('a failed travel load is retried on the next poll and clears its warning', async () => {
+  const fetchData = globalThis.fetch
+  let failed = true
+  globalThis.fetch = (url, options) => failed && url === '/api/travel-records/roster'
+    ? Promise.resolve(new Response('', { status: 503 })) : fetchData(url, options)
+  const load = api.createReviewLoader()
+  assert.match((await load()).people[0].alerts.join(' '), /출입국/)
+  failed = false
+  calls.length = 0
+  assert.doesNotMatch((await load()).people[0].alerts.join(' '), /출입국/)
+  assert.ok(calls.some(call => call.url === '/api/travel-records/roster'))
+})
+
+test('an aborted load cannot seed the next request with cached roster data', async () => {
+  const controller = new AbortController()
+  const fetchData = globalThis.fetch
+  globalThis.fetch = (url, options) => {
+    if (url === '/api/persons/roster') controller.abort()
+    return fetchData(url, options)
+  }
+  const load = api.createReviewLoader()
+  await assert.rejects(load(controller.signal), error => error.name === 'AbortError')
+  globalThis.fetch = fetchData
+  calls.length = 0
+  await load()
+  assert.equal(calls.length, 4)
+})
+
+test('a failed forced roster refresh is retried rather than silently reusing invalidated names', async () => {
+  const load = api.createReviewLoader()
+  await load()
+  const fetchData = globalThis.fetch
+  globalThis.fetch = (url, options) => url === '/api/persons/roster'
+    ? Promise.resolve(new Response('', { status: 503 })) : fetchData(url, options)
+  await assert.rejects(load(undefined, true), /503/)
+  globalThis.fetch = (url, options) => url === '/api/persons/roster'
+    ? Promise.resolve(Response.json([{ ...person, name: '수정된 이름' }])) : fetchData(url, options)
+  const refreshed = await load()
+  assert.equal(refreshed.people[0].name, '수정된 이름')
+  assert.equal(refreshed.queue[0].person_name, '수정된 이름')
 })
 
 test('manual applications and travel treatments follow current roster status without inventing review PDFs', async () => {

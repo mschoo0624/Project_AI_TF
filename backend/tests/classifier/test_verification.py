@@ -376,3 +376,50 @@ def test_business_api_reads_db_identity_without_guessing_history(monkeypatch):
     with pytest.raises(api.HTTPException) as exc:
         api.verify_postponement(payload, DB())
     assert exc.value.status_code == 404
+
+
+@pytest.mark.parametrize('upstream_status,expected_status,expected_detail', [
+    (409, 409, '새 검증 요청이나 문서 변경으로 검증이 취소되었습니다. 최신 상태를 확인하세요.'),
+    (422, 422, '검증 입력 형식이나 외부 확인값을 확인하세요.'),
+    (503, 502, '검증 서비스를 사용할 수 없습니다.'),
+    ('connection_error', 502, '검증 서비스를 사용할 수 없습니다.'),
+    ('invalid_json', 502, '검증 서비스를 사용할 수 없습니다.'),
+])
+def test_business_verification_preserves_conflicts_and_sanitizes_service_errors(
+    monkeypatch, upstream_status, expected_status, expected_detail,
+):
+    import httpx
+    from fastapi import FastAPI
+    from user.app.api import postponements as api
+
+    submission_id = 'qwen_' + 'a' * 32
+    person = SimpleNamespace(name='테스트 대상자', military_number='db-id')
+
+    def get_person(model, key):
+        assert model is api.Person and key == person.military_number
+        return person
+
+    def classifier_response(url, **kwargs):
+        assert url.endswith(f'/submissions/{submission_id}/verify')
+        request = httpx.Request('POST', url)
+        if upstream_status == 'connection_error':
+            raise httpx.ConnectError('sensitive upstream detail', request=request)
+        if upstream_status == 'invalid_json':
+            return httpx.Response(200, text='sensitive upstream detail', request=request)
+        return httpx.Response(
+            upstream_status, json={'detail': 'sensitive upstream detail'}, request=request,
+        )
+
+    monkeypatch.setattr(httpx, 'post', classifier_response)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[api.get_db] = lambda: SimpleNamespace(get=get_person)
+    with TestClient(app) as client:
+        response = client.post('/postponements/verify', json={
+            'person_id': person.military_number,
+            'submission_id': submission_id,
+            'documents': [illness()],
+        })
+
+    assert response.status_code == expected_status
+    assert response.json() == {'detail': expected_detail}
