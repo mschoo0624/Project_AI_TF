@@ -15,7 +15,9 @@ from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.prosecution_document import ProsecutionDocument
 from user.app.models.training_schedule import TrainingSchedule
-from user.app.models.training_recalculation import TrainingStatusPolicy, TrainingYearResult
+from user.app.models.training_recalculation import (
+    TrainingCarryover, TrainingCarryoverResolution, TrainingRoundState, TrainingStatusPolicy, TrainingYearResult,
+)
 from user.app.models.transfer_intake import TransferIntake
 from user.app.models.travel import TravelAttachment, TravelDecision
 from user.app.models.travel_record import TravelRecord
@@ -85,6 +87,7 @@ _ROUTES = [
     ('POST', r'/reservists/training-schedules/(?P<id>\d+)/complete', 'training', 'schedule_complete', '훈련 일정 완료'),
     ('POST', r'/reservists/training-schedules/(?P<id>\d+)/roster', 'training', 'roster', '훈련 인원 배정'),
     ('POST', r'/reservists/training-results/bulk-confirm', 'training', 'results', '훈련 결과 확정'),
+    ('POST', r'/reservists/training-results/people/(?P<person>[^/]+)/confirm', 'training', 'results', '개인 훈련 결과 확정'),
     ('POST', r'/reservists/training/recalculate/(?P<person>[^/]+)', 'training', 'recalculate', '훈련 시간 재계산'),
     ('POST', r'/reservists/training/recalculate-all', 'training', 'recalculate_all', '전체 훈련 시간 재계산'),
     ('PATCH', r'/reservists/training/status-policies/(?P<id>[^/]+)', 'training', 'policy', '훈련 상태 기준 변경'),
@@ -132,6 +135,10 @@ LABELS = {
     'country': '출국 국가', 'departure_date': '출국일', 'expected_return_date': '귀국 예정일',
     'actual_return_date': '실제 귀국일',
     'education_record_id': '대상 훈련', 'decision_reason': '수정 사유',
+    'source_kind': '입력 출처', 'confirmed_by': '확정 담당자', 'origin_year': '이월 원 연차', 'origin_round': '이월 원 차수',
+    'current_round': '현재 차수', 'original_hours': '이월 발생 시간', 'imported_hours': '등록 이월시간',
+    'remaining_hours': '이월 잔여 시간', 'hours': '충당 시간', 'reason_code': '이월 사유',
+    'converted_from_type': '전환 전 훈련 종류',
 }
 
 
@@ -266,7 +273,8 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
                     if action in ('approve', 'reject'):
                         state['decision_submission_id'] = row.classifier_submission_id
         elif category == 'training':
-            if action.startswith('recalculate'):
+            person_result = action == 'results' and params.get('person')
+            if action.startswith('recalculate') or person_result:
                 query = select(TrainingYearResult)
                 if params.get('person'):
                     query = query.where(TrainingYearResult.person_id == params['person'])
@@ -274,7 +282,22 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
                     entities[f'훈련 집계 {row.id}'] = _values(row, ('person_id', 'service_year', 'training_type',
                         'required_hours', 'counted_hours', 'credited_hours', 'unmet_hours', 'carryover_status', 'needs_review_reason'))
                     numbers.add(row.person_id)
-            elif action == 'policy':
+            if person_result:
+                for row in db.scalars(select(TrainingCarryover).where(TrainingCarryover.person_id == person_result)):
+                    entities[f'이월 {row.id}'] = _values(row, ('person_id', 'origin_year', 'training_type',
+                        'origin_round', 'current_round', 'original_hours', 'imported_hours', 'remaining_hours',
+                        'status', 'reason_code', 'converted_from_type'))
+                allocations = db.execute(select(TrainingCarryoverResolution, TrainingCarryover.person_id)
+                    .join(TrainingCarryover, TrainingCarryover.id == TrainingCarryoverResolution.carryover_id)
+                    .where(TrainingCarryover.person_id == person_result))
+                for row, person_id in allocations:
+                    # Recalculation replaces allocation rows; compare their stable business keys.
+                    entities[f'이월 충당 {row.carryover_id} / 훈련 기록 {row.education_id}'] = {
+                        'person_id': person_id, 'hours': row.hours,
+                    }
+                for row in db.scalars(select(TrainingRoundState).where(TrainingRoundState.person_id == person_result)):
+                    entities[f'훈련 차수 {row.id}'] = _values(row, ('person_id', 'training_type', 'current_round'))
+            if action == 'policy':
                 row = db.get(TrainingStatusPolicy, identifier)
                 if row:
                     entities[f'훈련 기준 {identifier}'] = _values(row, ('counts_hours', 'credits_hours', 'advances_round',
@@ -289,6 +312,8 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
                     entities[f'훈련 일정 {row.id}'] = {**_values(row, ('title', 'training_type', 'training_round', 'service_year', 'status')),
                         'sessions': [{'날짜': str(item.session_date), '시간': item.credited_hours} for item in row.sessions]}
                 query = query.where(Education.schedule_id == identifier) if identifier else query.where(False)
+            elif person_result:
+                query = query.where(Education.person_id == person_result)
             elif ids:
                 query = query.where(Education.id.in_([int(value) for value in ids if value.isdigit()]))
             elif action == 'record_create' and params.get('person'):
@@ -297,7 +322,8 @@ def capture_state(session_factory, operation, payload, response=None, authorizat
                 query = query.where(False)
             for row in db.scalars(query).all():
                 entities[f'훈련 기록 {row.id}'] = _values(row, ('person_id', 'education_year', 'training_year', 'training_type',
-                    'training_round', 'scheduled_date', 'attendance_status', 'training_hours', 'version', 'notes'))
+                    'training_round', 'scheduled_date', 'attendance_status', 'training_hours', 'notes')
+                    + (('source_kind', 'confirmed_by') if person_result else ('version',)))
                 numbers.add(row.person_id)
         if action == 'annual_status':
             row = db.get(AnnualStatus, (params['person'], int(params['year'])))
@@ -315,6 +341,8 @@ def build_event(operation, before, after, payload, response):
     category, action, label = operation.category, operation.action, operation.label
     payload = payload if isinstance(payload, dict) else {}
     response = response if isinstance(response, dict) else {}
+    if category == 'training' and action == 'results' and operation.params.get('person') and response.get('replayed') is True:
+        return None
     previous, current = before['entities'], after['entities']
     people = {**before['people'], **after['people']}
     if action.startswith(('document_', 'analysis_')) or action == 'confirmation':
@@ -361,6 +389,10 @@ def build_event(operation, before, after, payload, response):
     elif action == 'document_revision':
         dedupe = f"submission-revision:{operation.params['id']}:{response.get('review_revision')}"
     details = {'처리 내용': label, '변경 항목': changes}
+    if category == 'training' and action == 'results' and operation.params.get('person'):
+        reason = payload.get('correction_reason')
+        if isinstance(reason, str) and reason.strip():
+            details['정정 사유'] = reason.strip()
     if category == 'postponement':
         for entity in (current or previous).values():
             kind = postponement_label(entity.get('type') or entity.get('application_type') or entity.get('category'))

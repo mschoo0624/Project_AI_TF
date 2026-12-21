@@ -11,11 +11,12 @@ const targetColumns = [['군번', 16], ['성명', 14], ['연차', 9], ['분대',
 const reviewColumns = [['군번', 22], ['성명', 22], ['연차', 16], ['미이수 연차', 24], ['잔여시간', 16]] as const
 const count = (value: number) => `${value.toLocaleString('ko-KR')}명`
 
-export default function ProsecutionRoster({ revision, targetsQuery, onWrite, writingDisabled }: {
+export default function ProsecutionRoster({ revision, targetsQuery, onWrite, writingDisabled, active = true }: {
+  active?: boolean
   revision: number; targetsQuery: ProsecutionQueryState<ProsecutionTarget[]>; onWrite: (personId: string) => void; writingDisabled: boolean
 }) {
   const [list, setList] = useState<'targets' | 'training'>('targets')
-  const reviewQuery = useProsecutionQuery<TrainingReviewTarget[]>('/reservists/training-review-targets', revision, list === 'training')
+  const reviewQuery = useProsecutionQuery<TrainingReviewTarget[]>('/reservists/training-review-targets', revision, active && list === 'training')
   const targets = targetsQuery.data ?? EMPTY
   const reviewTargets = reviewQuery.data ?? EMPTY
   const [selectedTarget, setSelectedTarget] = useState<ProsecutionTarget | null>(null)
@@ -111,6 +112,6 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
         <RosterPagination total={total} page={page} pageSize={PAGE_SIZE} onPageChange={value => setPages(current => ({ ...current, [list]: value }))} label={`${title} 페이지`} />
       </section>
     </div>
-    {selectedTarget && <ProsecutionProfile key={selectedTarget.military_number} target={selectedTarget} onClose={() => setSelectedTarget(null)} />}
+    {selectedTarget && <ProsecutionProfile key={selectedTarget.military_number} active={active} target={selectedTarget} onClose={() => setSelectedTarget(null)} />}
   </main>
 }

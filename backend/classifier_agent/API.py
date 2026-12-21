@@ -411,14 +411,28 @@ def set_identity(id: str, payload: IdentityRequest):
 
 @router.post('/submissions/{id}/verify')
 def verify_submission(id: str, payload: StoredVerification):
-    item = stored(id)
-    require_complete(item)
-    context = _verification_context(item, {k: v.model_dump() for k, v in payload.context.items()})
-    if context.get('applicant_service_number', {}).get('value', '') != item['military_number']:
-        raise HTTPException(422, '제출 대상자와 검증 대상자가 다릅니다.')
+    context = {k: v.model_dump() for k, v in payload.context.items()}
+    def start(current):
+        require_complete(current)
+        if current['status'] != 'pending': raise HTTPException(409, '처리된 신청은 다시 검증할 수 없습니다.')
+        if context.get('applicant_service_number', {}).get('value', '') != current['military_number']:
+            raise HTTPException(422, '제출 대상자와 검증 대상자가 다릅니다.')
+        # Reserve the existing revision so a later accepted request supersedes this one.
+        # Keep the saved result and checks intact if calculation subsequently fails.
+        current['review_revision'] = current.get('review_revision', 0)+1
+    try:
+        item = submissions.update(id, start)
+    except KeyError as exc:
+        raise HTTPException(404, '제출 건을 찾을 수 없습니다.') from exc
+    item = review_item(item)
+    context = _verification_context(item, context)
     result = verify_application([item['extraction']], context)
     def mutate(current):
+        require_complete(current)
         if current['status'] != 'pending': raise HTTPException(409, '처리된 신청은 다시 검증할 수 없습니다.')
+        if (current.get('review_revision', 0) != item['review_revision']
+                or current.get('analysis_run') != item.get('analysis_run')):
+            raise HTTPException(409, '더 최근의 검증 또는 검토 변경이 있어 이 결과는 저장하지 않았습니다. 최신 내용을 확인하세요.')
         current.update(verification=result, context=context, review_checks={}, review_revision=current.get('review_revision', 0)+1)
     submissions.update(id, mutate)
     return result

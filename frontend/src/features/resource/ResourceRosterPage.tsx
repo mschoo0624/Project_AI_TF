@@ -234,7 +234,8 @@ async function responseError(response: Response, fallback: string) {
   }
 }
 
-export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent, detailPersonId, onCloseDetail, detailReadOnly = false, linkedPersonId = null, linkedDetailTab = 'training', onPersonDetailNavigate }: {
+export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent, detailPersonId, onCloseDetail, detailReadOnly = false, linkedPersonId = null, linkedDetailTab = 'training', onPersonDetailNavigate, active = true }: {
+  active?: boolean
   revision: number
   onDataChanged: () => void
   copilotFilter?: { label: string; ids: string[] } | null
@@ -279,6 +280,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
   const [detailReload, setDetailReload] = useState(0)
+  // 결과 정정의 최신 자료 조회도 현재 상세 화면과 함께 취소합니다.
+  const detailRequest = useRef<AbortController | null>(null)
   const [editingRecord, setEditingRecord] = useState<TrainingRecord | null>(null)
   const [editingYear, setEditingYear] = useState<number | null>(null)
   const [creatingTrainingYear, setCreatingTrainingYear] = useState<number | null>(null)
@@ -359,6 +362,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   }
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/squads`, { signal: controller.signal })
       .then(async response => {
@@ -368,9 +372,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       .then(result => { if (!controller.signal.aborted) setSquads(result) })
       .catch(() => { if (!controller.signal.aborted) setSquads([]) })
     return () => controller.abort()
-  }, [revision])
+  }, [active, revision])
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     // 이름·군번 검색 및 나머지 필터는 로컬에 보관하여 탭 전환 중에도 유지합니다.
     const load = async () => {
@@ -389,11 +394,12 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     }
     void load()
     return () => controller.abort()
-  }, [revision, detailReload, detailReadOnly, onPersonDetailNavigate])
+  }, [active, revision, detailReload, detailReadOnly, onPersonDetailNavigate])
 
   useEffect(() => {
-    if (!selectedId) return
+    if (!active || !selectedId) return
     const controller = new AbortController()
+    detailRequest.current = controller
     const load = async () => {
       setDetailLoading(true)
       setDetailError('')
@@ -418,8 +424,11 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       }
     }
     void load()
-    return () => controller.abort()
-  }, [selectedId, revision, detailReload, detailReadOnly])
+    return () => {
+      controller.abort()
+      if (detailRequest.current === controller) detailRequest.current = null
+    }
+  }, [active, selectedId, revision, detailReload, detailReadOnly])
 
   // Copilot 검색 결과(군번 목록)는 기존 검색 조건 위에 한 번 더 걸립니다.
   const copilotIds = useMemo(() => copilotFilter ? new Set(copilotFilter.ids) : null, [copilotFilter])
@@ -650,19 +659,6 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     } finally {
       setAssignmentLoading(false)
     }
-  }
-  const refreshDetails = () => {
-    if (!selectedId) return
-    setDetailError('')
-    setDetailLoading(true)
-    fetch(`${API_BASE}/reservists/${encodeURIComponent(selectedId)}/training-hours`)
-      .then(async response => {
-        if (!response.ok) throw new Error(await responseError(response, '훈련 정보를 불러오지 못했습니다.'))
-        return response.json() as Promise<{ records: TrainingRecord[]; progress: TrainingProgress[] }>
-      })
-      .then(result => { setRecords(result.records ?? []); setTrainingProgress(result.progress ?? []) })
-      .catch(cause => setActionError(cause instanceof Error ? cause.message : '훈련 정보를 불러오지 못했습니다.'))
-      .finally(() => setDetailLoading(false))
   }
   const editYear = (year: number) => {
     const rows = records.filter(record => record.education_year === year)
@@ -996,12 +992,17 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     {selected && editingRecord && <PersonResultEditor key={`${selected.military_number}-${editingRecord.id}`} person={selected.military_number}
       record={editingRecord} onClose={() => setEditingRecord(null)}
       onSaved={() => {
-        setEditingRecord(null); setEditorMessage('훈련 결과 1건을 저장했습니다.'); refreshDetails(); onDataChanged()
+        setEditingRecord(null); setEditorMessage('훈련 결과 1건을 저장했습니다.'); onDataChanged()
       }}
       onRefresh={async () => {
-        const response = await authenticatedFetch(`${API_BASE}/reservists/${encodeURIComponent(selected.military_number)}/training-hours`, {}, { preserveSessionOnUnauthorized: true })
+        const signal = detailRequest.current?.signal
+        if (!signal) throw new DOMException('상세 조회가 종료되었습니다.', 'AbortError')
+        signal.throwIfAborted()
+        const response = await authenticatedFetch(`${API_BASE}/reservists/${encodeURIComponent(selected.military_number)}/training-hours`, { signal }, { preserveSessionOnUnauthorized: true })
+        signal.throwIfAborted()
         if (!response.ok) throw new CorrectionError('최신 훈련 자료를 불러오지 못했습니다. 권한과 연결 상태를 확인해 주세요.', response.status, response.headers.get('X-Request-ID') ?? '')
         const data = await response.json() as { records: TrainingRecord[]; progress: TrainingProgress[]; recalculation_audit: RecalculationAudit[] }
+        signal.throwIfAborted()
         setRecords(data.records); setTrainingProgress(data.progress); setRecalculationAudit(data.recalculation_audit)
         return data.records.find(record => record.id === editingRecord.id) ?? null
       }} />}
@@ -1020,7 +1021,6 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         setEditorMessage(creatingTrainingYear > (selected.service_year ?? creatingTrainingYear)
           ? `${creatingTrainingYear}년차 훈련 예정 기록을 추가했습니다.`
           : `${creatingTrainingYear}년차 훈련 기록을 추가했습니다.`)
-        refreshDetails()
         onDataChanged()
       }}
     />}

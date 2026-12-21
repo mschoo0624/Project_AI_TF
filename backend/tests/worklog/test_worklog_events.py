@@ -1,5 +1,5 @@
 """Daily-log capture tests use synthetic requests and isolated SQLite databases."""
-from datetime import date
+from datetime import date, datetime, timedelta
 import json
 import re
 from uuid import uuid4
@@ -169,6 +169,220 @@ def test_new_training_record_does_not_report_old_records_as_deleted(environment)
     assert all(change['이전'] is None for change in changes)
 
 
+@pytest.fixture
+def person_result_environment(environment):
+    from user.app.api.training_results import router
+    from user.app.models.training_schedule import TrainingSchedule, TrainingSession
+    from user.app.services.auth import issue_session
+    from user.app.services.training_recalculation import recalculate_person
+
+    app, captured, factory = environment
+    app.include_router(router)
+    today = date.today()
+    with factory() as db:
+        person = db.get(Person, 'test-001')
+        person.service_year = 2
+        person.discharge_date = date(today.year - 2, 1, 1)
+        actor = models.User(username='result-editor', password_hash='unused-test-hash', role='scheduler')
+        schedule = TrainingSchedule(
+            title='과거 결과 정정 시험', training_type='동원훈련Ⅱ형', training_round=1, service_year=1,
+            sessions=[TrainingSession(day_number=1, session_date=date(today.year - 1, 5, 1), credited_hours=32)],
+        )
+        db.add_all([actor, schedule])
+        db.flush()
+        old = Education(person_id='test-001', education_year=1, training_year=today.year - 1,
+                        scheduled_date=date(today.year - 1, 5, 1), schedule_id=schedule.id,
+                        training_type='동원훈련Ⅱ형', training_round=1, attendance_status='scheduled',
+                        training_hours=0, source_kind='manual', version=1)
+        current = Education(person_id='test-001', education_year=2, training_year=today.year,
+                            scheduled_date=today - timedelta(days=2), training_type='동원훈련Ⅱ형',
+                            training_round=1, attendance_status='참석', training_hours=40,
+                            source_kind='manual', notes='초과 이수', version=1)
+        db.add_all([old, current])
+        db.flush()
+        old_id, current_id = old.id, current.id
+        recalculate_person(db, person.military_number, today=today)
+        token, _ = issue_session(db, actor)
+        db.commit()
+    payload = {
+        'idempotency_key': 'worklog-person-result-0001', 'correction_reason': '원본 자료 대조',
+        'entry': {'education_id': old_id, 'expected_version': 1, 'attendance_status': '참석',
+                  'training_hours': 8, 'notes': '과거 결과 정정'},
+    }
+    with TestClient(app) as client:
+        yield client, {'Authorization': f'Bearer {token}'}, payload, current_id, captured, factory
+
+
+def _business_snapshot(factory):
+    with factory() as db:
+        return {
+            table.name: sorted(json.dumps(dict(row), default=str, sort_keys=True)
+                               for row in db.execute(select(table)).mappings())
+            for table in models.Person.metadata.sorted_tables
+        }
+
+
+def test_person_result_confirm_records_original_and_carryover_changes_without_preview_or_retry(person_result_environment):
+    from user.app.models.audit_log import AuditLog
+    from user.app.worklog.digital import build_digital
+
+    client, headers, payload, current_id, captured, factory = person_result_environment
+    path = '/reservists/training-results/people/test-001'
+    before = _business_snapshot(factory)
+    preview = client.post(path + '/preview', headers=headers, json=payload)
+    assert preview.status_code == 200, preview.text
+    assert captured == [] and _business_snapshot(factory) == before
+    payload['preview_token'] = preview.json()['preview_token']
+    saved = client.post(path + '/confirm', headers=headers, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()['preview']['changes'] == preview.json()['changes']
+    assert len(captured) == 1
+    event = captured[0]
+    assert event['action'] == 'training.results' and event['actor'] == 'result-editor'
+    assert [person['military_number'] for person in event['people']] == ['test-001']
+    assert event['details']['정정 사유'] == '원본 자료 대조'
+    changes = event['details']['변경 항목']
+    assert any(row['대상'] == f"훈련 기록 {payload['entry']['education_id']}" and row['항목'] == '이수 시간'
+               and (row['이전'], row['이후']) == (0, 8) for row in changes)
+    assert any(row['항목'] == '이월 잔여 시간' and (row['이전'], row['이후']) == (24, 16) for row in changes)
+    assert not any(row['대상'] == f'훈련 기록 {current_id}' for row in changes)
+    digital = build_digital(date.today().isoformat(), [{**event, 'id': 1}], None)
+    assert next(section for section in digital['sections'] if section['key'] == 'training')['rows']
+    assert not next(section for section in digital['sections'] if section['key'] == 'references')['rows']
+    with factory() as db:
+        audit = db.scalar(select(AuditLog).where(AuditLog.action == 'training_result.bulk_confirm'))
+        assert json.loads(audit.after_data)['correction_reason'] == payload['correction_reason']
+        assert json.loads(audit.before_data)['training_hours'] == 0
+    saved_state = _business_snapshot(factory)
+    retry = client.post(path + '/confirm', headers=headers, json=payload)
+    assert retry.status_code == 200 and retry.json()['replayed'] is True
+    assert len(captured) == 1 and _business_snapshot(factory) == saved_state
+
+    correction = {
+        'idempotency_key': 'worklog-person-result-0002', 'correction_reason': '초과 이수시간 정정',
+        'entry': {'education_id': current_id, 'expected_version': 1, 'attendance_status': '참석',
+                  'training_hours': 32, 'notes': '초과 이수'},
+    }
+    preview = client.post(path + '/preview', headers=headers, json=correction)
+    assert preview.status_code == 200, preview.text
+    correction['preview_token'] = preview.json()['preview_token']
+    response = client.post(path + '/confirm', headers=headers, json=correction)
+    assert response.status_code == 200, response.text
+    assert len(captured) == 2 and captured[0]['dedupe_key'] != captured[1]['dedupe_key']
+    changes = captured[1]['details']['변경 항목']
+    assert any(row['항목'] == '이월 잔여 시간' and (row['이전'], row['이후']) == (16, 24) for row in changes)
+    assert any(row['대상'].startswith('이월 충당 ') and row['항목'] == '충당 시간'
+               and (row['이전'], row['이후']) == (8, None) for row in changes)
+
+
+@pytest.mark.parametrize('attendance_status', ['참석', '무단불참'])
+def test_person_result_unchanged_values_do_not_log_version_or_recalculation_timestamps(person_result_environment, attendance_status):
+    from user.app.services.training_recalculation import recalculate_person
+
+    client, headers, payload, _, captured, factory = person_result_environment
+    payload['entry'].update(attendance_status=attendance_status, training_hours=8 if attendance_status == '참석' else 0)
+    with factory() as db:
+        record = db.get(Education, payload['entry']['education_id'])
+        record.attendance_status = attendance_status
+        record.training_hours = payload['entry']['training_hours']
+        record.confirmed_by = 'result-editor' if attendance_status == '무단불참' else None
+        record.confirmed_at = datetime(2020, 1, 1) if record.confirmed_by else None
+        record.notes = payload['entry']['notes']
+        recalculate_person(db, record.person_id)
+        db.commit()
+    path = '/reservists/training-results/people/test-001'
+    preview = client.post(path + '/preview', headers=headers, json=payload)
+    assert preview.status_code == 200, preview.text
+    payload['preview_token'] = preview.json()['preview_token']
+    saved = client.post(path + '/confirm', headers=headers, json=payload)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()['replayed'] is False
+    with factory() as db:
+        assert db.get(Education, payload['entry']['education_id']).version == 2
+    assert captured == []
+
+
+def test_first_absence_confirmation_is_logged_even_when_annual_and_round_results_do_not_change(environment):
+    from user.app.api.training_results import router
+    from user.app.services.auth import issue_session
+    from user.app.services.training import training_absence_assessment
+    from user.app.services.training_recalculation import recalculate_person
+
+    app, captured, factory = environment
+    app.include_router(router)
+    today = date.today()
+    with factory() as db:
+        person = db.get(Person, 'test-001')
+        person.service_year = 1
+        person.discharge_date = date(today.year - 1, 1, 1)
+        person.mobilization_status = '동원지정'
+        actor = models.User(username='absence-approver', password_hash='unused-test-hash', role='approver')
+        record = Education(person_id=person.military_number, education_year=1, training_year=today.year,
+                           training_type='동원훈련Ⅰ형', training_round=1, scheduled_date=today - timedelta(days=2),
+                           attendance_status='무단불참', training_hours=0, source_kind='manual', version=1)
+        db.add_all([actor, record])
+        db.flush()
+        record_id = record.id
+        recalculate_person(db, person.military_number, today=today)
+        assert training_absence_assessment(db, person).triggers == []
+        token, _ = issue_session(db, actor)
+        db.commit()
+    payload = {
+        'idempotency_key': 'worklog-first-absence-confirm',
+        'entry': {'education_id': record_id, 'expected_version': 1,
+                  'attendance_status': '무단불참', 'training_hours': 0},
+    }
+    path = '/reservists/training-results/people/test-001'
+    headers = {'Authorization': f'Bearer {token}'}
+    with TestClient(app) as client:
+        preview = client.post(path + '/preview', headers=headers, json=payload)
+        assert preview.status_code == 200, preview.text
+        assert captured == []
+        payload['preview_token'] = preview.json()['preview_token']
+        saved = client.post(path + '/confirm', headers=headers, json=payload)
+        assert saved.status_code == 200, saved.text
+        assert len(captured) == 1
+        assert captured[0]['details']['변경 항목'] == [{
+            '대상': f'훈련 기록 {record_id}', '항목': '확정 담당자', '이전': None, '이후': 'absence-approver',
+        }]
+        assert client.post(path + '/confirm', headers=headers, json=payload).json()['replayed'] is True
+        payload['idempotency_key'] = 'worklog-repeat-absence-confirm'
+        payload['entry']['expected_version'] = 2
+        preview = client.post(path + '/preview', headers=headers, json=payload)
+        assert preview.status_code == 200, preview.text
+        payload['preview_token'] = preview.json()['preview_token']
+        saved = client.post(path + '/confirm', headers=headers, json=payload)
+        assert saved.status_code == 200 and saved.json()['replayed'] is False, saved.text
+    assert len(captured) == 1
+    with factory() as db:
+        record = db.get(Education, record_id)
+        assert record.version == 3 and record.confirmed_by == 'absence-approver' and record.confirmed_at is not None
+        assert len(training_absence_assessment(db, db.get(Person, 'test-001')).triggers) == 1
+
+
+@pytest.mark.parametrize('failure', ['stale_preview', 'after_write'])
+def test_failed_person_result_confirm_preserves_transaction_and_creates_no_event(person_result_environment, monkeypatch, failure):
+    from user.app.api import training_results as api
+
+    client, headers, payload, _, captured, factory = person_result_environment
+    path = '/reservists/training-results/people/test-001'
+    preview = client.post(path + '/preview', headers=headers, json=payload)
+    assert preview.status_code == 200, preview.text
+    payload['preview_token'] = preview.json()['preview_token']
+    if failure == 'stale_preview':
+        payload['preview_token'] = '0' * 64
+    else:
+        save = api.save_person_result
+        def fail_after_write(*args, **kwargs):
+            save(*args, **kwargs)
+            raise HTTPException(409, '저장 후 검증 실패 시험')
+        monkeypatch.setattr(api, 'save_person_result', fail_after_write)
+    before = _business_snapshot(factory)
+    response = client.post(path + '/confirm', headers=headers, json=payload)
+    assert response.status_code == 409, response.text
+    assert captured == [] and _business_snapshot(factory) == before
+
+
 def test_classifier_upload_body_not_retained_and_linked_decision_not_duplicated(environment):
     from classifier_agent import submissions
     app, captured, factory = environment
@@ -236,6 +450,7 @@ def test_supported_business_write_routes_use_actual_prefixes():
                 '/prosecution-documents/download-bundle',
                 '/reservists/training-schedules/{schedule_id}/enable-demo-early-save',
                 '/reservists/training-schedules/{schedule_id}/results-import/preview',
+                '/reservists/training-results/people/{military_number}/preview',
                 '/organization/{node_id}/auto-fill/preview',
                 '/organization/{node_id}/auto-fill/validate',
                 '/organization/{node_id}/ranking-rules/try',
@@ -250,6 +465,7 @@ def test_supported_business_write_routes_use_actual_prefixes():
     assert match_operation('GET', '/persons/1') is None
     assert match_operation('POST', '/copilot/chat') is None
     assert match_operation('POST', '/worklogs/today/confirm') is None
+    assert match_operation('POST', '/reservists/training-results/people/1/preview') is None
 
 
 def test_document_revisions_record_scope_checks_and_repeated_same_result(environment):

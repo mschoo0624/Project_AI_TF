@@ -4,7 +4,7 @@ import json
 from threading import Event, Thread
 from concurrent.futures import ThreadPoolExecutor
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from backend.classifier_agent import API as api
 from backend.classifier_agent.review_decision import apply_decision, revoke_decision
@@ -456,6 +456,187 @@ def test_checks_persist_reject_stale_updates_and_reset_on_reverification(client)
     assert client.get(f'/submissions/{id}').json()['review_checks'] == {}
     assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
     assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined', 'note': '근거 부족'}).status_code == 200
+
+
+def verification_payload(source='DB'):
+    return api.StoredVerification(context={
+        'applicant_service_number': {'value': '22-1', 'source': source},
+    })
+
+
+@pytest.mark.parametrize('newer_finishes_first', [False, True])
+def test_newer_verification_wins_regardless_of_completion_order(client, monkeypatch, newer_finishes_first):
+    item = upload(client); id = item['id']
+    check_all(client, id)
+    before = api.submissions.get(id)
+    started = {name: Event() for name in ('older', 'newer')}
+    release = {name: Event() for name in started}
+
+    def delayed(documents, context):
+        name = context['applicant_service_number']['source']
+        started[name].set()
+        assert release[name].wait(5), 'Verification was not released'
+        return {**before['verification'], 'result_label': name}
+
+    monkeypatch.setattr(api, 'verify_application', delayed)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        older = pool.submit(api.verify_submission, id, verification_payload('older'))
+        try:
+            assert started['older'].wait(5)
+            reserved = api.submissions.get(id)
+            assert reserved['review_revision'] == before['review_revision'] + 1
+            assert reserved['review_checks'] == before['review_checks']
+            assert reserved['verification'] == before['verification']
+            newer = pool.submit(api.verify_submission, id, verification_payload('newer'))
+            assert started['newer'].wait(5)
+            assert api.submissions.get(id)['review_revision'] == before['review_revision'] + 2
+            if newer_finishes_first:
+                release['newer'].set()
+                expected = newer.result(timeout=5)
+            release['older'].set()
+            with pytest.raises(HTTPException) as error:
+                older.result(timeout=5)
+            assert error.value.status_code == 409
+            if not newer_finishes_first:
+                assert api.submissions.get(id)['verification'] == before['verification']
+                release['newer'].set()
+                expected = newer.result(timeout=5)
+        finally:
+            for event in release.values():
+                event.set()
+    saved = api.submissions.get(id)
+    assert saved['verification'] == expected
+    assert saved['verification']['result_label'] == 'newer'
+    assert saved['context']['applicant_service_number']['source'] == 'newer'
+    assert saved['review_checks'] == {}
+    assert saved['review_revision'] == before['review_revision'] + 3
+
+
+@pytest.mark.parametrize('intervention', ['checks', 'decision', 'reanalysis', 'analysis_run'])
+def test_stale_verification_preserves_intervening_review_or_analysis(client, monkeypatch, intervention):
+    item = upload(client); id = item['id']
+    before = api.submissions.get(id)
+    started, release = Event(), Event()
+
+    def delayed(documents, context):
+        if context.get('applicant_service_number', {}).get('source') == 'blocked':
+            started.set()
+            assert release.wait(5), 'Verification was not released'
+            return {**before['verification'], 'result_label': 'stale'}
+        return {**before['verification'], 'result_label': 'reanalyzed'}
+
+    monkeypatch.setattr(api, 'verify_application', delayed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(api.verify_submission, id, verification_payload('blocked'))
+        try:
+            assert started.wait(5)
+            if intervention == 'checks':
+                check_all(client, id)
+            elif intervention == 'decision':
+                assert client.post(f'/submissions/{id}/decision', json={
+                    'decision': 'declined', 'note': 'new decision',
+                }).status_code == 200
+            elif intervention == 'reanalysis':
+                assert client.post(f'/submissions/{id}/reanalyze').status_code == 202
+                api.analyze_submission(id)
+            else:
+                # Independently exercise the analysis-run guard, with no revision change.
+                api.submissions.update(id, lambda row: row.update(analysis_run='new-analysis-run'))
+            latest = api.submissions.get(id)
+            release.set()
+            with pytest.raises(HTTPException) as error:
+                pending.result(timeout=5)
+            assert error.value.status_code == 409
+        finally:
+            release.set()
+    assert api.submissions.get(id) == latest
+
+
+def test_failed_verification_keeps_prior_results_context_and_checks(client, monkeypatch):
+    item = upload(client); id = item['id']
+    check_all(client, id)
+    before = api.submissions.get(id)
+
+    def fail(*args):
+        raise RuntimeError('synthetic calculation failure')
+
+    monkeypatch.setattr(api, 'verify_application', fail)
+    with pytest.raises(RuntimeError, match='synthetic calculation failure'):
+        api.verify_submission(id, verification_payload())
+    expected = {**before, 'review_revision': before['review_revision'] + 1}
+    assert api.submissions.get(id) == expected
+
+
+@pytest.mark.parametrize('newer_is_valid', [False, True])
+def test_failed_or_invalid_newer_request_has_correct_effect_on_inflight_verification(client, monkeypatch, newer_is_valid):
+    item = upload(client); id = item['id']
+    check_all(client, id)
+    before = api.submissions.get(id)
+    started, release = Event(), Event()
+    result = {**before['verification'], 'result_label': 'older result'}
+
+    def calculate(documents, context):
+        if context['applicant_service_number']['source'] == 'newer':
+            raise RuntimeError('synthetic newer failure')
+        started.set()
+        assert release.wait(5)
+        return result
+
+    monkeypatch.setattr(api, 'verify_application', calculate)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(api.verify_submission, id, verification_payload('older'))
+        try:
+            assert started.wait(5)
+            reserved = api.submissions.get(id)
+            if newer_is_valid:
+                with pytest.raises(RuntimeError, match='synthetic newer failure'):
+                    api.verify_submission(id, verification_payload('newer'))
+                assert api.submissions.get(id) == {**reserved, 'review_revision': reserved['review_revision'] + 1}
+            else:
+                payload = verification_payload('newer').model_dump()
+                payload['context']['applicant_service_number']['value'] = 'another-person'
+                assert client.post(f'/submissions/{id}/verify', json=payload).status_code == 422
+                assert api.submissions.get(id) == reserved
+            release.set()
+            if newer_is_valid:
+                with pytest.raises(HTTPException) as error:
+                    pending.result(timeout=5)
+                assert error.value.status_code == 409
+                assert api.submissions.get(id) == {**before, 'review_revision': before['review_revision'] + 2}
+            else:
+                assert pending.result(timeout=5) == result
+                saved = api.submissions.get(id)
+                assert saved['verification'] == result and saved['review_checks'] == {}
+                assert saved['context']['applicant_service_number']['source'] == 'older'
+        finally:
+            release.set()
+
+
+@pytest.mark.parametrize('invalid_request, status', [
+    ('wrong_person', 422), ('malformed_context', 422), ('processed', 409), ('incomplete', 409),
+    ('missing', 404),
+])
+def test_rejected_verification_does_not_reserve_or_calculate(client, monkeypatch, invalid_request, status):
+    item = upload(client); id = item['id']
+    payload = verification_payload().model_dump()
+    if invalid_request == 'wrong_person':
+        payload['context']['applicant_service_number']['value'] = 'another-person'
+    elif invalid_request == 'malformed_context':
+        payload['context']['applicant_service_number']['source'] = ''
+    elif invalid_request == 'processed':
+        assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined'}).status_code == 200
+    elif invalid_request == 'incomplete':
+        assert client.post(f'/submissions/{id}/reanalyze').status_code == 202
+    before = api.submissions.get(id)
+
+    def unexpected(*args):
+        pytest.fail('Rejected verification must not calculate')
+
+    monkeypatch.setattr(api, 'verify_application', unexpected)
+    requested_id = 'qwen_' + '0' * 32 if invalid_request == 'missing' else id
+    response = client.post(f'/submissions/{requested_id}/verify', json=payload)
+    assert response.status_code == status
+    assert api.submissions.get(id) == before
 
 
 def test_pdf_page_image_and_page_bounds(client):

@@ -84,7 +84,9 @@ export default function OrganizationPage({
   revision,
   onDataChanged,
   onOpenTrainingEvent,
+  active = true,
 }: {
+  active?: boolean
   revision: number
   onDataChanged: () => void
   onOpenTrainingEvent?: (scheduleId: number) => void
@@ -110,6 +112,7 @@ export default function OrganizationPage({
   }, [rolloverOpen])
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/organization/year-rollover/preview`, { signal: controller.signal })
       .then(async response => {
@@ -123,7 +126,7 @@ export default function OrganizationPage({
       } })
       .finally(() => { if (!controller.signal.aborted) setRolloverLoadedKey(rolloverKey) })
     return () => controller.abort()
-  }, [rolloverKey])
+  }, [active, rolloverKey])
 
   const applyRollover = async () => {
     if (!rollover || rolloverWorking) return
@@ -142,6 +145,7 @@ export default function OrganizationPage({
   }
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/squads`, { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error(await responseError(response, '분대 목록을 불러오지 못했습니다.'))
@@ -156,7 +160,7 @@ export default function OrganizationPage({
       }
     }).finally(() => { if (!controller.signal.aborted) setRosterLoading(false) })
     return () => controller.abort()
-  }, [revision, retryCount])
+  }, [active, revision, retryCount])
 
   const retry = () => {
     setRosterLoading(true)
@@ -169,7 +173,7 @@ export default function OrganizationPage({
     onDataChanged()
   }
   return <>
-    <OrganizationView squads={squads} refreshKey={`${revision}:${retryCount}`}
+    <OrganizationView active={active} squads={squads} refreshKey={`${revision}:${retryCount}`}
       onRefresh={refresh} onRetry={retry} rosterError={rosterError} rosterLoading={rosterLoading}
       onOpenPerson={setDetailPersonId} onOpenRollover={() => setRolloverOpen(true)}
       rolloverCount={rollover ? new Set([...rollover.changes, ...rollover.releases].map(person => person.military_number)).size : null} />
@@ -210,13 +214,14 @@ export default function OrganizationPage({
         {FILL_LEGEND.map(item => <span key={item.tone} className={`is-${item.tone}`}>{item.icon} {item.label}</span>)}
       </div>
     </dialog>
-    {detailPersonId !== null && <ResourceRosterPage key={detailPersonId}
+    {detailPersonId !== null && <ResourceRosterPage key={detailPersonId} active={active}
       revision={revision} onDataChanged={onDataChanged} onOpenTrainingEvent={onOpenTrainingEvent}
       detailPersonId={detailPersonId} onCloseDetail={() => setDetailPersonId(null)} />}
   </>
 }
 
-function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError, rosterLoading, onOpenPerson, onOpenRollover, rolloverCount }: {
+function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError, rosterLoading, onOpenPerson, onOpenRollover, rolloverCount, active }: {
+  active: boolean
   squads: Squad[]; refreshKey: string; onRefresh: () => void; onRetry: () => void;
   rosterError: string; rosterLoading: boolean;
   onOpenPerson: (id: string) => void;
@@ -306,6 +311,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   }
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/organization`, { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error(await responseError(response, '편제 정보를 불러오지 못했습니다.'))
@@ -321,10 +327,10 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '편제 정보를 불러오지 못했습니다.')
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [refreshKey])
+  }, [active, refreshKey])
 
   useEffect(() => {
-    if (selectedId === null) return
+    if (!active || selectedId === null) return
     const controller = new AbortController()
     fetchFormationOverview(selectedId, controller.signal)
       .then(data => {
@@ -338,7 +344,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         }
       }).finally(() => { if (!controller.signal.aborted) setOverviewLoading(false) })
     return () => controller.abort()
-  }, [selectedId, refreshKey])
+  }, [active, selectedId, refreshKey])
 
   const tree = useMemo(() => indexOrganization(nodes), [nodes])
   const { childrenOf } = tree
@@ -347,7 +353,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   const candidateRequestKey = candidateSquadId !== null && activePool === 'eligible'
     ? `${candidateSquadId}:${refreshKey}:${candidateRefresh}:rules-${rulesVersion}` : null
   useEffect(() => {
-    if (!candidateRequestKey || candidateSquadId === null) return
+    if (!active || !candidateRequestKey || candidateSquadId === null) return
     const controller = new AbortController()
     fetchSquadCandidates(candidateSquadId, controller.signal)
       .then(data => {
@@ -363,7 +369,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         }
       })
     return () => controller.abort()
-  }, [candidateRequestKey, candidateSquadId])
+  }, [active, candidateRequestKey, candidateSquadId])
   const currentCandidateState = candidateRequestKey && candidateState.key === candidateRequestKey
     ? candidateState : {
       key: candidateRequestKey ?? '', data: null,

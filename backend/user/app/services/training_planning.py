@@ -32,6 +32,7 @@ from user.app.services.training import (
 from user.app.services.training_recalculation import (
     _base_date,
     _current_service_year,
+    _status_policy_map,
     calculate_training_state,
     calculated_training_inputs,
 )
@@ -54,6 +55,7 @@ def _person_at_year(person: Person, service_year: int) -> Person:
 def training_planning(
     db: Session, target_year: int | None = None, *, as_of: datetime | None = None,
     person_id: str | None = None,
+    person_ids: set[str] | None = None,
 ) -> TrainingPlanningResponse:
     as_of = (as_of or planning_now()).astimezone(KOREA)
     today = as_of.date()
@@ -64,11 +66,14 @@ def training_planning(
     query = select(Person).order_by(Person.name, Person.military_number)
     if person_id is not None:
         query = query.where(Person.military_number == person_id)
+    if person_ids is not None:
+        query = query.where(Person.military_number.in_(person_ids))
     people = list(db.scalars(query))
     sources = load_training_inputs(db, people)
     stored: dict[str, list[TrainingCarryover]] = {}
-    for row in db.scalars(select(TrainingCarryover)):
+    for row in db.scalars(select(TrainingCarryover).where(TrainingCarryover.person_id.in_(sources))):
         stored.setdefault(row.person_id, []).append(row)
+    policies = _status_policy_map(db) if people else {}
     rows: list[PlanningPerson] = []
     discrepancies: list[PlanningDiscrepancy] = []
 
@@ -78,9 +83,14 @@ def training_planning(
             target_service_year = current_year + target_year - today.year
             current_person = _person_at_year(person, current_year)
             target_person = _person_at_year(person, target_service_year)
-            current_state = calculate_training_state(db, current_person, today)
-            target_state = calculate_training_state(db, target_person, target_date)
             source = sources[person.military_number]
+            imported = [row for row in stored.get(person.military_number, []) if row.imported_hours > 0]
+            current_state = calculate_training_state(
+                db, current_person, today, inputs=replace(source), policies=policies, imported_rows=imported,
+            )
+            target_state = calculate_training_state(
+                db, target_person, target_date, inputs=replace(source), policies=policies, imported_rows=imported,
+            )
             current_progress = all_training_progress(
                 db, current_person,
                 inputs=replace(source, recalculated=calculated_training_inputs(current_state)),

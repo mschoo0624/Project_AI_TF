@@ -7,6 +7,38 @@ import { renderToStaticMarkup } from 'react-dom/server'
 const loadComponent = (path, extraExports = '', dependencies = {}) => loadTypescript(new URL(path, import.meta.url), {
   extraExports, dependencies, stubRelativeImports: true,
 })
+
+test('prosecution page forwards visibility to both automatic loaders and the mounted roster', () => {
+  const queries = [], drafts = [], rosters = []
+  const Page = loadComponent('./ProsecutionPage.tsx', '', {
+    './useProsecutionQuery': { useProsecutionQuery: (...args) => { queries.push(args); return {} } },
+    './useProsecutionDraft': { __esModule: true, default: (...args) => { drafts.push(args); return { saving: false } } },
+    './ProsecutionRoster': { __esModule: true, default: props => { rosters.push(props); return null } },
+    './ProsecutionDraft': { __esModule: true, default: () => null },
+    '../../components/WorkspaceTabs': { __esModule: true, default: () => null },
+  }).default
+  for (const active of [false, true]) {
+    renderToStaticMarkup(createElement(Page, { revision: 7, active }))
+    assert.deepEqual(queries.at(-1), ['/reservists/prosecution-targets', 7, active])
+    assert.deepEqual(drafts.at(-1), [7, active])
+    assert.equal(rosters.at(-1).active, active)
+  }
+})
+
+test('selected prosecution profile disables its query while its page is hidden', () => {
+  const queries = []
+  const Profile = loadComponent('./ProsecutionProfile.tsx', '', {
+    './useProsecutionQuery': { useProsecutionQuery: (...args) => {
+      queries.push(args); return { data: null, loading: false, error: '' }
+    } },
+  }).default
+  for (const active of [false, true]) {
+    renderToStaticMarkup(createElement(Profile, {
+      active, target: { military_number: 'TEST', name: '테스트', branch: '육군' }, onClose() {},
+    }))
+    assert.deepEqual(queries.at(-1), ['/reservists/TEST/training-hours', 0, active])
+  }
+})
 test('missing prosecution reasons are never relabeled as training incompletion', () => {
   const Profile = loadComponent('./ProsecutionProfile.tsx', '', {
     './useProsecutionQuery': { useProsecutionQuery: () => ({ data: { progress: [], records: [] }, loading: false, error: '' }) },
