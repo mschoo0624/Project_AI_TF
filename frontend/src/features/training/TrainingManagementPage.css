@@ -553,3 +553,32 @@
 .training-import-report tr.is-invalid td:nth-child(3), .training-import-report tr.is-stale td:nth-child(3) { color:#a52c2c; font-weight:700; }
 .training-import-report tr.is-unmatched td:nth-child(3), .training-import-report tr.is-duplicate td:nth-child(3) { color:#8a5a00; font-weight:700; }
 .training-import-needs { margin:0; padding-left:18px; }
+
+/* High readability result entry after choosing a training schedule */
+.training-results-layout>.training-section:has(.training-change-schedule) { padding:20px; }
+.training-results-layout .training-section:has(.training-change-schedule)>header { align-items:center; margin-bottom:14px; }
+.training-results-layout .training-section:has(.training-change-schedule)>header h2 { font-size:22px; }
+.training-session-summary { align-items:center; gap:10px 14px; padding:14px 16px; font-size:15px; }
+.training-session-summary strong { font-size:18px; }
+.training-change-schedule { min-height:40px; margin-left:auto; padding:0 15px; border:1px solid #b7c9e4; border-radius:7px; background:#fff; color:#2059b7; font-size:15px; font-weight:650; }
+.training-change-schedule:hover { background:#edf4ff; }
+.training-assignment-groups { gap:8px; margin:14px 0; }
+.training-assignment-groups button,.training-assignment-values button { min-height:42px; padding:8px 16px; font-size:15px; }
+.training-bulk-toolbar { gap:14px; padding:14px; }
+.training-bulk-toolbar>label:first-child { font-size:14px; }
+.training-bulk-toolbar .training-field { min-width:155px; font-size:14px; }
+.training-bulk-toolbar .training-field input,.training-bulk-toolbar .training-field select { height:42px; font-size:15px; }
+.training-bulk-toolbar>button { min-height:42px; padding-inline:16px; font-size:15px; }
+.training-result-table { min-width:1120px; }
+.training-result-table th { padding:13px 12px; font-size:14px; }
+.training-result-table td { padding:13px 12px; font-size:15px; }
+.training-workspace .training-result-table input:not([type=checkbox]),.training-workspace .training-result-table select { min-height:42px; padding:8px 10px; font-size:15px; }
+.training-result-table input[type=checkbox],.training-bulk-toolbar input[type=checkbox] { width:20px; height:20px; }
+.training-row-hours-note { display:block; max-width:230px; margin-top:5px; font-size:12px; line-height:1.45; }
+.training-override { display:flex; align-items:center; gap:7px; font-size:14px; }
+.training-actions button { min-height:44px; padding:8px 17px; font-size:15px; }
+@media(max-width:700px) {
+  .training-results-layout>.training-section:has(.training-change-schedule) { padding:12px; }
+  .training-session-summary { align-items:flex-start; flex-direction:column; }
+  .training-change-schedule { margin-left:0; }
+}

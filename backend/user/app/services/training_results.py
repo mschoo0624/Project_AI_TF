@@ -506,24 +506,26 @@ def _advance_schedule_version(
 
 
 def _schedule_person_training_round(
-    db: Session, schedule: TrainingSchedule, person: Person
+    db: Session, schedule: TrainingSchedule, person: Person,
+    *, inputs: TrainingInputs | None = None, saved_round: int | None = None,
+    round_state_loaded: bool = False,
 ) -> int:
     training_type = _normalized_training_type(schedule.training_type)
     if training_type in TYPE_I_TRAINING_NAMES:
         return 1
 
-    saved_round: int | None = None
     if schedule.service_year == person.service_year:
-        saved_round = db.scalar(select(TrainingRoundState.current_round).where(
-            TrainingRoundState.person_id == person.military_number,
-            TrainingRoundState.training_type == training_type,
-        ))
+        if saved_round is None and not round_state_loaded:
+            saved_round = db.scalar(select(TrainingRoundState.current_round).where(
+                TrainingRoundState.person_id == person.military_number,
+                TrainingRoundState.training_type == training_type,
+            ))
         if saved_round is not None:
             saved_round = max(1, min(3, saved_round))
             if saved_round == 3:
                 return saved_round
 
-    year_records = db.scalars(select(Education).where(
+    year_records = inputs.records_by_year.get(schedule.service_year, []) if inputs is not None else db.scalars(select(Education).where(
         Education.person_id == person.military_number,
         Education.education_year == schedule.service_year,
     )).all()
@@ -535,18 +537,19 @@ def _schedule_person_training_round(
         record.attendance_status == "조기퇴소" and record.training_hours > 0
         for record in year_records
     ):
-        progress = all_training_progress(db, person)
+        progress = all_training_progress(db, person, inputs=inputs)
         year_progress = progress[schedule.service_year] if schedule.service_year < len(progress) else None
         required_hours = training_record_required_hours(
             schedule.training_type,
             schedule.service_year,
-            mobilization_status_for_year(db, person, schedule.service_year),
+            mobilization_status_for_year(db, person, schedule.service_year, inputs=inputs),
             person.branch,
             person.rank,
             person.position,
             bool(year_progress and year_progress.get("officer_type_ii_makeup")),
         )
-    approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
+    approved_excusal_ids = (inputs.excused_record_ids.intersection(record.id for record in year_records)
+                            if inputs is not None else _approved_excusal_record_ids(db, person.military_number, year_records))
     current_round = 1
     for record in year_records:
         if record.source_kind == "estimated" or _normalized_training_type(record.training_type) != training_type:
@@ -643,29 +646,31 @@ def _schedule_roster_person_error(
     db: Session, schedule: TrainingSchedule, person: Person,
     expected_round: int | None = None,
     actor_role: str = "scheduler",
+    *, inputs: TrainingInputs | None = None, already_assigned: bool = False,
+    roster_state_loaded: bool = False,
 ) -> str | None:
     if person.service_year is not None and schedule.service_year > person.service_year:
         return "Service year is in the future"
-    if db.scalar(select(Education.id).where(
+    if already_assigned or (not roster_state_loaded and db.scalar(select(Education.id).where(
         Education.person_id == person.military_number,
         Education.schedule_id == schedule.id,
-    ).limit(1)) is not None:
+    ).limit(1)) is not None):
         return "Person is already on this roster"
 
-    progress = all_training_progress(db, person)
+    progress = all_training_progress(db, person, inputs=inputs)
     if schedule.service_year >= len(progress):
         return "Service year has no training plan"
     year_progress = progress[schedule.service_year]
     if int(year_progress["required_hours"]) <= 0:
         return "Service year has no training requirement"
-    year_records = db.scalars(select(Education).where(
+    year_records = inputs.records_by_year.get(schedule.service_year, []) if inputs is not None else db.scalars(select(Education).where(
         Education.person_id == person.military_number,
         Education.education_year == schedule.service_year,
     )).all()
     required_hours = training_record_required_hours(
         schedule.training_type,
         schedule.service_year,
-        mobilization_status_for_year(db, person, schedule.service_year),
+        mobilization_status_for_year(db, person, schedule.service_year, inputs=inputs),
         person.branch,
         person.rank,
         person.position,
@@ -674,7 +679,7 @@ def _schedule_roster_person_error(
     assigned_round = schedule.training_round
     if _normalized_training_type(schedule.training_type) not in TYPE_I_TRAINING_NAMES:
         if expected_round is None:
-            expected_round = _schedule_person_training_round(db, schedule, person)
+            expected_round = _schedule_person_training_round(db, schedule, person, inputs=inputs)
         if assigned_round != expected_round:
             if assigned_round < expected_round and required_hours is not None:
                 prior_attempt = next((
@@ -694,7 +699,7 @@ def _schedule_roster_person_error(
             and record.training_round == assigned_round - 1
         ), None)
         review_case = (
-            _small_remainder_review_case(db, person, previous_round_record, progress=progress)
+            _small_remainder_review_case(db, person, previous_round_record, progress=progress, inputs=inputs)
             if previous_round_record is not None
             else None
         )
@@ -877,18 +882,35 @@ def schedule_assignment_targets(
         .where(Person.service_year == schedule.service_year)
         .order_by(Person.name, Person.military_number)
     ).all()
+    inputs_by_person = load_training_inputs(db, people)
+    person_ids = [person.military_number for person in people]
+    assigned_ids = set(db.scalars(select(Education.person_id).where(
+        Education.schedule_id == schedule.id,
+    )))
+    normalized_type = _normalized_training_type(schedule.training_type)
+    saved_rounds = {
+        row.person_id: row.current_round
+        for row in db.scalars(select(TrainingRoundState).where(
+            TrainingRoundState.person_id.in_(person_ids),
+            TrainingRoundState.training_type == normalized_type,
+        ))
+    } if person_ids else {}
     targets: list[dict[str, object]] = []
     for person in people:
+        inputs = inputs_by_person[person.military_number]
         if not training_plan_has_type(
             schedule.training_type,
             schedule.service_year,
-            mobilization_status_for_year(db, person, schedule.service_year),
+            mobilization_status_for_year(db, person, schedule.service_year, inputs=inputs),
             person.branch,
             person.rank,
             person.position,
         ):
             continue
-        training_round = _schedule_person_training_round(db, schedule, person)
+        training_round = _schedule_person_training_round(
+            db, schedule, person, inputs=inputs, saved_round=saved_rounds.get(person.military_number),
+            round_state_loaded=True,
+        )
         if schedule.status != "scheduled":
             error = "Schedule is not open for roster assignment"
         elif schedule.demo_early_save_enabled or schedule.demo_early_save_used:
@@ -897,7 +919,9 @@ def schedule_assignment_targets(
             error = "Schedule has no sessions"
         else:
             error = _schedule_roster_person_error(
-                db, schedule, person, expected_round=training_round, actor_role=actor_role
+                db, schedule, person, expected_round=training_round, actor_role=actor_role,
+                inputs=inputs, already_assigned=person.military_number in assigned_ids,
+                roster_state_loaded=True,
             )
         targets.append({
             "military_number": person.military_number,

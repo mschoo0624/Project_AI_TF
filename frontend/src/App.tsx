@@ -269,6 +269,15 @@ function SidebarClock() {
 function App() {
   useAutoLogout()
   useWorkLogDay()
+  const [readingSize, setReadingSize] = useState<'normal' | 'large' | 'larger'>(() => {
+    const saved = window.localStorage.getItem('app-reading-size')
+    return saved === 'large' || saved === 'larger' ? saved : 'normal'
+  })
+  const cycleReadingSize = () => setReadingSize(current => {
+    const next = current === 'normal' ? 'large' : current === 'large' ? 'larger' : 'normal'
+    window.localStorage.setItem('app-reading-size', next)
+    return next
+  })
   const [homeRevision, setHomeRevision] = useState(0)
   const [activePage, setActivePageState] = useState<PageId>(() => readRosterRoute(window.location) ? 'resource' : 'home')
   const setActivePage = (page: PageId) => {
@@ -371,7 +380,7 @@ function App() {
   const activeFeature = featurePages.find(page => page.id === activePage)
   const ActiveComponent = activeFeature?.Component
 
-  return <div className={`app ${chatOpen ? 'chat-open' : ''} ${messengerOpen ? 'messenger-open' : ''}`}>
+  return <div className={`app ${chatOpen ? 'chat-open' : ''} ${messengerOpen ? 'messenger-open' : ''}`} data-reading-size={readingSize}>
     <LogoutGuard />
     <header className="system-topbar">
       <div className="system-brand"><img className="system-brand-logo" src={ministryLogo} alt="대한민국 국방부" />
@@ -382,6 +391,9 @@ function App() {
     <div className="system-body">
       <aside className={`sidebar${activePage === 'onnuri' ? ' chat-launcher-away' : ''}`} aria-label="주 메뉴">
         <SidebarClock />
+        <button type="button" className="reading-size-toggle" onClick={cycleReadingSize}
+          aria-label={`확대. 현재 ${readingSize === 'normal' ? '보통' : readingSize === 'large' ? '크게' : '더 크게'}`}
+          title="화면 확대 변경">👓 <span>확대</span></button>
         <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈 화면으로 이동" title="홈 화면으로 이동">
           <Icon name="dashboard" size={20} />홈 화면
         </button>

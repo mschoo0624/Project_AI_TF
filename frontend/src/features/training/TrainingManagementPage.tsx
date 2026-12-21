@@ -571,6 +571,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
 }) {
   const [view, setView] = useState<'session' | 'person'>('session')
   const [scheduleId, setScheduleId] = useState('')
+  const [scheduleChosen, setScheduleChosen] = useState(false)
   const [resultsGroup, setResultsGroup] = useState<ResultsGroup>('all')
   const [resultsBranch, setResultsBranch] = useState<string | null>(null)
   const [roster, setRoster] = useState<DraftRow[]>([])
@@ -601,7 +602,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   const [importReport, setImportReport] = useState<ImportReport | null>(null)
   const [importBusy, setImportBusy] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
-  const selectedScheduleId = scheduleId || (schedules[0] ? String(schedules[0].id) : '')
+  const selectedScheduleId = scheduleId || (view === 'person' && schedules[0] ? String(schedules[0].id) : '')
   const selectedSchedule = schedules.find(item => String(item.id) === selectedScheduleId)
   const selectedFirstDate = selectedSchedule?.sessions[0]?.session_date
   const calendarMonth = calendarCursor
@@ -931,6 +932,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   }
   const selectSchedule = (id: number) => {
     setScheduleId(String(id))
+    setScheduleChosen(true)
     setResultsGroup('all')
     setResultsBranch(null)
     setCustomBulkHoursSelected(false)
@@ -1061,20 +1063,20 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
         {historyError && <p className="training-message is-error" role="alert">{historyError}</p>}
         {history && <PersonHistoryPanel key={history.military_number} history={history} />}
       </> : <>
-      <header><h2>훈련 결과 명단</h2><div className="training-results-csv-actions">
+      <header><h2>{scheduleChosen ? '훈련결과 부과' : '훈련 결과 명단'}</h2><div className="training-results-csv-actions">
         <button type="button" disabled={!canWrite || !selectedSchedule} onClick={downloadTemplate}>CSV 양식</button>
         <button type="button" disabled={!canWrite || !selectedSchedule || roster.length === 0 || importBusy || reviewing || busy} onClick={() => importInputRef.current?.click()}>{importBusy ? '가져오는 중…' : 'CSV 가져오기'}</button>
         <input ref={importInputRef} type="file" accept=".csv,text/csv" hidden aria-label="훈련 결과 CSV 파일" onChange={event => { const file = event.target.files?.[0]; if (file) void importCsv(file) }} />
         <button type="button" onClick={() => void downloadCsv()}>CSV 내보내기</button>
       </div></header>
-      <div id="training-result-calendar" className="training-results-calendar sb" tabIndex={-1}>
+      {!scheduleChosen && <div id="training-result-calendar" className="training-results-calendar sb" tabIndex={-1}>
         <MonthCalendar cursor={calendarMonth} onCursorChange={setCalendarCursor} eventsOn={resultEventsOn} addLabel="훈련일정 선택"
           legend={[{ label: '예정', color: '#2670ed' }, { label: '완료', color: '#2f9e63' }, { label: '취소', color: '#9aa3b2' }, { label: '선택', color: '#0b1f4d' }]} />
         {calendarMonthSchedules.length === 0 && <p className="training-note">{calendarMonth.getMonth() + 1}월에 등록된 훈련일정이 없습니다. 다른 달을 선택해 주세요.</p>}
-      </div>
+      </div>}
       {!canWrite && <p className="training-note">결과 입력과 확인에는 scheduler 권한이 필요합니다.</p>}
-      {selectedSchedule && <div className="training-session-summary"><strong>{selectedSchedule.title}</strong><span>{selectedSchedule.service_year}년차{hasTrainingRounds(selectedSchedule.training_type) ? ` · ${selectedSchedule.training_round}차` : ''} · {roster.length}명</span><span>완료 {roster.filter(row => row.result_status !== '결과 미입력' && row.attendance_status !== 'scheduled').length} · 결과 미입력 {worklists.missing_results.filter(row => row.schedule_title === selectedSchedule.title).length}</span>{selectedSchedule.demo_early_save_enabled && <span className="training-demo-save-state">DEMO 조기 저장 1회 가능</span>}{selectedSchedule.demo_early_save_used && <span className="training-demo-save-state is-used">DEMO 조기 저장 사용 완료</span>}</div>}
-      {roster.length > 0 && <>
+      {selectedSchedule && scheduleChosen && <div className="training-session-summary"><strong>{selectedSchedule.title}</strong><span>{selectedSchedule.service_year}년차{hasTrainingRounds(selectedSchedule.training_type) ? ` · ${selectedSchedule.training_round}차` : ''} · {roster.length}명</span><span>완료 {roster.filter(row => row.result_status !== '결과 미입력' && row.attendance_status !== 'scheduled').length} · 결과 미입력 {worklists.missing_results.filter(row => row.schedule_title === selectedSchedule.title).length}</span><button type="button" className="training-change-schedule" onClick={() => { setScheduleChosen(false); setScheduleId('') }}>다른 일정 선택</button>{selectedSchedule.demo_early_save_enabled && <span className="training-demo-save-state">DEMO 조기 저장 1회 가능</span>}{selectedSchedule.demo_early_save_used && <span className="training-demo-save-state is-used">DEMO 조기 저장 사용 완료</span>}</div>}
+      {scheduleChosen && roster.length > 0 && <>
         {importReport && <section className="training-import-report" aria-live="polite" aria-label="CSV 가져오기 검토">
           <header><strong>CSV 가져오기 검토 · {importReport.fileName}</strong><button type="button" onClick={() => setImportReport(null)}>닫기</button></header>
           <p>{importReport.total}행 중 <b>{importReport.applied}건을 표에 초안으로 채웠습니다.</b> 아직 저장되지 않았습니다. 내용을 확인한 뒤 ‘저장 내용 검토’를 눌러 저장해 주세요.{importReport.skipped > 0 && ` 결과가 비어 있는 ${importReport.skipped}행은 건너뛰었습니다.`}</p>
@@ -1164,7 +1166,7 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
         {reviewing && <section className="training-review-box" aria-live="polite"><strong>저장 전 검토 · {changedRows.length}건 · CSV {changedRows.filter(row => row.input_source === 'csv').length} · 직접 입력 {changedRows.filter(row => row.input_source === 'manual').length}</strong><span>{changedRows.map(row => `${row.name}: ${row.result} ${row.hours}시간${row.input_source === 'csv' ? ' (CSV)' : ''}`).join(' / ')}</span><div className="training-actions"><button type="button" disabled={busy} onClick={() => setReviewing(false)}>수정</button><button className="training-primary" type="button" disabled={!canWrite || busy} onClick={() => void saveResults()}>{busy ? '저장 중…' : '전체 결과 저장'}</button></div></section>}
         {!reviewing && <footer className="training-actions"><button className="training-primary" type="button" disabled={!canWrite || changedRows.length === 0} onClick={confirmReview}>저장 내용 검토 ({changedRows.length})</button></footer>}
       </>}
-      {roster.length === 0 && selectedScheduleId && <p className="training-note">배정된 대상자가 없습니다.</p>}
+      {scheduleChosen && roster.length === 0 && selectedScheduleId && <p className="training-note">배정된 대상자가 없습니다.</p>}
       {error && <p className="training-message is-error" role="alert">{error}</p>}
       {message && <p className="training-message" role="status">{message}</p>}
       </>}
