@@ -6,14 +6,21 @@ import ts from 'typescript'
 
 const require = createRequire(import.meta.url)
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
-  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
-function load(code, dependencies) {
+function load(code, dependencies, browser = Object.assign(new EventTarget(), { confirm: () => true })) {
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', 'window', code)(name => dependencies[name] ?? require(name), module, module.exports, { confirm: () => true })
+  new Function('require', 'module', 'exports', 'window', code)(name => dependencies[name] ?? require(name), module, module.exports, browser)
   return module.exports
 }
 const helpers = load(compile('./approvalScope.ts'), {})
+const scopeValidation = load(compile('./classifierApi.ts').replaceAll('import.meta.env', '({})'), {
+  '../../shared/http': {}, '../auth/auth': {},
+})
+const birthHelpers = load(compile('./birthInformation.ts'), {})
+const draftSession = () => load(compile('./reviewDrafts.ts'), {
+  '../auth/unsavedWork': { setUnsavedWork() {} }, '../auth/auth': { readAuth: () => ({ token: 'session-one' }) },
+})
 const panelCode = compile('./EvidenceReviewPanel.tsx')
 const source = (overrides = {}) => ({
   id: 'one', applicant_name: '검토 대상자', military_number: '22-1', application_type: 'policy.school_student',
@@ -34,9 +41,11 @@ function label(node) {
   if (Array.isArray(node)) return node.map(label).join('')
   return label(node?.props?.children ?? '')
 }
-function harness(submission = source(), context = profile(), handleContext, extraProps = {}, overlaps = false) {
+function harness(submission = source(), context = profile(), handleContext, extraProps = {}, overlaps = false, session = draftSession()) {
   let cursor = 0, changed = false, disposed = false, active = true
-  const slots = [], effects = [], requests = [], highlights = [], corrections = []
+  const slots = [], effects = [], requests = [], highlights = [], corrections = [], decisions = []
+  const browser = new EventTarget()
+  browser.confirm = () => true
   const react = {
     useState(initial) {
       const index = cursor++
@@ -55,12 +64,14 @@ function harness(submission = source(), context = profile(), handleContext, extr
     },
   }
   const Panel = load(panelCode, {
-    react, './approvalScope': helpers, './ProvisionDialog': { default: () => null },
+    react, './approvalScope': helpers, './birthInformation': birthHelpers, './reviewDrafts': session, './ProvisionDialog': { default: () => null },
     './classifierApi': {
+      allowsOngoingHold: scopeValidation.allowsOngoingHold, validApprovalScope: scopeValidation.validApprovalScope,
       API_BASE: '/api', CLASSIFIER_BASE: '/classifier-api', analysisComplete: item => item.analysis_state === 'completed',
       submissionDates: item => item.received_on,
       loadCatalog: async () => ({}), fieldValue: () => '—', jsonRequest: (method, body) => ({ method, body: JSON.stringify(body) }),
       correctDecision: async (...args) => { corrections.push(args); return { ...submission, review_revision: submission.review_revision + 1 } },
+      decide: async (...args) => { decisions.push(args) },
       request: async (url, init = {}) => {
         requests.push({ url, ...init })
         if (url.endsWith('/review-context')) return handleContext ? handleContext(url, init, context) : context
@@ -69,7 +80,7 @@ function harness(submission = source(), context = profile(), handleContext, extr
         throw new Error(`Unexpected request ${url}`)
       },
     },
-  }).default
+  }, browser).default
   function render() {
     for (let i = 0; i < 50; i += 1) {
       cursor = 0; changed = false
@@ -80,7 +91,7 @@ function harness(submission = source(), context = profile(), handleContext, extr
     throw new Error('Render did not settle')
   }
   return {
-    render, requests, highlights, corrections, setSubmission(value) { submission = value }, setContext(value) { context = value }, setActive(value) { active = value },
+    render, requests, highlights, corrections, decisions, session, browser, setSubmission(value) { submission = value }, setContext(value) { context = value }, setActive(value) { active = value },
     field(name) { return nodes(render()).find(node => node.props?.['aria-label'] === name) },
     dateLabel(name) { return nodes(render()).find(node => node.type === 'label' && nodes(node).some(child => child.type === 'input' && child.props['aria-label'] === name)) },
     tooltip(name) { return nodes(render()).find(node => node.props?.id === this.field(name).props['aria-describedby']) },
@@ -89,6 +100,28 @@ function harness(submission = source(), context = profile(), handleContext, extr
     dispose() { disposed = true; slots.forEach(slot => slot?.cleanup?.()) },
   }
 }
+
+test('public-service approval explicitly chooses an ongoing hold and can record its end', async t => {
+  const h = harness(source({ application_type: 'statutory.firefighter' }), profile({ period_suggestion: {
+    start_date: '2021-03-01', end_date: null, status: 'suggested', basis: '재직 기간', warnings: [], sources: [], provision: '',
+    end_condition: 'employment_ends', ongoing: true,
+  } }))
+  t.after(() => h.dispose())
+  await h.flush()
+  const check = nodes(h.render()).find(node => node.type === 'input' && node.props.type === 'checkbox')
+  check.props.onChange({ target: { checked: true } })
+  assert.equal(h.field('적용 시작일').props.value, '2021-03-01')
+  assert.equal(h.field('재직 중 보류').props.checked, true)
+  assert.equal(h.field('적용 종료일').props.disabled, true)
+  assert.equal(h.button('최종승인').props.disabled, false)
+  h.button('최종승인').props.onClick()
+  await h.flush()
+  assert.deepEqual(h.decisions[0][3], { start_date: '2021-03-01', end_date: null, education_record_id: null })
+  h.field('재직 중 보류').props.onChange({ target: { checked: false } })
+  assert.equal(h.button('최종승인').props.disabled, true)
+  h.field('적용 종료일').props.onChange({ target: { value: '2026-12-21' } })
+  assert.equal(h.button('최종승인').props.disabled, false)
+})
 
 test('review boxes retain the yellow visible field warnings even when checked', async t => {
   const h = harness(source({
@@ -125,7 +158,7 @@ test('hidden failed checks do not override visible review warnings', async t => 
   assert.equal(boxes[1].props.className, 'review-evidence-check')
 })
 
-test('linked identity and overlapping dates stay neutral despite hidden missing and review checks', async t => {
+test('missing birth identifiers show one visible yellow warning while unrelated sections stay neutral', async t => {
   const observed = value => ({ value, status: 'observed', evidence: [] })
   const h = harness(source({
     extraction: { fields: {
@@ -147,7 +180,10 @@ test('linked identity and overlapping dates stay neutral despite hidden missing 
   }), profile({ person: { name: '검토 대상자', military_number: '22-1', branch: '육군' } }), undefined, {}, true)
   t.after(() => h.dispose())
   const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
-  for (const box of boxes.slice(0, 3)) {
+  assert.match(boxes[0].props.className, /--warning/)
+  assert.match(label(boxes[0]), /본인확인 정보가 부족/)
+  assert.doesNotMatch(label(boxes[0]), /날짜가 불일치/)
+  for (const box of boxes.slice(1, 3)) {
     assert.equal(box.props.className, 'review-evidence-check')
     assert.doesNotMatch(label(box), /확인 필요|불일치/)
   }
@@ -166,6 +202,54 @@ test('visible name mismatch takes precedence over a yellow field warning', async
   assert.match(label(box), /불일치/)
   assert.match(label(box), /확인 필요/)
   assert.match(box.props.className, /--error/)
+})
+
+for (const [resident, expectedWarning] of [['1998. 8. 24.', false], ['980824-1******', false], ['1998. 8. 25.', true], ['1998. 2. 30.', true]]) {
+  test(`birth warning follows actual birth and resident dates: ${resident}`, async t => {
+    const observed = value => ({ value, status: 'observed', evidence: [], errors: [] })
+    const h = harness(source({
+      extraction: { fields: { subject_birth_date: observed('1998-08-24'), patient_resident_number: observed(resident) } },
+      review_items: [{ id: 'identity', label: '본인확인', fields: ['subject_birth_date'] }],
+      verification: { checks: [{ id: 'birth_information_link', status: 'review', message: '구형 주민번호 형식 경고' }] },
+    }))
+    t.after(() => h.dispose())
+    const box = nodes(await h.flush()).find(node => node.type === 'section')
+    assert.equal(box.props.className.includes('--warning'), expectedWarning)
+    assert.equal(nodes(box).some(node => node.props?.role === 'alert'), expectedWarning)
+  })
+}
+
+test('partial checks survive document switches and inactive tabs without a server write', async t => {
+  const session = draftSession()
+  const first = harness(source(), profile(), undefined, {}, false, session)
+  const checkbox = h => nodes(h.render()).find(node => node.type === 'input' && node.props.type === 'checkbox')
+  await first.flush()
+  checkbox(first).props.onChange({ target: { checked: true } })
+  first.setActive(false); await first.flush(); first.setActive(true); await first.flush()
+  assert.equal(checkbox(first).props.checked, true)
+  assert.ok(first.requests.every(request => !request.method))
+  first.dispose()
+  const second = harness(source({ id: 'two' }), profile(), undefined, {}, false, session)
+  await second.flush(); assert.equal(checkbox(second).props.checked, false); second.dispose()
+  const restored = harness(source(), profile(), undefined, {}, false, session)
+  t.after(() => restored.dispose()); await restored.flush()
+  assert.equal(checkbox(restored).props.checked, true)
+  restored.setSubmission(source({ review_revision: 2 })); await restored.flush()
+  assert.equal(checkbox(restored).props.checked, false)
+})
+
+test('logout and a new program session ignore persisted pending checks', async t => {
+  const h = harness(source({ review_checks: { identity: true } }))
+  t.after(() => h.dispose()); await h.flush()
+  const checkbox = () => nodes(h.render()).find(node => node.type === 'input' && node.props.type === 'checkbox')
+  assert.equal(checkbox().props.checked, false)
+  checkbox().props.onChange({ target: { checked: true } })
+  h.browser.dispatchEvent(new Event('training-auth-change'))
+  assert.equal(checkbox().props.checked, true, 'Display-only auth events must not discard the draft')
+  h.session.resetReviewDrafts(); h.browser.dispatchEvent(new Event('review-drafts-reset'))
+  assert.equal(checkbox().props.checked, false)
+  const restarted = harness(source()); t.after(() => restarted.dispose()); await restarted.flush()
+  assert.deepEqual(restarted.session.reviewDraftChecks(source()), {})
 })
 
 test('completed corrections preserve saved and manually edited dates while period suggestions refresh', async t => {

@@ -292,7 +292,8 @@ def check_all(client, id):
 def approve_document(id, note=None):
     item = api.submissions.get(id)
     return api.submissions.update(id, lambda row: apply_decision(
-        row, 'approved', note, expected_revision=item['review_revision']))
+        row, 'approved', note, expected_revision=item['review_revision'],
+        checks={entry['id']: True for entry in api.rules_catalog()['types'][item['application_type']]['review_items']}))
 
 
 def test_optional_identity_and_archive(client):
@@ -332,7 +333,7 @@ def test_saved_pdf_verification_confirmation_and_human_decision(client):
     assert approved['status'] == 'approved'
     assert approved['note'] == '원본 확인 완료'
     assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
-    assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined'}).status_code == 409
+    assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined', 'revision': approved['review_revision']}).status_code == 409
     assert client.post(f'/submissions/{id}/verify', json={'context': facts}).status_code == 409
 
 
@@ -444,18 +445,24 @@ def test_server_restart_marks_interrupted_jobs_retryable(client):
         assert restarted.get(f'/submissions/{item["id"]}').json()['analysis_state'] == 'completed'
 
 
-def test_checks_persist_reject_stale_updates_and_reset_on_reverification(client):
+def test_partial_checks_are_not_persisted_and_final_rejection_records_current_session_checks(client):
     item = upload(client); id = item['id']
     assert len(item['review_items']) == 5
     assert client.patch(f'/submissions/{id}/review-checks', json={'checks': {'invented': True}, 'revision': 0}).status_code == 422
     assert client.patch(f'/submissions/{id}/review-checks', json={'checks': {'identity': True}, 'revision': item['review_revision']}).status_code == 200
-    assert client.patch(f'/submissions/{id}/review-checks', json={'checks': {'identity': False}, 'revision': item['review_revision']}).status_code == 409
+    assert client.patch(f'/submissions/{id}/review-checks', json={'checks': {'identity': False}, 'revision': item['review_revision']-1}).status_code == 409
     check_all(client, id)
-    assert all(client.get(f'/submissions/{id}').json()['review_checks'].values())
+    before = client.get(f'/submissions/{id}').json()
+    assert before['review_checks'] == {} and before['review_revision'] == item['review_revision']
     assert client.post(f'/submissions/{id}/verify', json={'context': {'applicant_service_number': {'value': '22-1', 'source': 'DB'}}}).status_code == 200
     assert client.get(f'/submissions/{id}').json()['review_checks'] == {}
     assert client.post(f'/submissions/{id}/decision', json={'decision': 'approved'}).status_code == 409
-    assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined', 'note': '근거 부족'}).status_code == 200
+    current = client.get(f'/submissions/{id}').json()
+    assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined', 'note': '근거 부족',
+        'revision': current['review_revision'], 'review_checks': {'identity': True}}).status_code == 200
+    final = api.submissions.get(id)
+    assert final['review_checks'] == {'identity': True}
+    assert final['decision_history'][-1]['after']['review_checks'] == {'identity': True}
 
 
 def verification_payload(source='DB'):
@@ -512,7 +519,7 @@ def test_newer_verification_wins_regardless_of_completion_order(client, monkeypa
     assert saved['review_revision'] == before['review_revision'] + 3
 
 
-@pytest.mark.parametrize('intervention', ['checks', 'decision', 'reanalysis', 'analysis_run'])
+@pytest.mark.parametrize('intervention', ['decision', 'reanalysis', 'analysis_run'])
 def test_stale_verification_preserves_intervening_review_or_analysis(client, monkeypatch, intervention):
     item = upload(client); id = item['id']
     before = api.submissions.get(id)
@@ -530,11 +537,10 @@ def test_stale_verification_preserves_intervening_review_or_analysis(client, mon
         pending = pool.submit(api.verify_submission, id, verification_payload('blocked'))
         try:
             assert started.wait(5)
-            if intervention == 'checks':
-                check_all(client, id)
-            elif intervention == 'decision':
+            if intervention == 'decision':
                 assert client.post(f'/submissions/{id}/decision', json={
                     'decision': 'declined', 'note': 'new decision',
+                    'revision': api.submissions.get(id)['review_revision'], 'review_checks': {'identity': True},
                 }).status_code == 200
             elif intervention == 'reanalysis':
                 assert client.post(f'/submissions/{id}/reanalyze').status_code == 202
@@ -624,7 +630,7 @@ def test_rejected_verification_does_not_reserve_or_calculate(client, monkeypatch
     elif invalid_request == 'malformed_context':
         payload['context']['applicant_service_number']['source'] = ''
     elif invalid_request == 'processed':
-        assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined'}).status_code == 200
+        assert client.post(f'/submissions/{id}/decision', json={'decision': 'declined', 'revision': item['review_revision']}).status_code == 200
     elif invalid_request == 'incomplete':
         assert client.post(f'/submissions/{id}/reanalyze').status_code == 202
     before = api.submissions.get(id)
@@ -754,7 +760,7 @@ def test_analysis_state_polling_and_pdf_download_skip_review_enrichment(client, 
     assert len(calls) == 1
 
 
-def test_shared_decision_rejects_stale_revision_and_rules_then_revokes(client):
+def test_shared_decision_rejects_stale_revision_and_stored_draft_fallback_then_revokes(client):
     from fastapi import HTTPException
     item = upload(client)
     check_all(client, item['id'])
@@ -763,6 +769,7 @@ def test_shared_decision_rejects_stale_revision_and_rules_then_revokes(client):
         apply_decision(checked, 'approved', expected_revision=checked['review_revision']-1)
     assert error.value.status_code == 409
     checked['review_rules_version'] = 'old-rules'
+    checked['review_checks'] = {entry['id']: True for entry in item['review_items']}
     with pytest.raises(HTTPException) as error:
         apply_decision(checked, 'approved', expected_revision=checked['review_revision'])
     assert error.value.status_code == 409
@@ -781,8 +788,8 @@ def test_direct_decision_blocks_linked_document_and_all_approvals(client):
     with api.submissions.connect() as connection:
         connection.execute('CREATE TABLE postponement (id INTEGER PRIMARY KEY, classifier_submission_id TEXT)')
         connection.execute('INSERT INTO postponement VALUES (1, ?)', (item['id'],))
-    assert client.post(f'/submissions/{item["id"]}/decision', json={'decision': 'declined'}).status_code == 409
+    assert client.post(f'/submissions/{item["id"]}/decision', json={'decision': 'declined', 'revision': item['review_revision']}).status_code == 409
     assert api.submissions.get(item['id'])['status'] == 'pending'
     unlinked = upload(client)
     api.submissions.update(unlinked['id'], lambda row: row.update(military_number=''))
-    assert client.post(f'/submissions/{unlinked["id"]}/decision', json={'decision': 'declined'}).status_code == 200
+    assert client.post(f'/submissions/{unlinked["id"]}/decision', json={'decision': 'declined', 'revision': unlinked['review_revision']}).status_code == 200

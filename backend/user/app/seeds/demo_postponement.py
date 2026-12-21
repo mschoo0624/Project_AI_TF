@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
+from user.app.seeds.demo_personnel import profile
 
 
 BACKEND = Path(__file__).resolve().parents[3]
@@ -42,27 +43,27 @@ class ApplicationExample:
         return 'qwen_' + uuid5(NAMESPACE_URL, 'aitf:' + self.key).hex
 
 
-ILLNESS = ApplicationExample('hong-illness-application-v1', 'DEMO-HONG-ILLNESS',
+ILLNESS = ApplicationExample('hong-illness-application-v1', '20-DEMO1001',
                              '홍길동', 'postponement.illness', 'illness_application.json')
-EXAM = ApplicationExample('hong-jinho-exam-application-v1', 'DEMO-HONG-EXAM',
+EXAM = ApplicationExample('hong-jinho-exam-application-v1', '21-DEMO1002',
                           '홍진호', 'postponement.exam', 'exam_application.json')
 EXAMPLES = (
     ILLNESS, EXAM,
-    ApplicationExample('kang-police-v1', 'DEMO-KANG-POLICE', '강현우',
+    ApplicationExample('kang-police-v1', '17-DEMO1003', '강현우',
                        'statutory.police', 'police_application.json'),
-    ApplicationExample('choi-firefighter-v1', 'DEMO-CHOI-FIRE', '최도윤',
+    ApplicationExample('choi-firefighter-v1', '18-DEMO1004', '최도윤',
                        'statutory.firefighter', 'firefighter_application.json'),
-    ApplicationExample('han-livelihood-v1', 'DEMO-HAN-BASIC', '한승민',
+    ApplicationExample('han-livelihood-v1', '18-DEMO1005', '한승민',
                        'policy.basic_livelihood', 'basic_livelihood_application.json'),
-    ApplicationExample('yoon-teacher-v1', 'DEMO-YOON-TEACHER', '윤지훈',
+    ApplicationExample('yoon-teacher-v1', '17-DEMO1006', '윤지훈',
                        'policy.school_teacher', 'teacher_application.json'),
-    ApplicationExample('seo-long-illness-v1', 'DEMO-SEO-ILLNESS', '서태경',
+    ApplicationExample('seo-long-illness-v1', '16-DEMO1007', '서태경',
                        'policy.long_illness', 'long_illness_application.json'),
-    ApplicationExample('park-parental-leave-v1', 'DEMO-PARK-LEAVE', '박준서',
+    ApplicationExample('park-parental-leave-v1', '18-DEMO1008', '박준서',
                        'postponement.family_event', 'parental_leave_application.json'),
 )
 
-# Existing callers that install only the illness example retain their identifiers.
+# Existing callers that install only the illness example use the same definition.
 FIXTURE_PATH = ILLNESS.fixture_path
 SOURCE_PDF = ILLNESS.source_pdf
 SEED_KEY = ILLNESS.key
@@ -191,8 +192,10 @@ def _person_for_submission(db: Session, fixture: dict, item: dict | None,
     if person is None:
         if db.scalar(select(Person.military_number).where(Person.name == fixture['applicant_name']).limit(1)):
             raise ValueError(f'{example.applicant_name} 이름의 기존 인원이 있습니다. 예시 인원과의 연결을 먼저 확인하세요.')
-        person = Person(military_number=example.person_id, name=fixture['applicant_name'], branch='',
-                        is_test_data=True, status='active')
+        from user.app.services.training_recalculation import _today_korea
+
+        person = Person(military_number=example.person_id, name=fixture['applicant_name'],
+                        is_test_data=True, status='active', **profile(example.person_id, _today_korea()))
         db.add(person)
         db.flush()
     return person

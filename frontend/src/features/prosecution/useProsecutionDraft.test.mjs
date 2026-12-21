@@ -50,6 +50,7 @@ const savedPayload = (payload, version = 1) => ({
 // Timers and HTTP are controlled here so late responses can be tested without a browser.
 function harness(request = async path => { throw new Error(`Unexpected request ${path}`) }, options = {}) {
   const slots = [], effects = [], calls = [], timers = new Map(), listeners = new Map()
+  const registry = new Map()
   let cursor = 0, nextTimer = 0, changed = false, disposed = false
   const attachments = {
     items: [], dirty: false, ready: true, saveCalls: [], openCalls: [],
@@ -60,7 +61,7 @@ function harness(request = async path => { throw new Error(`Unexpected request $
   const window = {
     setTimeout(callback) { const id = ++nextTimer; timers.set(id, callback); return id },
     clearTimeout(id) { timers.delete(id) },
-    confirm: () => true,
+    confirm: () => options.confirm !== false,
     addEventListener(name, callback) {
       if (!listeners.has(name)) listeners.set(name, new Set())
       listeners.get(name).add(callback)
@@ -95,6 +96,7 @@ function harness(request = async path => { throw new Error(`Unexpected request $
   const hook = load(hookCode, name => {
     if (name === 'react') return react
     if (name === './draft') return helpers
+    if (name === '../auth/unsavedWork') return { setUnsavedWork: (key, value) => value ? registry.set(key, value) : registry.delete(key) }
     if (name === './useProsecutionAttachments') return { __esModule: true, default: () => attachments }
     if (name === './api') return {
       ...apiHelpers,
@@ -121,7 +123,7 @@ function harness(request = async path => { throw new Error(`Unexpected request $
     throw new Error('Hook effects did not settle')
   }
   return {
-    render, calls, attachments, listeners,
+    render, calls, attachments, listeners, registry,
     async flush() {
       for (let turn = 0; turn < 12; turn += 1) {
         render()
@@ -268,7 +270,7 @@ test('manual author can clear the generated reason and later edits preserve that
   assert.equal(state.canSave, true)
 })
 
-test('saved manual military-number edits refresh repeat without replacing historical common fields and restore the stored verdict', async t => {
+test('saved document body remains read-only without refreshing identity or historical fields', async t => {
   const document = stored({ number: '2025-07호', commander: '저장 당시 대표자' })
   const h = harness(async () => document, { defaults: async military => ({ fields: {
     ...common, repeat: military === 'existing-2' ? 'repeat' : military ? 'first' : '',
@@ -277,18 +279,17 @@ test('saved manual military-number edits refresh repeat without replacing histor
   await h.render().openSaved(document.id)
   let state = await h.flush()
   assert.equal(state.dirty, false)
+  const calls = h.calls.length
   state.changeField('military_number', 'existing-2')
-  assert.equal(h.render().loading, true)
-  state = await h.flush()
-  assert.equal(state.form.repeat, 'repeat')
-  assert.equal(state.form.number, '2025-07호')
-  assert.equal(state.form.commander, '저장 당시 대표자')
-  state.changeField('military_number', '')
-  state = await h.flush()
-  assert.equal(state.form.repeat, '')
-  state.changeField('military_number', 'saved-1')
+  state.changeField('name', '변경 시도')
+  state.changeField('reason', '변경 시도')
+  state.changeField('repeat', 'repeat')
   state = await h.flush()
   assert.equal(state.form.repeat, 'first')
+  assert.equal(state.form.number, '2025-07호')
+  assert.equal(state.form.commander, '저장 당시 대표자')
+  assert.deepEqual(state.form, document.fields)
+  assert.equal(h.calls.length, calls)
   assert.equal(state.dirty, false)
   assert.equal(state.loading, false)
 })
@@ -401,27 +402,24 @@ test('linked name and training text edits survive selection changes while milita
   assert.equal(payload.fields.period, '담당자 정정 훈련기간')
 })
 
-test('a definite update conflict is surfaced without adopting a newer version or writing local attachments', async t => {
+test('a saved document writes only attachments and preserves them after a version conflict', async t => {
   const document = stored()
-  const h = harness(async (_path, init) => {
-    if (init.method === 'PUT') throw new apiHelpers.ProsecutionHttpError('동시 수정 충돌', 409)
-    return document
-  }); t.after(() => h.dispose())
+  const h = harness(async () => document); t.after(() => h.dispose())
   await h.flush()
   await h.render().openSaved(document.id)
   ;(await h.flush()).changeField('name', '로컬 정정')
   h.attachments.items = [{ id: 'local-file' }]
   h.attachments.dirty = true
+  h.attachments.save = async (...args) => { h.attachments.saveCalls.push(args); throw new apiHelpers.ProsecutionHttpError('동시 수정 충돌', 409) }
   const before = h.calls.length
   await h.render().save()
   const state = await h.flush()
-  assert.equal(h.calls.length, before + 1)
-  assert.equal(h.calls.at(-1).init.method, 'PUT')
+  assert.equal(h.calls.length, before)
   assert.equal(state.saved.version, 4)
-  assert.equal(state.form.name, '로컬 정정')
+  assert.equal(state.form.name, document.fields.name)
   assert.equal(state.dirty, true)
   assert.match(state.saveError, /동시 수정 충돌/)
-  assert.equal(h.attachments.saveCalls.length, 0)
+  assert.equal(h.attachments.saveCalls.length, 1)
 })
 
 test('a lost creation response recovers the exact committed body with its server number', async t => {
@@ -445,27 +443,22 @@ test('a lost creation response recovers the exact committed body with its server
 })
 
 test('network recovery rejects a later document version even when its body matches', async t => {
-  const document = stored()
+  let document
   const h = harness(async (_path, init) => {
-    if (init.method === 'PUT') throw new Error('Response lost')
-    if (h.calls.some(call => call.init.method === 'PUT')) return {
-      ...document, version: document.version + 2, fields: { ...document.fields, name: '수정할 이름' },
-    }
+    if (init.method === 'POST') { document = savedPayload(JSON.parse(init.body), 2); throw new Error('Response lost') }
     return document
   }); t.after(() => h.dispose())
-  await h.flush()
-  await h.render().openSaved(document.id)
   ;(await h.flush()).changeField('name', '수정할 이름')
   h.attachments.items = [{ id: 'local-file' }]
   h.attachments.dirty = true
   await h.render().save()
   const state = await h.flush()
-  assert.equal(state.saved.version, document.version)
+  assert.equal(state.saved, null)
   assert.match(state.saveError, /Response lost/)
   assert.equal(h.attachments.saveCalls.length, 0)
 })
 
-test('a prior creation found after POST conflict preserves local edits and requires review before attachments are written', async t => {
+test('a prior creation found after POST conflict keeps local edits as a new draft without changing the saved body', async t => {
   let previous
   const h = harness(async (_path, init) => {
     if (init.method === 'POST') {
@@ -480,8 +473,8 @@ test('a prior creation found after POST conflict preserves local edits and requi
   h.attachments.dirty = true
   await h.render().save(true)
   const state = await h.flush()
-  assert.equal(state.saved.id, previous.id)
-  assert.equal(state.saved.fields.name, '이전 저장 이름')
+  assert.equal(state.saved, null)
+  assert.equal(previous.fields.name, '이전 저장 이름')
   assert.equal(state.form.name, '응답 유실 후 수정한 이름')
   assert.equal(state.dirty, true)
   assert.match(state.saveError, /확인한 뒤 다시 저장/)
@@ -510,4 +503,54 @@ test('an in-flight save prevents duplicate submits and edits or draft switches u
   assert.equal(finished.form.name, '저장할 이름')
   assert.equal(finished.saving, false)
   assert.equal(finished.dirty, false)
+})
+
+test('manual registered-person selection fills identity while retaining authored facts without training association', async t => {
+  let payload
+  const h = harness(async (path, init) => {
+    if (path.endsWith('/prosecution-draft')) return { ...source(), person: { ...source().person, address: '등록 주소' } }
+    payload = JSON.parse(init.body)
+    return savedPayload(payload)
+  }); t.after(() => h.dispose())
+  let state = await h.flush()
+  state.changeField('reason', '담당자가 작성한 사실')
+  state.changeField('period', '직접 입력한 기간')
+  state = await h.flush()
+  await state.selectManualPerson('linked-1')
+  state = await h.flush()
+  assert.equal(state.mode, 'manual')
+  assert.equal(state.form.name, '등록 대상자')
+  assert.equal(state.form.military_number, 'linked-1')
+  assert.equal(state.form.rank, '병장')
+  assert.equal(state.form.address, '등록 주소')
+  assert.equal(state.form.reserve_unit, '등록 동대')
+  assert.equal(state.form.reason, '담당자가 작성한 사실')
+  assert.equal(state.form.period, '직접 입력한 기간')
+  assert.deepEqual(state.draftRecords, [])
+  await state.save()
+  assert.equal(payload.mode, 'manual')
+  assert.equal(payload.person_id, null)
+  assert.deepEqual(payload.training_record_ids, [])
+})
+
+test('cancel honors refusal and then clears draft, attachments, preview session and unsaved registry', async t => {
+  const options = { confirm: false }
+  const h = harness(undefined, options); t.after(() => h.dispose())
+  let state = await h.flush()
+  state.changeField('name', '취소할 초안')
+  h.attachments.items = [{ id: 'temporary-evidence' }]; h.attachments.dirty = true
+  state = await h.flush()
+  const session = state.previewSession
+  assert.equal(h.registry.has('prosecution'), true)
+  assert.equal(state.cancel(), false)
+  assert.equal(h.render().form.name, '취소할 초안')
+  assert.equal(h.attachments.items.length, 1)
+  options.confirm = true
+  assert.equal(h.render().cancel(), true)
+  state = await h.flush()
+  assert.equal(state.form.name, '')
+  assert.deepEqual(h.attachments.items, [])
+  assert.equal(state.previewSession, session + 1)
+  assert.equal(state.dirty, false)
+  assert.equal(h.registry.has('prosecution'), false)
 })

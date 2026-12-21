@@ -3,7 +3,7 @@ import { RosterHeading, RosterSummary, RosterPagination } from '../../components
 import ProsecutionProfile from './ProsecutionProfile'
 import { useProsecutionQuery } from './useProsecutionQuery'
 import type { ProsecutionQueryState } from './useProsecutionQuery'
-import type { ProsecutionTarget, TrainingReviewTarget } from './types'
+import type { ProsecutionTarget, SavedDocumentSummary, TrainingReviewTarget } from './types'
 
 const EMPTY: never[] = []
 const PAGE_SIZE = 20
@@ -11,14 +11,18 @@ const targetColumns = [['군번', 16], ['성명', 14], ['연차', 9], ['분대',
 const reviewColumns = [['군번', 22], ['성명', 22], ['연차', 16], ['미이수 연차', 24], ['잔여시간', 16]] as const
 const count = (value: number) => `${value.toLocaleString('ko-KR')}명`
 
-export default function ProsecutionRoster({ revision, targetsQuery, onWrite, writingDisabled, active = true }: {
+export default function ProsecutionRoster({ revision, targetsQuery, savedDocumentsQuery, onWrite, writingDisabled, active = true }: {
   active?: boolean
   revision: number; targetsQuery: ProsecutionQueryState<ProsecutionTarget[]>; onWrite: (personId: string) => void; writingDisabled: boolean
+  savedDocumentsQuery: ProsecutionQueryState<SavedDocumentSummary[]>
 }) {
   const [list, setList] = useState<'targets' | 'training'>('targets')
   const reviewQuery = useProsecutionQuery<TrainingReviewTarget[]>('/reservists/training-review-targets', revision, active && list === 'training')
   const targets = targetsQuery.data ?? EMPTY
   const reviewTargets = reviewQuery.data ?? EMPTY
+  const savedPeople = useMemo(() => new Set((savedDocumentsQuery.data ?? EMPTY)
+    .map(document => document.military_number?.trim() || document.person_id?.trim() || '').filter(Boolean)), [savedDocumentsQuery.data])
+  const savedStatusReady = savedDocumentsQuery.data !== null && !savedDocumentsQuery.loading && !savedDocumentsQuery.error
   const [selectedTarget, setSelectedTarget] = useState<ProsecutionTarget | null>(null)
   const [search, setSearch] = useState('')
   const [branch, setBranch] = useState('')
@@ -81,12 +85,21 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
           <span>{isTargets ? '검토용 표시이며 확정 고발이 아닙니다. 대상자를 선택하면 훈련 이력을 확인할 수 있습니다.' : '잔여시간 확인 목록이며 고발 검토 대상 판정과 별도입니다.'}</span>
           <span className="rm-list-total">총 {count(total)}</span>
         </div>
+        {isTargets && !savedStatusReady && <div className={`rm-prosecution-saved-status${savedDocumentsQuery.error ? ' is-error' : ''}`}
+          role={savedDocumentsQuery.error ? 'alert' : 'status'}>
+          <span>{savedDocumentsQuery.error ? `저장된 고발장을 확인하지 못했습니다. ${savedDocumentsQuery.error}` : '저장된 고발장을 확인하는 중입니다…'}</span>
+          {savedDocumentsQuery.error && <button type="button" className="rm-btn" onClick={savedDocumentsQuery.reload}>다시 불러오기</button>}
+        </div>}
         <div className="rm-list-scroll">
           <table className="rm-person-table rm-managed-table rm-prosecution-roster-table">
             <colgroup>{columns.map(([label, width]) => <col key={label} style={{ width: `${width}%` }} />)}</colgroup>
             <thead><tr>{columns.map(([label]) => <th key={label} scope="col">{label}</th>)}</tr></thead>
             <tbody>{!loading && !error && (isTargets
-              ? filtered.slice(offset, offset + PAGE_SIZE).map(person => <tr key={person.military_number} tabIndex={0}
+              ? filtered.slice(offset, offset + PAGE_SIZE).map(person => {
+                const hasSavedDocument = savedPeople.has(person.military_number.trim())
+                const label = !savedStatusReady ? savedDocumentsQuery.error ? '확인 필요' : '확인 중…'
+                  : hasSavedDocument ? '고발장 재작성' : '고발장 작성'
+                return <tr key={person.military_number} tabIndex={0}
                 onClick={() => setSelectedTarget(person)} onKeyDown={event => {
                   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedTarget(person) }
                 }}>
@@ -95,11 +108,12 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
                 <td title={person.prosecution_reason ?? undefined}><span className="rm-prosecution-badge">{person.prosecution_reason ?? '고발 사유 확인 필요'}</span><small>{person.target_years.map(year => `${year}년차`).join(', ')}</small></td>
                 <td>{person.prosecution_absence_count == null ? '—' : `${person.prosecution_absence_count}회`}</td>
                 <td className="rm-prosecution-action">
-                  <button type="button" className="rm-btn rm-btn-primary rm-prosecution-write" aria-label={`${person.name} 고발장 작성`} disabled={writingDisabled}
+                  <button type="button" className={`rm-btn${savedStatusReady && !hasSavedDocument ? ' rm-btn-primary' : ''} rm-prosecution-write`}
+                    aria-label={`${person.name} ${savedStatusReady ? label : `고발장 저장 여부 ${label}`}`} disabled={writingDisabled || !savedStatusReady}
                     onClick={event => { event.stopPropagation(); onWrite(person.military_number) }}
-                    onKeyDown={event => event.stopPropagation()}>고발장 작성</button>
+                    onKeyDown={event => event.stopPropagation()}>{label}</button>
                 </td>
-              </tr>)
+              </tr>})
               : filteredReview.slice(offset, offset + PAGE_SIZE).map(person => <tr key={person.military_number}>
                 <td className="mono">{person.military_number}</td><td><strong>{person.name}</strong><small>{person.branch} · {person.rank ?? '-'}</small></td>
                 <td>{person.service_year}년차</td><td>{person.review_years.map(year => `${year}년차`).join(', ')}</td><td>{person.remaining_hours}시간</td>

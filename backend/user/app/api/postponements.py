@@ -1,6 +1,7 @@
 """Postponement API backed by the integrated classifier routes."""
 
 from datetime import date, datetime
+import logging
 from typing import Literal
 
 import httpx
@@ -9,6 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
+from classifier_agent import submissions
+from classifier_agent.layout import refine_evidence_boxes
 from classifier_agent.periods import suggest_period
 
 from user.app.database import get_db
@@ -94,6 +97,11 @@ class VerificationInput(BaseModel):
 @router.get('/submissions/{submission_id}/review-context')
 def review_context(submission_id: str, db: Session = Depends(get_db), _viewer: User = Depends(require_viewer)):
     item = submission_in_session(db, submission_id)
+    try:
+        refine_evidence_boxes(submissions.root() / (submission_id + '.pdf'), item.get('extraction', {}).get('fields', {}))
+    except Exception:
+        # A damaged original must not block review or change the stored recommendation.
+        logging.getLogger(__name__).warning('Could not refine PDF evidence positions for %s', submission_id)
     person = db.get(Person, item.get('military_number')) if item.get('military_number') else None
     training = list(db.scalars(select(Education).where(Education.person_id == person.military_number)
                               .order_by(Education.scheduled_date.desc(), Education.id.desc())).all()) if person else []
@@ -216,11 +224,15 @@ class DecisionNote(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
-class ApprovalDecision(DecisionNote):
+class ReviewedDecision(DecisionNote):
+    review_revision: int | None = Field(default=None, ge=0)
+    review_checks: dict[str, StrictBool] = Field(default_factory=dict)
+
+
+class ApprovalDecision(ReviewedDecision):
     start_date: date | None = None
     end_date: date | None = None
     education_record_id: int | None = Field(default=None, gt=0)
-    review_revision: int | None = Field(default=None, ge=0)
 
 
 class DecisionCorrection(DecisionNote):
@@ -271,13 +283,14 @@ def approve_postponement(
         db, postponement, "approved", _actor_value(actor), actor_user_id=actor.id,
         note=payload.note if payload else None, scope=scope,
         expected_revision=payload.review_revision if payload else None,
+        checks=payload.review_checks if payload else None,
     )
 
 
 @router.patch("/{postponement_id}/reject", response_model=PostponementRead)
 def reject_postponement(
     postponement_id: int,
-    payload: DecisionNote | None = None,
+    payload: ReviewedDecision | None = None,
     db: Session = Depends(get_db),
     actor: User = Depends(_decision_actor),
 ) -> Postponement:
@@ -287,6 +300,8 @@ def reject_postponement(
     return decide_postponement(
         db, postponement, "declined", _actor_value(actor), actor_user_id=actor.id,
         note=payload.note if payload else None,
+        expected_revision=payload.review_revision if payload else None,
+        checks=payload.review_checks if payload else None,
     )
 
 

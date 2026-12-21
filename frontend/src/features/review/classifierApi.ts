@@ -44,12 +44,16 @@ export type Submission = {
 export type SubmissionSummary = Omit<Submission, 'extraction' | 'verification' | 'context' | 'review_items' | 'review_checks' | 'saved_path' | 'decision_history'> & {
   document_title?: string | null; issued_on?: string | null; document_number?: string | null; occupation?: string | null
 }
-export type ApprovalScope = { start_date: string; end_date: string; education_record_id: number | null }
+export type ApprovalScope = { start_date: string; end_date: string | null; education_record_id: number | null }
+export const allowsOngoingHold = (applicationType: string) => ['statutory.police', 'statutory.firefighter'].includes(applicationType)
+export const validApprovalScope = (applicationType: string, scope?: ApprovalScope | null) => Boolean(scope?.start_date
+  && (scope.end_date === null ? allowsOngoingHold(applicationType) : scope.end_date && scope.start_date <= scope.end_date))
 export type PeriodDateEvidence = { value: string | null; basis: string; evidence: Proof[]; fields: string[] }
 export type PeriodSuggestion = {
   start_date: string | null; end_date: string | null; status: 'suggested' | 'partial' | 'needs_review'
   basis: string; warnings: string[]; sources: { field: string; label: string; evidence: Proof[] }[]; provision: string
   source_url?: string | null; effective_date?: string | null
+  end_condition?: 'employment_ends' | null; ongoing?: boolean
   date_evidence?: { start_date: PeriodDateEvidence; end_date: PeriodDateEvidence }
 }
 export type ReviewContext = {
@@ -162,22 +166,23 @@ export async function requestConfirmation(id: string, note: string) {
 export async function decide(item: Submission, decision: 'approved' | 'declined', note?: string, scope?: ApprovalScope) {
   if (decision === 'approved') {
     if (!item.military_number) throw new Error('먼저 대상자를 연결하세요.')
-    if (!scope?.start_date || !scope.end_date || scope.start_date > scope.end_date) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
+    if (!validApprovalScope(item.application_type, scope)) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
   }
   if (!item.military_number && decision === 'declined') {
-    await request(`${CLASSIFIER_BASE}/submissions/${item.id}/decision`, jsonRequest('POST', { decision, note }))
+    await request(`${CLASSIFIER_BASE}/submissions/${item.id}/decision`, jsonRequest('POST', { decision, note, revision: item.review_revision, review_checks: item.review_checks }))
     notifyReviewChanged(); return
   }
   const id = item.projectPostponementId ?? await linkSubmission(item)
   await request(`${API_BASE}/postponements/${id}/${decision === 'approved' ? 'approve' : 'reject'}`, jsonRequest('PATCH', decision === 'approved'
-    ? { note, ...scope, review_revision: item.review_revision } : { note }))
+    ? { note, ...scope, review_revision: item.review_revision, review_checks: item.review_checks }
+    : { note, review_revision: item.review_revision, review_checks: item.review_checks }))
   notifyReviewChanged()
 }
 export async function correctDecision(item: Submission, decision: 'approved' | 'declined', changeReason: string, note: string, scope?: ApprovalScope): Promise<Submission> {
   if (!changeReason.trim()) throw new Error('수정 사유를 입력하세요.')
   if (decision === 'approved') {
     if (!item.military_number) throw new Error('대상자가 연결되지 않은 문서는 승인할 수 없습니다.')
-    if (!scope?.start_date || !scope.end_date || scope.start_date > scope.end_date) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
+    if (!validApprovalScope(item.application_type, scope)) throw new Error('실제 적용 시작일과 종료일을 확인하세요.')
   }
   const saved = await request<Submission>(`${API_BASE}/postponements/submissions/${encodeURIComponent(item.id)}/decision`, jsonRequest('PATCH', {
     decision, note, change_reason: changeReason.trim(), review_revision: item.review_revision,

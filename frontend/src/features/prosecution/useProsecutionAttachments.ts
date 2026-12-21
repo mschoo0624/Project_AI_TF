@@ -4,6 +4,9 @@ import { attachmentFilename, attachmentLimitError, attachmentSaveBody, attachmen
 import type { AttachmentDownload, AttachmentSaveResult, ProsecutionAttachment, SavedAttachment } from './attachments'
 import type { DraftFields } from './types'
 
+const storedAttachmentPath = (documentId: string, attachmentId: string) =>
+  `/prosecution-documents/${encodeURIComponent(documentId)}/attachments/${encodeURIComponent(attachmentId)}`
+
 export default function useProsecutionAttachments() {
   const [items, setItems] = useState<ProsecutionAttachment[]>([])
   const [baseline, setBaseline] = useState('[]')
@@ -19,6 +22,8 @@ export default function useProsecutionAttachments() {
   const operations = useRef(new Set<symbol>())
   const pendingCards = useRef(new Map<string, Promise<void>>())
   const cachedCards = useRef(new Map<string, ProsecutionAttachment>())
+  const cachedFiles = useRef(new Map<string, Blob>())
+  const fileReads = useRef(new Map<AbortController, string>())
   const initialCards = useRef(new Set<string>())
   const downloadUrls = useRef(new Map<string, number>())
 
@@ -31,6 +36,8 @@ export default function useProsecutionAttachments() {
     session.current += 1
     controllers.current.forEach(controller => controller.abort())
     controllers.current.clear()
+    fileReads.current.clear()
+    cachedFiles.current.clear()
     operations.current.clear()
     pendingCards.current.clear()
     downloadUrls.current.forEach((timer, url) => {
@@ -148,6 +155,9 @@ export default function useProsecutionAttachments() {
 
   const remove = useCallback((id: string) => {
     if (operations.current.size) return
+    for (const [controller, fileId] of fileReads.current) if (fileId === id) controller.abort()
+    const item = current.current.find(value => value.id === id)
+    if (item?.persistedId) cachedFiles.current.delete(storedAttachmentPath(documentId.current, item.persistedId))
     replace(current.current.filter(item => item.id !== id))
     setError('')
   }, [replace])
@@ -156,8 +166,39 @@ export default function useProsecutionAttachments() {
     if (signal.aborted) throw new DOMException('다운로드가 취소되었습니다.', 'AbortError')
     if (item.blob) return item.blob
     if (!documentId.current || !item.persistedId) throw new Error(`‘${item.filename}’ 파일을 찾을 수 없습니다.`)
-    return prosecutionFileRequest(`/prosecution-documents/${encodeURIComponent(documentId.current)}/attachments/${encodeURIComponent(item.persistedId)}`, { signal })
+    const path = storedAttachmentPath(documentId.current, item.persistedId)
+    const cached = cachedFiles.current.get(path)
+    if (cached) return cached
+    const activeSession = session.current
+    const blob = await prosecutionFileRequest(path, { signal })
+    if (signal.aborted || session.current !== activeSession) throw new DOMException('다운로드가 취소되었습니다.', 'AbortError')
+    // Persisted attachment IDs retain their original bytes within this document session.
+    if (current.current.some(value => value.id === item.id && value.persistedId === item.persistedId)) cachedFiles.current.set(path, blob)
+    return blob
   }, [])
+
+  const readFile = useCallback(async (id: string, signal: AbortSignal): Promise<Blob> => {
+    signal.throwIfAborted()
+    const item = current.current.find(value => value.id === id)
+    if (!item) throw new Error('첨부자료를 찾을 수 없습니다. 목록을 확인해 주세요.')
+    const activeSession = session.current
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    signal.addEventListener('abort', abort, { once: true })
+    controllers.current.add(controller)
+    fileReads.current.set(controller, id)
+    try {
+      const blob = await readBlob(item, controller.signal)
+      if (controller.signal.aborted || session.current !== activeSession || !current.current.some(value => value.id === id)) {
+        throw new DOMException('첨부자료 열람이 취소되었습니다.', 'AbortError')
+      }
+      return blob
+    } finally {
+      signal.removeEventListener('abort', abort)
+      controllers.current.delete(controller)
+      fileReads.current.delete(controller)
+    }
+  }, [readBlob])
 
   const download = useCallback(async (id: string) => {
     const item = current.current.find(value => value.id === id)
@@ -282,7 +323,7 @@ export default function useProsecutionAttachments() {
   return {
     items, dirty: attachmentSignature(items) !== baseline,
     loading, busy, error, loadError, downloadingId, ready: !loading && !busy && !loadError,
-    reset, open, ensureFormationCard, ensureInitialFormationCard, addFiles, remove, download, blobsForBundle, save,
+    reset, open, ensureFormationCard, ensureInitialFormationCard, addFiles, remove, readFile, download, blobsForBundle, save,
     retryOpen: () => documentId.current ? open(documentId.current) : Promise.resolve(),
   }
 }

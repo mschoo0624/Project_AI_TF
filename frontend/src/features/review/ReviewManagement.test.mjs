@@ -6,7 +6,7 @@ import ts from 'typescript'
 
 const require = createRequire(import.meta.url)
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
-  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS },
+  compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 function load(code, dependencies, browser = {}) {
   const module = { exports: {} }
@@ -58,7 +58,7 @@ function harness(initial = submission()) {
   const EvidenceReviewPanel = () => null
   const stub = { __esModule: true, default: () => null }
   const Inbox = load(inboxCode, {
-    react, './api': { reviewReason: () => '검토' }, './useSubmissionDetail': { __esModule: true, default: useSubmissionDetail },
+    react, './api': { reviewReason: () => '육아휴직', reviewClassification: () => '연기자' }, './reviewDrafts': {}, '../auth/auth': {}, './useSubmissionDetail': { __esModule: true, default: useSubmissionDetail },
     './EvidenceReviewPanel': { __esModule: true, default: EvidenceReviewPanel }, './DecisionResultPanel': stub, './EvidencePdf': stub, './PostponementModule': stub,
     './classifierApi': { formatApprovalTime: value => value }, '../resource/OperationalStatusBadges': stub,
     '../../components/WorkspaceTabs': stub, '../../components/PersonnelRosterParts': {},
@@ -145,10 +145,28 @@ test('an inactive inbox keeps the panel mounted but pauses detail requests until
   assert.equal(h.panel().node.props.submission.analysis_completed_at, '2026-12-11T03:00:00Z')
 })
 
-function managementHarness() {
+function draftSession() {
+  let token = 'session-one'
+  const browser = new EventTarget()
+  const registry = load(compile('../auth/unsavedWork.ts'), {}, browser)
+  const drafts = load(compile('./reviewDrafts.ts'), {
+    '../auth/unsavedWork': registry, '../auth/auth': { readAuth: () => token ? { token } : null },
+  }, browser)
+  return {
+    drafts, registry,
+    changeToken(value) { token = value; browser.dispatchEvent(new Event('training-auth-change')) },
+    unloadWarns() {
+      const event = new Event('beforeunload', { cancelable: true })
+      browser.dispatchEvent(event)
+      return event.defaultPrevented
+    },
+  }
+}
+
+function managementHarness(session = draftSession()) {
   let cursor = 0, changed = false, active = true, data = { people: [], queue: [row(submission())], completed: [] }
   let handleLoad
-  const slots = [], effects = [], requests = [], timers = new Map(), listeners = new Map()
+  const slots = [], effects = [], requests = [], reconciled = [], timers = new Map(), listeners = new Map()
   let timerId = 0
   const react = {
     useState(initial) {
@@ -166,6 +184,7 @@ function managementHarness() {
   const stub = { __esModule: true, default: () => null }
   const module = load(inboxCode, {
     react, './api': { createReviewLoader: () => async (signal, refreshRoster) => { requests.push({ signal, refreshRoster }); return handleLoad ? handleLoad() : data } },
+    './reviewDrafts': { ...session.drafts, reconcileReviewDrafts(items) { reconciled.push(items); session.drafts.reconcileReviewDrafts(items) } },
     './useSubmissionDetail': stub, './EvidenceReviewPanel': stub, './DecisionResultPanel': stub, './EvidencePdf': stub, './PostponementModule': stub,
     './classifierApi': {}, '../resource/OperationalStatusBadges': stub, '../../components/WorkspaceTabs': stub,
     '../../components/PersonnelRosterParts': {},
@@ -183,7 +202,7 @@ function managementHarness() {
     throw new Error('Management did not settle')
   }
   return {
-    requests, timers, listeners, setActive(value) { active = value }, setData(value) { data = value }, setHandleLoad(value) { handleLoad = value },
+    requests, timers, listeners, reconciled, session, setActive(value) { active = value }, setData(value) { data = value }, setHandleLoad(value) { handleLoad = value },
     inbox() { return nodes(render()).find(entry => entry.node.type === module.InboxView) },
     setTab(tab) { nodes(render()).find(entry => entry.node.type?.name === 'Tabs').node.props.setTab(tab) },
     async flush() { for (let count = 0; count < 8; count += 1) { render(); await Promise.resolve() } return render() },
@@ -261,4 +280,46 @@ test('changes received during a request trigger one full refresh after it finish
   await h.flush()
   assert.equal(h.requests.length, 2)
   assert.equal(h.requests[1].refreshRoster, true)
+})
+
+test('main-menu unmount and return preserve checks and the logout warning in the same session', async () => {
+  const session = draftSession()
+  const h = managementHarness(session); await h.flush()
+  session.drafts.saveReviewDraft(submission(), { identity: true })
+  h.dispose()
+  assert.deepEqual(session.drafts.reviewDraftChecks(submission()), { identity: true })
+  assert.equal(session.registry.getUnsavedWork().length, 1)
+  assert.equal(session.unloadWarns(), true)
+  session.changeToken('session-one')
+  const reopened = managementHarness(session); await reopened.flush()
+  assert.deepEqual(session.drafts.reviewDraftChecks(submission()), { identity: true })
+  reopened.dispose()
+  assert.equal(session.registry.getUnsavedWork().length, 1)
+})
+
+for (const nextToken of [null, 'session-two']) {
+  test(`session changes clear drafts immediately while the review page is unmounted: ${nextToken}`, async () => {
+    const session = draftSession()
+    const h = managementHarness(session); await h.flush()
+    session.drafts.saveReviewDraft(submission(), { identity: true })
+    h.dispose()
+    session.changeToken(nextToken)
+    assert.deepEqual(session.drafts.reviewDraftChecks(submission()), {})
+    assert.deepEqual(session.registry.getUnsavedWork(), [])
+    assert.equal(session.unloadWarns(), false)
+    if (nextToken === null) session.changeToken('new-login')
+    const reopened = managementHarness(session); await reopened.flush()
+    assert.deepEqual(session.drafts.reviewDraftChecks(submission()), {})
+    reopened.dispose()
+  })
+}
+
+test('the inbox separates classification from the detailed review reason', async t => {
+  const h = harness(); t.after(() => h.dispose())
+  const tree = await h.flush()
+  const headers = nodes(tree).filter(({ node }) => node.type === 'th').map(({ node }) => node.props.children)
+  assert.deepEqual(headers.slice(1), ['No.', '이름', '분류', '검토 사유', '신청 접수일'])
+  const cells = nodes(tree).filter(({ node }) => node.type === 'td').map(({ node }) => node.props.children)
+  assert.equal(cells[3], '연기자')
+  assert.equal(cells[4], '육아휴직')
 })

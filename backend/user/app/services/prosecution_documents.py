@@ -5,12 +5,13 @@ import json
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from user.app.models.person import Person
 from user.app.models.prosecution_document import ProsecutionDocument
+from user.app.models.prosecution_attachment import ProsecutionAttachment
 from user.app.schemas.prosecution_document import FIELDS, DraftCreate, DraftUpdate
 from user.app.services.prosecution_defaults import (
     SERVER_OWNED_FIELDS, UNIT_FIELDS, allocate_document_number, apply_document_defaults,
@@ -84,6 +85,24 @@ def list_documents(db: Session, *, unit_code: str) -> list[dict]:
 
 def get_document(db: Session, identifier: UUID, *, unit_code: str) -> dict:
     return _detail(db, _stored(db, identifier, unit_code=unit_code))
+
+
+def delete_document(db: Session, identifier: UUID, version: int, *, unit_code: str) -> dict:
+    _stored(db, identifier, unit_code=unit_code)
+    try:
+        # Delete children explicitly for legacy SQLite connections without FK
+        # enforcement. A stale parent version rolls the entire transaction back.
+        db.execute(delete(ProsecutionAttachment).where(ProsecutionAttachment.document_id == str(identifier)))
+        result = db.execute(delete(ProsecutionDocument).where(
+            ProsecutionDocument.id == str(identifier), ProsecutionDocument.version == version,
+        ))
+        if result.rowcount != 1:
+            raise HTTPException(409, '고발장 또는 첨부자료가 변경되었습니다. 새로고침 후 다시 확인하세요.')
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {'id': str(identifier), 'version': version, 'deleted': True}
 
 
 def _existing_creation(db: Session, identifier: str, creation_hashes: set[str], unit_code: str,

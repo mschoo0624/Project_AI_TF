@@ -27,7 +27,7 @@ let calls, events, rows
 const person = { military_number: '22-1', name: 'DB 대상자', service_year: 3, branch: '육군', position: '행정병', operational_statuses: ['보류', '편성 가능'] }
 const submission = (id, status = 'pending') => ({ id, filename: 'fixture.pdf', military_number: '22-1', applicant_name: '문서 대상자',
   application_type: 'policy.school_student', reason_category: '각급학교 학생', status, context: {}, created_at: '2026-05-01T00:00:00Z',
-  review_revision: 7, extraction: { fields: { document_title: { value: '재학증명서' } } }, verification: { result: 'insufficient', result_label: '근거 부족', checks: [], related_provisions: [] } })
+  review_revision: 7, review_checks: { identity: true }, extraction: { fields: { document_title: { value: '재학증명서' } } }, verification: { result: 'insufficient', result_label: '근거 부족', checks: [], related_provisions: [] } })
 const scope = { start_date: '2026-05-11', end_date: '2026-05-13', education_record_id: 12 }
 beforeEach(() => {
   calls = []; events = 0
@@ -230,21 +230,33 @@ test('unlinked PDFs can be verified but cannot be approved', async () => {
 test('human approval stays possible despite insufficient verification', async () => {
   await classifier.decide(await classifier.loadSubmission('qwen_pending'), 'approved', undefined, scope)
   const sent = calls.find(c => c.url === '/api/postponements/1/approve' && c.method === 'PATCH')
-  assert.deepEqual(JSON.parse(sent.body), { ...scope, review_revision: 7 })
+  assert.deepEqual(JSON.parse(sent.body), { ...scope, review_revision: 7, review_checks: { identity: true } })
   assert.ok(calls.some(c => c.url === '/classifier-api/submissions/qwen_pending'))
   assert.ok(!calls.some(c => c.url.includes('?summary=') || c.url === '/classifier-api/submissions'))
   assert.equal(events, 2)
+})
+
+test('only police and firefighter approvals accept an explicit ongoing end', async () => {
+  for (const application_type of ['statutory.police', 'statutory.firefighter']) {
+    const item = { ...await classifier.loadSubmission('qwen_pending'), application_type }
+    await classifier.decide(item, 'approved', undefined, { ...scope, end_date: null })
+    const sent = calls.filter(c => c.url === '/api/postponements/1/approve' && c.method === 'PATCH').at(-1)
+    assert.equal(JSON.parse(sent.body).end_date, null)
+    await assert.rejects(classifier.decide(item, 'approved', undefined, { ...scope, end_date: '' }), /시작일과 종료일/)
+  }
+  const other = await classifier.loadSubmission('qwen_pending')
+  await assert.rejects(classifier.decide(other, 'approved', undefined, { ...scope, end_date: null }), /시작일과 종료일/)
 })
 test('approval requires explicit dates and never infers the demo comparison dates', async () => {
   await assert.rejects(classifier.decide(rows[0], 'approved'), /실제 적용/)
   await assert.rejects(classifier.decide(rows[0], 'approved', '', { ...scope, start_date: '2026-05-14' }), /실제 적용/)
   assert.equal(calls.length, 0)
   await classifier.decide({ ...rows[0], projectPostponementId: 1 }, 'approved', '범위 확인', { ...scope, education_record_id: null })
-  assert.deepEqual(JSON.parse(calls[0].body), { ...scope, education_record_id: null, note: '범위 확인', review_revision: 7 })
+  assert.deepEqual(JSON.parse(calls[0].body), { ...scope, education_record_id: null, note: '범위 확인', review_revision: 7, review_checks: { identity: true } })
 })
 test('rejection and confirmation notes are persisted', async () => {
   await classifier.decide(await classifier.loadSubmission('qwen_pending'), 'declined', '기간 불일치')
-  assert.deepEqual(JSON.parse(calls.find(c => c.method === 'PATCH').body), { note: '기간 불일치' })
+  assert.deepEqual(JSON.parse(calls.find(c => c.method === 'PATCH').body), { note: '기간 불일치', review_revision: 7, review_checks: { identity: true } })
   await classifier.requestConfirmation('qwen_confirmation', '발급기관 확인')
   const sent = calls.find(c => c.url.endsWith('/request-confirmation'))
   assert.deepEqual(JSON.parse(sent.body), { note: '발급기관 확인' })

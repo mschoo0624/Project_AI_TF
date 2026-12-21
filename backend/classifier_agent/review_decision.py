@@ -36,7 +36,7 @@ def require_approval_checks(item):
         raise HTTPException(409, '모든 근거 항목을 확인해야 최종 승인할 수 있습니다.')
 
 
-def apply_decision(item, decision, note=None, expected_revision=None, *, actor=None, scope=None):
+def apply_decision(item, decision, note=None, expected_revision=None, *, actor=None, scope=None, checks=None):
     """Validate and mutate a loaded row; persistence is the caller's responsibility."""
     if decision not in {'approved', 'declined'}:
         raise ValueError('Unsupported review decision')
@@ -47,6 +47,14 @@ def apply_decision(item, decision, note=None, expected_revision=None, *, actor=N
         raise HTTPException(409, '이미 처리된 신청입니다.')
     check_revision(item, expected_revision)
     before = snapshot(item)
+    rules = rules_catalog()
+    checks = {} if checks is None else checks
+    allowed = {entry['id'] for entry in rules['types'][item['application_type']].get('review_items', [])}
+    if not checks.keys() <= allowed or any(type(value) is not bool for value in checks.values()):
+        raise HTTPException(422, '알 수 없거나 올바르지 않은 검토 항목입니다.')
+    # Pending checks belong to the caller's session. Persist them only together
+    # with this final decision, never reuse another session's stored draft.
+    item.update(review_checks=dict(checks), review_rules_version=rules['version'])
     if decision == 'approved':
         require_approval_checks(item)
     timestamp = submissions.now()

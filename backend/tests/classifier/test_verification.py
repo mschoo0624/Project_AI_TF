@@ -17,6 +17,8 @@ from backend.classifier_agent.verification import Evaluation, rules_catalog, ver
 @pytest.mark.parametrize('number,expected', [
     ('010203-3******', '2001-02-03'), ('010203-*******', '??01-02-03'),
     ('010203', '??01-02-03'), ('000229-*******', '??00-02-29'),
+    ('1998. 8. 24.', '1998-08-24'), ('1998-08-24', '1998-08-24'),
+    ('1998년 8월 24일', '1998-08-24'),
 ])
 def test_resident_number_links_birth_without_inventing_century(number, expected):
     doc = document('postponement.exam', {'patient_resident_number': number})
@@ -39,9 +41,18 @@ def test_birth_link_keeps_both_proofs_and_warns_on_disagreement():
     assert '불일치' in check['message']
 
 
-@pytest.mark.parametrize('number', ['011332', '010230-*******', '010203-abc'])
+@pytest.mark.parametrize('number', ['011332', '010230-*******', '010203-abc', '1998. 2. 30.', '98. 8. 24.', '1998년 8월'])
 def test_invalid_resident_birth_needs_review(number):
     assert Evaluation([document('postponement.exam', {'patient_resident_number': number})], {}).read('subject_birth_date')[1] == 'review'
+
+
+@pytest.mark.parametrize('birthday,expected', [('1998-08-24', 'pass'), ('1998-08-25', 'review')])
+def test_date_shaped_resident_cell_compares_to_actual_birthday(birthday, expected):
+    doc = document('postponement.exam', {'subject_birth_date': birthday, 'patient_resident_number': '1998. 8. 24.'})
+    check = next(c for c in verify_application([doc], context())['checks'] if c['id'] == 'birth_information_link')
+    assert check['status'] == expected
+    assert len(check['evidence']) == 2
+    assert doc['fields']['patient_resident_number']['value'] == '1998. 8. 24.'
 
 
 

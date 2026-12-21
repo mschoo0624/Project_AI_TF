@@ -6,6 +6,7 @@ from uuid import uuid4
 from typing import Literal
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from io import BytesIO
 from datetime import date
 import logging
@@ -16,7 +17,7 @@ import httpx
 
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from .extraction import ModelError, catalog, extract_application, selected_fields
 from .verification import BASE, Evaluation, rules_catalog, verify_application
 from .periods import document_period
@@ -78,10 +79,78 @@ def queue_analysis(id):
         raise HTTPException(503, '분석 서비스를 사용할 수 없습니다. 서버 재시작 후 다시 시도하세요.') from exc
 
 
+def _sync_verification_geometry(item, previous_evidence):
+    """Update display boxes only; never recalculate a persisted verification."""
+    verification = item.get('verification')
+    if not verification:
+        return
+    fields = item.get('extraction', {}).get('fields', {})
+    definitions = catalog()[0]['fields']
+
+    def origin(proof):
+        return {key: value for key, value in proof.items() if key != 'bbox'}
+
+    def boxes(proofs):
+        result = []
+        for proof in proofs:
+            box = proof.get('bbox')
+            if box not in result:
+                result.append(box)
+        return result
+
+    def contains(outer, inner):
+        return bool(outer and inner) and (outer[0] - 1.5 <= inner[0] and inner[2] <= outer[2] + 1.5
+                                         and outer[1] - 1.5 <= inner[1] and inner[3] <= outer[3] + 1.5)
+
+    def replace(proof, keys):
+        candidates = []
+        for key in keys:
+            originals = [entry for entry in previous_evidence.get(key, []) if origin(entry) == origin(proof)]
+            if not originals:
+                continue
+            updated = [entry for entry in fields.get(key, {}).get('evidence', []) if origin(entry) == origin(proof)]
+            if not updated:
+                return [proof]
+            old_boxes, new_boxes = boxes(originals), boxes(updated)
+            if new_boxes == old_boxes:
+                # A previously saved verification may already have a narrower box.
+                candidates.append([proof.get('bbox')])
+                continue
+            if len(old_boxes) > 1:
+                # Saved line bands may now form one paragraph. Only collapse a
+                # known old region when its whole provenance group fits the box.
+                if (len(new_boxes) != 1 or proof.get('bbox') not in old_boxes
+                        or not all(contains(new_boxes[0], box) for box in old_boxes)):
+                    return [proof]
+            candidates.append(new_boxes)
+        if (not candidates or any(candidate != candidates[0] for candidate in candidates[1:])
+                or candidates[0] == [proof.get('bbox')]):
+            return [proof]
+        return [{**proof, 'bbox': box} for box in candidates[0]]
+
+    def visit(checks):
+        for check in checks:
+            keys = set(check.get('required_fields') or [])
+            pending = list(keys)
+            while pending:
+                for source in definitions.get(pending.pop(), {}).get('source_fields', []):
+                    if source not in keys:
+                        keys.add(source)
+                        pending.append(source)
+            if keys and isinstance(check.get('evidence'), list):
+                check['evidence'] = [updated for proof in check['evidence'] for updated in replace(proof, keys)]
+            visit(check.get('children') or [])
+
+    visit(verification.get('checks') or [])
+
+
 def review_item(item):
     item['received_on'] = submissions.received_on(item)
     try:
-        refine_evidence_boxes(submissions.root()/(item['id']+'.pdf'), item.get('extraction', {}).get('fields', {}))
+        fields = (item.get('extraction') or {}).get('fields', {})
+        previous_evidence = {key: deepcopy(field.get('evidence', [])) for key, field in fields.items()}
+        refine_evidence_boxes(submissions.root()/(item['id']+'.pdf'), fields)
+        _sync_verification_geometry(item, previous_evidence)
     except Exception:
         # Coordinate refinement must not prevent review of a damaged original.
         logging.getLogger(__name__).warning('Could not refine PDF evidence positions for %s', item['id'])
@@ -371,7 +440,7 @@ def page_image(id: str, page: int):
 
 
 class ReviewChecks(BaseModel):
-    checks: dict[str, bool]
+    checks: dict[str, StrictBool]
     revision: int
 
 
@@ -380,13 +449,11 @@ def save_review_checks(id: str, payload: ReviewChecks):
     item = stored(id); require_complete(item)
     allowed = {entry['id'] for entry in item['review_items']}
     if not payload.checks.keys() <= allowed: raise HTTPException(422, '알 수 없는 검토 항목입니다.')
-    def update(row):
-        require_complete(row)
-        if row['status'] != 'pending' or row.get('review_revision', 0) != payload.revision:
-            raise HTTPException(409, '검토 기록이 변경되었습니다. 새로고침 후 다시 확인하세요.')
-        row.update(review_checks=payload.checks, review_revision=payload.revision+1,
-                   review_rules_version=rules_catalog()['version'], reviewed_at=submissions.now())
-    return review_item(submissions.update(id, update))
+    if item['status'] != 'pending' or item.get('review_revision', 0) != payload.revision:
+        raise HTTPException(409, '검토 기록이 변경되었습니다. 새로고침 후 다시 확인하세요.')
+    # Older clients may still call this endpoint. Return their draft without
+    # persisting it; only the final decision request records review checks.
+    return {**item, 'review_checks': payload.checks}
 
 
 class StoredVerification(BaseModel):
@@ -442,6 +509,7 @@ class DecisionRequest(BaseModel):
     decision: Literal['approved', 'declined']
     note: str | None = Field(default=None, max_length=2000)
     revision: int | None = Field(default=None, ge=0)
+    review_checks: dict[str, StrictBool] = Field(default_factory=dict)
 
 
 @router.post('/submissions/{id}/decision')
@@ -449,13 +517,15 @@ def submission_decision(id: str, payload: DecisionRequest, actor: User = Depends
     require_complete(stored(id))
     if payload.decision == 'approved':
         raise HTTPException(409, '적용 기간과 훈련을 지정한 업무 승인 API를 사용하세요.')
+    if payload.revision is None:
+        raise HTTPException(422, '최신 문서의 검토 버전과 확인 항목을 함께 전송하세요.')
     with submissions.connect() as connection:
         connection.execute('BEGIN IMMEDIATE')
         if linked_postponement(connection, id) is not None:
             raise HTTPException(409, '연결된 신청은 업무 반려 API를 사용하세요.')
         return submissions.update_in_transaction(connection, id,
             lambda current: apply_decision(current, payload.decision, payload.note, payload.revision,
-                                           actor=actor_name(actor.username)))
+                                           actor=actor_name(actor.username), checks=payload.review_checks))
 
 
 class ConfirmationRequest(BaseModel):

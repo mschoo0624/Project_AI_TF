@@ -3,6 +3,7 @@ import { errorMessage, jsonBody, ProsecutionHttpError, prosecutionRequest } from
 import { applyManualDefaults, applySources, complaintReason, createBlankDraft, draftSizeError, fieldsEqual, isLinkedField, manualTextDefaults, mergeAutomaticFields, reconcileAuthoritativeFields, sameTraining, suggestRepeat, updateDraftFields } from './draft'
 import type { DraftFields, DraftSources, SavedDocument, Training } from './types'
 import useProsecutionAttachments from './useProsecutionAttachments'
+import { setUnsavedWork } from '../auth/unsavedWork'
 
 function blankManual() {
   const parts = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date())
@@ -36,12 +37,13 @@ export default function useProsecutionDraft(revision: number, active = true) {
   const automaticFields = useRef<DraftFields | null>(null)
   const automaticRecords = useRef<Training[]>([])
   const saveInFlight = useRef(false)
+  const identityRequest = useRef<AbortController | null>(null)
   const sourceKey = JSON.stringify([personId, revision, retryRevision])
   const defaultsKey = JSON.stringify([mode, form.military_number, retryRevision, previewSession, saved?.id])
   const currentSource = sourceResult?.key === sourceKey ? sourceResult : null
   const sources = mode === 'linked' ? currentSource?.data ?? null : null
   const defaultsCurrent = defaultsResult?.key === defaultsKey
-  const needsDefaults = mode === 'manual' && (!saved || form.military_number.trim() !== saved.fields.military_number.trim())
+  const needsDefaults = mode === 'manual' && !saved
   const loading = needsDefaults ? !defaultsCurrent : !saved && mode === 'linked' && Boolean(personId && !currentSource)
   const detailError = needsDefaults ? (defaultsCurrent ? defaultsResult.error : '') : !saved && mode === 'linked' ? currentSource?.error ?? '' : ''
   const generated = mode === 'manual' || Boolean(form.military_number)
@@ -52,7 +54,7 @@ export default function useProsecutionDraft(revision: number, active = true) {
     if (key in manualTextDefaults) return value !== manualTextDefaults[key as keyof typeof manualTextDefaults]
     return Boolean(value.trim())
   })
-  const bodyDirty = saved ? !fieldsEqual(form, saved.fields) : mode === 'linked' ? generated : hasManualContent
+  const bodyDirty = !saved && (mode === 'linked' ? generated : hasManualContent)
   const dirty = bodyDirty || attachments.dirty
   const limitError = draftSizeError(form, draftRecords)
   const canPreview = generated && !saving && !opening && !loading && !detailError && !limitError
@@ -77,6 +79,7 @@ export default function useProsecutionDraft(revision: number, active = true) {
 
   useEffect(() => {
     if (!dirty && !saving) return
+    setUnsavedWork('prosecution', '작성 중인 고발장과 첨부파일')
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     const beforePageChange = (event: Event) => {
       if (saving) { event.preventDefault(); setNotice('저장이 끝난 뒤 페이지를 이동하세요.') }
@@ -85,10 +88,13 @@ export default function useProsecutionDraft(revision: number, active = true) {
     window.addEventListener('beforeunload', warn)
     window.addEventListener('app-before-page-change', beforePageChange)
     return () => {
+      setUnsavedWork('prosecution', null)
       window.removeEventListener('beforeunload', warn)
       window.removeEventListener('app-before-page-change', beforePageChange)
     }
   }, [dirty, saving])
+
+  useEffect(() => () => identityRequest.current?.abort(), [])
 
   useEffect(() => {
     if (!active || !personId || mode !== 'linked' || saved) return
@@ -131,6 +137,7 @@ export default function useProsecutionDraft(revision: number, active = true) {
     setPreviewSession(value => value + 1)
     setSaved(null); setDraftRecords([]); setSelected([]); setSourceResult(null); setDefaultsResult(null)
     setSaveError(''); setNotice(''); setShowTemplate(false)
+    setPrintDocument(null); setSavedListOpen(false)
     clientId.current = ''
     automaticFields.current = null
     automaticRecords.current = []
@@ -141,19 +148,40 @@ export default function useProsecutionDraft(revision: number, active = true) {
   }
 
   const changeField = (key: string, value: string) => {
-    if (saveInFlight.current || opening || isLinkedField(key, mode === 'manual')) return
+    if (saved || saveInFlight.current || opening || isLinkedField(key, mode === 'manual')) return
     setNotice('')
     setForm(current => {
       const next = updateDraftFields(current, {
         [key]: key === 'birth_digits' ? value.replace(/\D/g, '').slice(0, 6) : value,
       }, draftRecords)
-      return key === 'military_number' && mode === 'manual' && saved && value.trim() === saved.fields.military_number.trim()
-        ? { ...next, ...suggestRepeat(next, saved.fields.repeat) } : next
+      return next
     })
   }
   const toggleTraining = (id: number, checked: boolean) => {
+    if (saved || saveInFlight.current || opening) return
     setNotice(''); setSaveError('')
     setSelected(current => checked ? [...current, id] : current.filter(value => value !== id))
+  }
+  const selectManualPerson = async (id: string) => {
+    if (mode !== 'manual' || saved || saveInFlight.current || opening) return
+    if ((form.name || form.military_number) && !window.confirm('입력된 피고발인 인적사항을 선택한 등록 인원으로 바꾸시겠습니까?')) return
+    const controller = new AbortController()
+    identityRequest.current?.abort()
+    identityRequest.current = controller
+    setOpening(true)
+    try {
+      const data = await prosecutionRequest<DraftSources>(`/reservists/${encodeURIComponent(id)}/prosecution-draft`, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      setForm(current => updateDraftFields(current, {
+        name: data.person.name, military_number: data.person.military_number,
+        rank: data.person.rank || '', reserve_unit: data.person.reserve_unit || '', address: data.person.address || '',
+        birth_digits: '', phone: '', home_phone: '', work_phone: '',
+      }))
+      setNotice('등록 인원의 인적사항을 입력했습니다. 훈련 내용과 나머지 항목을 확인하세요.')
+    } finally {
+      if (!controller.signal.aborted) setOpening(false)
+      if (identityRequest.current === controller) identityRequest.current = null
+    }
   }
   const acceptSaved = (document: SavedDocument) => {
     setSaved(document)
@@ -163,18 +191,16 @@ export default function useProsecutionDraft(revision: number, active = true) {
 
   const save = async (printAfter = false) => {
     if (!canSave || saveInFlight.current) return
-    if (saved && !dirty) { if (printAfter) setPrintDocument(saved); return }
+    if (saved && !dirty) { if (printAfter) setPrintDocument(saved); return saved }
     saveInFlight.current = true
     setSaving(true); setSaveError(''); setNotice('')
     let committed = saved
     let bodyCommitted = false
     try {
-      if (!saved || bodyDirty) {
+      if (!saved) {
         if (!clientId.current) clientId.current = crypto.randomUUID()
         try {
-          committed = saved
-            ? await prosecutionRequest<SavedDocument>('/prosecution-documents/' + saved.id, jsonBody('PUT', { fields: form, version: saved.version }))
-            : await prosecutionRequest<SavedDocument>('/prosecution-documents', jsonBody('POST', {
+          committed = await prosecutionRequest<SavedDocument>('/prosecution-documents', jsonBody('POST', {
               id: clientId.current, mode, person_id: mode === 'linked' ? personId : null, fields: form,
               training_record_ids: draftRecords.map(record => record.id), training_snapshot: draftRecords,
             }))
@@ -186,8 +212,8 @@ export default function useProsecutionDraft(revision: number, active = true) {
               const existing = await prosecutionRequest<SavedDocument>('/prosecution-documents/' + clientId.current).catch(() => null)
               if (existing?.version === 1 && existing.mode === mode && existing.person_id === (mode === 'linked' ? personId : null)) {
                 if (sameTraining(draftRecords, existing.training_snapshot)) {
-                  acceptSaved(existing)
-                  setSaveError('이전 저장이 완료된 문서가 확인되었습니다. 현재 수정 내용은 유지했으니 내용을 확인한 뒤 다시 저장하세요.')
+                  clientId.current = crypto.randomUUID()
+                  setSaveError('이전 저장이 완료된 문서가 확인되었습니다. 저장본은 수정할 수 없습니다. 현재 입력과 첨부는 새 고발장으로 유지했으니 확인한 뒤 다시 저장하세요.')
                 } else {
                   clientId.current = crypto.randomUUID()
                   setSaveError('이전 훈련 선택으로 저장된 고발장이 확인되었습니다. 현재 선택은 새 고발장으로 유지했으니 다시 저장하세요.')
@@ -197,8 +223,8 @@ export default function useProsecutionDraft(revision: number, active = true) {
             }
             throw cause
           }
-          const recovered = await prosecutionRequest<SavedDocument>('/prosecution-documents/' + (saved?.id ?? clientId.current)).catch(() => null)
-          if (!recovered || recovered.version !== (saved ? saved.version + 1 : 1) || !sameTraining(draftRecords, recovered.training_snapshot)
+          const recovered = await prosecutionRequest<SavedDocument>('/prosecution-documents/' + clientId.current).catch(() => null)
+          if (!recovered || recovered.version !== 1 || !sameTraining(draftRecords, recovered.training_snapshot)
             || !fieldsEqual(reconcileAuthoritativeFields(form, recovered.fields), recovered.fields)) throw cause
           committed = recovered
         }
@@ -213,6 +239,7 @@ export default function useProsecutionDraft(revision: number, active = true) {
       }
       setNotice('고발장과 첨부파일을 저장했습니다.')
       if (printAfter) setPrintDocument(committed)
+      return committed
     } catch (cause) {
       setSaveError((bodyCommitted ? '본문은 저장되어 있습니다. 남은 변경사항을 확인하고 다시 저장하세요.\n' : '') + errorMessage(cause))
     } finally {
@@ -247,7 +274,7 @@ export default function useProsecutionDraft(revision: number, active = true) {
     mode, personId, sources, selected, form, draftRecords, saved, generated, dirty, attachments,
     saving, opening, loading, detailError, saveError, limitError, notice, canSave, canPreview, previewSession,
     showTemplate, savedListOpen, printDocument,
-    selectPerson, newManual: () => selectPerson(''), changeField, toggleTraining, save, openSaved, printSaved,
+    selectPerson, selectManualPerson, newManual: () => selectPerson(''), cancel: () => selectPerson(''), changeField, toggleTraining, save, openSaved, printSaved,
     reload: () => setRetryRevision(value => value + 1),
     toggleTemplate: () => setShowTemplate(value => !value), showPreview: () => setShowTemplate(false),
     setSavedListOpen, closePrint: () => setPrintDocument(null),

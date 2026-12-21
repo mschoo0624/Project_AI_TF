@@ -145,6 +145,139 @@ test('reopened attachments download stored bytes for the bundle without generati
   harness.dispose()
 })
 
+test('readFile reuses local uploads and generated cards without changing attachment state', async t => {
+  const card = new Blob(['card'], { type: 'application/pdf' })
+  const upload = new File(['image'], '사진.png', { type: 'image/png' })
+  let cardCalls = 0
+  const harness = attachmentHarness({
+    prosecutionPdfRequest: async () => { cardCalls += 1; return card },
+    prosecutionFileRequest: async () => { throw new Error('Local files must not be fetched') },
+  }); t.after(() => harness.dispose())
+  await harness.render().ensureFormationCard('person', '가상인원')
+  harness.render().addFiles([upload])
+  const before = harness.render()
+  const signal = new AbortController().signal
+  assert.equal(await before.readFile(before.items[0].id, signal), card)
+  assert.equal(await before.readFile(before.items[1].id, signal), upload)
+  const after = harness.render()
+  assert.equal(cardCalls, 1)
+  assert.equal(after.items, before.items)
+  assert.equal(after.dirty, before.dirty)
+  assert.equal(after.busy, false)
+  assert.equal(after.error, '')
+  assert.equal(after.downloadingId, '')
+})
+
+test('readFile caches saved original bytes for repeated viewing and bundle reads within one document session', async t => {
+  const blobs = [new Blob(['first original']), new Blob(['reopened original'])]
+  const calls = []
+  const harness = attachmentHarness({
+    prosecutionRequest: async () => [item('stored')],
+    prosecutionFileRequest: async path => { calls.push(path); return blobs[calls.length - 1] },
+  }); t.after(() => harness.dispose())
+  await harness.render().open('document / 1')
+  const before = harness.render()
+  const signal = new AbortController().signal
+  assert.equal(await before.readFile('stored', signal), blobs[0])
+  assert.equal(await before.readFile('stored', signal), blobs[0])
+  assert.equal((await before.blobsForBundle(signal))[0].blob, blobs[0])
+  assert.deepEqual(calls, ['/prosecution-documents/document%20%2F%201/attachments/stored'])
+  assert.equal(harness.render().items, before.items)
+  assert.equal(harness.render().dirty, false)
+  assert.equal(harness.render().ready, true)
+  await harness.render().open('document / 1')
+  assert.equal(await harness.render().readFile('stored', signal), blobs[1])
+  assert.equal(calls.length, 2)
+})
+
+test('readFile aborts the request and rejects late original bytes when viewing ends', async t => {
+  for (const ending of ['close', 'remove', 'reset', 'switch document', 'unmount']) await t.test(ending, async t => {
+    let complete, requestSignal
+    const harness = attachmentHarness({
+      prosecutionRequest: async () => [item('stored')],
+      prosecutionFileRequest: (_path, init) => {
+        requestSignal = init.signal
+        return new Promise(resolve => { complete = resolve })
+      },
+    }); t.after(() => harness.dispose())
+    await harness.render().open('old-document')
+    const external = new AbortController()
+    const pending = harness.render().readFile('stored', external.signal)
+    const rejected = assert.rejects(pending, { name: 'AbortError' })
+    if (ending === 'close') external.abort()
+    else if (ending === 'remove') harness.render().remove('stored')
+    else if (ending === 'reset') harness.render().reset()
+    else if (ending === 'switch document') await harness.render().open('new-document')
+    else harness.dispose()
+    assert.equal(requestSignal.aborted, true)
+    complete(new Blob(['late original']))
+    await rejected
+    assert.equal(harness.render().error, '')
+    if (ending === 'close' || ending === 'switch document') {
+      const fresh = new Blob(['fresh original'])
+      const retry = harness.render().readFile('stored', new AbortController().signal)
+      complete(fresh)
+      assert.equal(await retry, fresh)
+    }
+  })
+})
+
+test('removing one attachment cancels its readers without interrupting another attachment', async t => {
+  const requests = new Map()
+  const harness = attachmentHarness({
+    prosecutionRequest: async () => [item('first'), item('second')],
+    prosecutionFileRequest: (path, init) => new Promise(resolve => { requests.set(path.split('/').at(-1), { ...init, resolve }) }),
+  }); t.after(() => harness.dispose())
+  await harness.render().open('document')
+  const signal = new AbortController().signal
+  const first = harness.render().readFile('first', signal)
+  const second = harness.render().readFile('second', signal)
+  const rejected = assert.rejects(first, { name: 'AbortError' })
+  harness.render().remove('first')
+  assert.equal(requests.get('first').signal.aborted, true)
+  assert.equal(requests.get('second').signal.aborted, false)
+  requests.get('first').resolve(new Blob(['removed']))
+  const kept = new Blob(['kept'])
+  requests.get('second').resolve(kept)
+  await rejected
+  assert.equal(await second, kept)
+})
+
+test('readFile rejects missing files and aborted local reads without changing the draft', async t => {
+  const harness = attachmentHarness({}); t.after(() => harness.dispose())
+  harness.render().addFiles([new File(['local'], '증거.txt')])
+  const state = harness.render()
+  const external = new AbortController()
+  external.abort()
+  await assert.rejects(state.readFile(state.items[0].id, external.signal), { name: 'AbortError' })
+  await assert.rejects(state.readFile('missing', new AbortController().signal), /첨부자료를 찾을 수 없습니다/)
+  const pending = state.readFile(state.items[0].id, new AbortController().signal)
+  state.remove(state.items[0].id)
+  await assert.rejects(pending, { name: 'AbortError' })
+  assert.equal(harness.render().error, '')
+})
+
+test('failed saved-file reads remain retryable and only successful bytes are reused', async t => {
+  let attempts = 0
+  const bytes = new Blob(['retry original'])
+  const harness = attachmentHarness({
+    prosecutionRequest: async () => [item('stored')],
+    prosecutionFileRequest: async () => {
+      if (++attempts === 1) throw new Error('Temporary file failure')
+      return bytes
+    },
+  }); t.after(() => harness.dispose())
+  await harness.render().open('document')
+  const signal = new AbortController().signal
+  await assert.rejects(harness.render().readFile('stored', signal), /Temporary file failure/)
+  assert.equal(harness.render().error, '')
+  assert.equal(harness.render().dirty, false)
+  assert.equal(harness.render().ready, true)
+  assert.equal(await harness.render().readFile('stored', signal), bytes)
+  assert.equal(await harness.render().readFile('stored', signal), bytes)
+  assert.equal(attempts, 2)
+})
+
 test('a saved deletion clears the cached server ID before the card is reattached', async () => {
   const requests = []
   let serverSequence = 0

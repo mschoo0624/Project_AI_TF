@@ -16,7 +16,7 @@ const runtime = smoke ? fs.mkdtempSync(path.join(app.getPath('temp'), 'Onbitnuri
 if (smoke) console.log(`SMOKE_RUNTIME ${runtime}`);
 app.setPath('userData', path.join(runtime, 'browser'));
 const children = [];
-let closing = false, gateway, win, splash, startupComplete = false;
+let closing = false, gateway, win, splash, startupComplete = false, exitConfirmed = false;
 const startupProgress = [];
 function log(message) { fs.appendFileSync(path.join(runtime, 'desktop.log'), `${new Date().toISOString()} ${message}\n`); }
 async function progress(value, label) {
@@ -69,10 +69,21 @@ function shutdown() {
     if (child.pid && child.exitCode === null) spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 15000 });
   }
 }
+function confirmExit(event) {
+  if (smoke || closing || !startupComplete || exitConfirmed) return true;
+  const response = dialog.showMessageBoxSync(win, {
+    type: 'warning', title: '온빛누리 종료', message: '프로그램을 종료하시겠습니까?',
+    detail: '아직 처리하지 않은 보류·연기 검토 내용과 작성 중인 고발장·첨부파일의 저장하지 않은 변경사항이 사라집니다.',
+    buttons: ['돌아가기', '종료'], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  if (response !== 1) { event.preventDefault(); return false; }
+  exitConfirmed = true;
+  return true;
+}
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { const current = startupComplete ? win : splash; current?.show(); current?.focus(); });
-  app.on('before-quit', shutdown);
+  app.on('before-quit', event => { if (confirmExit(event)) shutdown(); });
   app.on('window-all-closed', () => app.quit());
   process.on('exit', shutdown);
   app.whenReady().then(async () => {
@@ -82,6 +93,8 @@ else {
       icon: path.join(bundle, 'app.ico'),
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, partition: 'demo' } });
     win.removeMenu();
+    win.on('close', confirmExit);
+    win.webContents.on('will-prevent-unload', event => { if (exitConfirmed) event.preventDefault(); });
     win.on('page-title-updated', event => event.preventDefault());
     splash = new BrowserWindow({ width: 1600, height: 920, show: false, frame: true, backgroundColor: '#071225',
       icon: path.join(bundle, 'app.ico'), title: '온빛누리 시작',

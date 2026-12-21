@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
-import { API_BASE, CLASSIFIER_BASE, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation, submissionDates,
+import { API_BASE, CLASSIFIER_BASE, allowsOngoingHold, analysisComplete, correctDecision, decide, fieldValue, jsonRequest, loadCatalog, notifyReviewChanged, request, requestConfirmation, submissionDates, validApprovalScope,
   type ApprovalScope, type ExtractedField, type FieldDefinitions, type Proof, type ReviewContext, type Submission } from './classifierApi'
 
 import { applyApprovalContext, editApprovalScope, type ApprovalDraft } from './approvalScope'
 import ProvisionDialog from './ProvisionDialog'
+import { birthReviewMessage } from './birthInformation'
+import { discardReviewDraft, reviewDraftChecks, saveReviewDraft } from './reviewDrafts'
 
 const labels: Record<string, string> = { subject_name: '성명', subject_birth_date: '생년월일', patient_resident_number: '주민등록번호' }
 const DEMO_TRAINING_DATES = '2027년 1월 11일 ~ 1월 13일'
@@ -26,7 +28,8 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   onCorrected?: (saved: Submission) => void; onCancel?: () => void
 }) {
   const correcting = !!onCorrected
-  const [item, setItem] = useState(submission)
+  const withDraft = (value: Submission) => correcting || value.status !== 'pending' ? value : { ...value, review_checks: reviewDraftChecks(value) }
+  const [item, setItem] = useState(() => withDraft(submission))
   const [previousSubmission, setPreviousSubmission] = useState(submission)
   const [definitions, setDefinitions] = useState<FieldDefinitions>({})
   const [comparison, setComparison] = useState<ReviewContext | null>(null)
@@ -43,15 +46,22 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
   const activeDate = hoveredDate ?? focusedDate
   const startDate = approvalScope?.start_date ?? ''
   const endDate = approvalScope?.end_date ?? ''
+  const supportsOngoing = allowsOngoingHold(item.application_type)
+  const ongoing = supportsOngoing && approvalScope?.end_date === null
   const educationId = approvalScope?.education_record_id ?? ''
   const [overlapResult, setOverlapResult] = useState<{ id: string; extraction: Submission['extraction']; overlaps: boolean } | null>(null)
   if (submission !== previousSubmission) {
     setPreviousSubmission(submission)
-    if (!correcting && (submission.review_revision > item.review_revision || submission.analysis_state !== item.analysis_state || submission.status !== item.status || (!item.military_number && submission.military_number))) setItem(submission)
+    if (!correcting && (submission.review_revision > item.review_revision || submission.analysis_state !== item.analysis_state || submission.status !== item.status || (!item.military_number && submission.military_number))) setItem(withDraft(submission))
   }
   const itemId = item.id
   const extraction = item.extraction
   const complete = analysisComplete(item)
+  useEffect(() => {
+    const reset = () => setItem(current => current.status === 'pending' ? { ...current, review_checks: {} } : current)
+    window.addEventListener('review-drafts-reset', reset)
+    return () => window.removeEventListener('review-drafts-reset', reset)
+  }, [])
   const trainingOverlap = complete && overlapResult?.id === itemId && overlapResult.extraction === extraction && overlapResult.overlaps
   useEffect(() => {
     const controller = new AbortController()
@@ -80,19 +90,12 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
     finally { setBusy(false) }
   }
   const check = (id: string, value: boolean) => {
-    if (correcting) {
-      setItem(current => ({ ...current, review_checks: { ...current.review_checks, [id]: value } }))
-      return
-    }
-    return run(async () => {
-    const saved = await request<Submission>(`${CLASSIFIER_BASE}/submissions/${item.id}/review-checks`, jsonRequest('PATCH', {
-      checks: { ...item.review_checks, [id]: value }, revision: item.review_revision,
-    }))
-    setItem({ ...item, ...saved })
-    })
+    const checks = { ...item.review_checks, [id]: value }
+    if (!correcting) saveReviewDraft(item, checks)
+    setItem({ ...item, review_checks: checks })
   }
   const allChecked = item.review_items.length > 0 && item.review_items.every(entry => item.review_checks[entry.id])
-  const validScope = !!startDate && !!endDate && startDate <= endDate
+  const validScope = validApprovalScope(item.application_type, approvalScope)
   const selectedTraining = comparison?.trainings.find(training => training.id === educationId)
   const suggestion = approvalScope?.initialSuggestion
   const highlightDate = (field: DateField | null) => onHighlight(field ? suggestion?.date_evidence?.[field]?.evidence ?? [] : [])
@@ -104,7 +107,8 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
     if (decision === 'approved' && !validScope) { setError('실제 적용 시작일과 종료일을 확인하세요.'); return }
     if (!window.confirm(`${item.applicant_name || '선택한 신청자'}의 신청을 ${decision === 'approved' ? '최종 승인' : '반려'}하시겠습니까?`)) return
     void run(async () => { await decide(item, decision, note, decision === 'approved'
-      ? { start_date: startDate, end_date: endDate, education_record_id: educationId ? Number(educationId) : null } : undefined)
+      ? { start_date: startDate, end_date: ongoing ? null : endDate, education_record_id: educationId ? Number(educationId) : null } : undefined)
+      discardReviewDraft(item.id)
       onDone(decision === 'approved' ? '승인' : '반려', true) })
   }
   const saveCorrection = () => {
@@ -112,7 +116,7 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
     if (!window.confirm(`${item.applicant_name || '선택한 신청자'}의 처리 결과를 ${decision === 'approved' ? '승인으로' : '반려로'} 저장하시겠습니까?\n기존 처리 결과와 수정 내용은 이력에 보존됩니다.`)) return
     void run(async () => {
       const saved = await correctDecision(item, decision, changeReason, note, decision === 'approved'
-        ? { start_date: startDate, end_date: endDate, education_record_id: educationId ? Number(educationId) : null } : undefined)
+        ? { start_date: startDate, end_date: ongoing ? null : endDate, education_record_id: educationId ? Number(educationId) : null } : undefined)
       onHighlight([])
       onCorrected?.(saved)
     })
@@ -136,7 +140,8 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
       const fields = entry.fields.includes('subject_birth_date') ? [...entry.fields, 'patient_resident_number'] : entry.fields
       const proofs = fields.flatMap(key => item.extraction.fields[key]?.evidence ?? [])
       const showsTrainingDates = entry.id === 'dates' || !!entry.context_fields?.length
-      const showsBirthWarning = birthLink?.status === 'review' && !!birthLink.message
+      const birthWarning = fields.includes('subject_birth_date') ? birthReviewMessage(item, birthLink) : null
+      const showsBirthWarning = !!birthWarning
       const nameMismatch = !!entry.person_fields && !!comparison?.person && !!item.extraction.fields.subject_name?.value
         && compact(String(item.extraction.fields.subject_name.value)) !== compact(comparison.person.name)
       const hasError = nameMismatch
@@ -170,12 +175,11 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
           <p onMouseEnter={() => onHighlight([])} onMouseLeave={() => onHighlight(proofs)}>주소: —</p>
           <p onMouseEnter={() => onHighlight([])} onMouseLeave={() => onHighlight(proofs)}>링크: —</p>
         </div>}
-        {showsBirthWarning && <p className="review-evidence-warning" role="alert">{birthLink?.message}</p>}
+        {showsBirthWarning && <p className="review-evidence-warning" role="alert">{birthWarning}</p>}
         {entry.person_fields && <div className="review-db-comparison"><strong>등록 병사 정보</strong>{comparison?.person ? <>
           <p>성명: {comparison.person.name} {item.extraction.fields.subject_name?.value && <span className={nameMismatch ? 'review-mismatch' : 'review-match'}>{compact(String(item.extraction.fields.subject_name.value)) === compact(comparison.person.name) ? '일치' : '불일치'}</span>}</p>
           <p>군번: {comparison.person.military_number}</p><p>군별: {comparison.person.branch}</p>
-          {/* Demo-only display; never supplied to verification or persisted as identity evidence. */}
-          <p>생년월일: {String(birthLink?.values?.subject_birth_date ?? item.extraction.fields.subject_birth_date?.value ?? '—')} <span className="review-match">일치</span></p>
+          <p>문서 생년월일: {String(birthLink?.values?.subject_birth_date ?? item.extraction.fields.subject_birth_date?.value ?? '—')}</p>
         </> : <p>연결된 병사 정보가 없습니다.</p>}</div>}
         {showsTrainingDates ? trainingDates : null}
         {entry.id === 'eligibility' && <p>신청 사유: {item.reason_category}<br />AI 검증: {item.verification?.result_label ?? '미검증'}</p>}
@@ -202,6 +206,8 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
       {selectedTraining && <button type="button" className="review-scope-link" disabled={!selectedTraining.start_date && !selectedTraining.end_date} onClick={() => updateScope({
         start_date: selectedTraining.start_date ?? '', end_date: selectedTraining.end_date ?? '',
       })}>선택한 훈련 일정으로 입력</button>}
+      {supportsOngoing && <label className="review-scope-ongoing"><input type="checkbox" aria-label="재직 중 보류" checked={ongoing}
+        onChange={event => updateScope({ end_date: event.target.checked ? null : '' })} />재직 중 · 보류사유 해소일까지</label>}
       <div>{(['start_date', 'end_date'] as const).map(field => {
         const evidence = suggestion?.date_evidence?.[field]
         const originalValue = evidence?.value ?? suggestion?.[field] ?? ''
@@ -213,16 +219,18 @@ export default function EvidenceReviewPanel({ submission, onHighlight, onDone, o
           onFocus={() => { setFocusedDate(field); if (!hoveredDate) highlightDate(field) }}
           onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setFocusedDate(null); highlightDate(hoveredDate) } }}
           onKeyDown={event => { if (event.key === 'Escape') { setHoveredDate(null); setFocusedDate(null); onHighlight([]) } }}>
-          {dateLabels[field]}<input aria-label={dateLabels[field]} aria-describedby={tooltipId} type="date" required value={currentValue}
+          {dateLabels[field]}<input aria-label={dateLabels[field]} aria-describedby={tooltipId} type="date"
+            disabled={field === 'end_date' && ongoing} required={field !== 'end_date' || !ongoing} value={currentValue}
             max={field === 'start_date' ? endDate || undefined : undefined} min={field === 'end_date' ? startDate || undefined : undefined}
             onChange={event => updateScope({ [field]: event.target.value })} />
           <span id={tooltipId} className="review-date-tooltip" role="tooltip" hidden={activeDate !== field}>
-            <strong>최초 추천 {field === 'start_date' ? '시작일' : '종료일'}: {originalValue || '확인 필요'}</strong>
+            <strong>최초 추천 {field === 'start_date' ? '시작일' : '종료일'}: {originalValue || (field === 'end_date' && suggestion?.ongoing ? '보류사유 해소일까지' : '확인 필요')}</strong>
             <span>{evidence?.basis || suggestion?.basis || '추천 날짜가 없습니다. 적용 날짜를 직접 확인하세요.'}</span>
             {currentValue !== originalValue && <span>현재 입력: {currentValue || '미입력'} · 최초 추천과 다릅니다.</span>}
           </span>
         </label>
       })}</div>
+      {ongoing && <small>퇴직·면직 등으로 해당 신분을 상실한 날까지 적용합니다. 보류사유가 해소되면 처리 결과의 종료일을 수정하고 해소 신고를 확인하세요.</small>}
       {suggestion && <section aria-label="적용 기간 추천 근거">
         <small><strong>{suggestion.status === 'suggested' ? '적용 기간 추천' : suggestion.status === 'partial' ? '일부 날짜 추천' : '기간 확인 필요'}</strong> · {suggestion.basis}</small>
         {suggestion.provision && <small>관련 조항: {suggestion.provision}</small>}
