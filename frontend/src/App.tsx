@@ -8,6 +8,7 @@ import './features/dashboard/dashboard.css'
 import { GRID_WIDTH, HEIGHT_RESIZABLE, LOCKED_WIDGETS, MAX_WIDGET_HEIGHT, MIN_WIDGET_HEIGHT, SHORTCUT_MAX_COLUMNS, SHORTCUT_SIDE_COLUMNS, SIZE_OPTIONS, currentSizeKey, WIDGET_LABELS, WIDGET_ORDER, buildLayout, snapPosition } from './features/dashboard/dashboardLayout'
 import type { SizeKey, WidgetId } from './features/dashboard/dashboardLayout'
 import DailyPanel from './features/dashboard/DailyPanel'
+import { TrainingResultsPanel, TrainingStatusPanel } from './features/dashboard/TrainingPanels'
 import { useDashboardConfig } from './features/dashboard/useDashboardConfig'
 import { useSchedules } from './features/dashboard/useSchedules'
 import { useTodos } from './features/dashboard/useTodos'
@@ -71,7 +72,7 @@ const featurePages = [
 
 type FeaturePageId = typeof featurePages[number]['id']
 type PageId = 'home' | FeaturePageId | 'mypage' | 'onnuri'
-type HomeDestination = PageId | 'resource:hold' | 'resource:prosecution' | 'resource:travel'
+type HomeDestination = PageId | 'resource:hold' | 'resource:prosecution' | 'resource:travel' | 'training:results'
 
 type IconName = 'person' | 'bell' | 'calendar' | 'check' | 'warning' | 'plus' | 'minus' | 'list' | 'settings' | 'edit' | 'arrow' | 'left' | 'right' | 'inbox'| 'more' | 'task' | 'travel' | 'clipboard' | 'users' | 'star' | 'dashboard' | 'shield' | 'training' | 'notebook' | 'chat'
 const pageIcons: Record<FeaturePageId, IconName> = { reserve: 'shield', resource: 'users', training: 'training', worklog: 'notebook' }
@@ -89,7 +90,7 @@ function Icon({ name, size = 19 }: { name: IconName; size?: number }) {
       case 'plus': return <><circle cx="12" cy="12" r="9" /><path d="M12 7v10M7 12h10" /></>
       case 'minus': return <><circle cx="12" cy="12" r="9" /><path d="M7 12h10" /></>
       case 'list': return <><path d="M9 6h12M9 12h12M9 18h12" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></>
-      case 'settings': return <><circle cx="12" cy="12" r="3" /><path d="m10 2 4 0 .5 2.3 2 .8 2-.9 2.8 2.8-.9 2 .8 2 2.3.5v4l-2.3.5-.8 2 .9 2-2.8 2.8-2-.9-2 .8L14 22h-4l-.5-2.3-2-.8-2 .9-2.8-2.8.9-2-.8-2L.5 14v-4l2.3-.5.8-2-.9-2L5.5 2.7l2 .9 2-.8Z" transform="translate(1 0) scale(.92 1)" /></>
+      case 'settings': return <><circle cx="12" cy="12" r="3" /><path d="M10.4 5.2L10.5 2.5L13.5 2.5L13.6 5.2L15.7 6.1L17.6 4.2L19.8 6.4L17.9 8.3L18.8 10.4L21.5 10.5L21.5 13.5L18.8 13.6L17.9 15.7L19.8 17.6L17.6 19.8L15.7 17.9L13.6 18.8L13.5 21.5L10.5 21.5L10.4 18.8L8.3 17.9L6.4 19.8L4.2 17.6L6.1 15.7L5.2 13.6L2.5 13.5L2.5 10.5L5.2 10.4L6.1 8.3L4.2 6.4L6.4 4.2L8.3 6.1Z" /></>
       case 'edit': return <><path d="m4 17 0 3 3-.5L20 6.6l-3.6-3.6L4 17Z" /><path d="m14 5 4 4" /></>
       case 'arrow': return <><path d="M4 12h16m-6-6 6 6-6 6" /></>
       case 'left': return <path d="m15 6-6 6 6 6" />
@@ -364,6 +365,11 @@ function App() {
     if (destination === 'resource:hold' || destination === 'resource:prosecution' || destination === 'resource:travel') {
       if (!setActivePage('resource')) return
       selectResourceTab(destination === 'resource:hold' ? 'hold' : destination === 'resource:prosecution' ? 'prosecution' : 'travel')
+    } else if (destination === 'training:results') {
+      if (!setActivePage('training')) return
+      selectResourceTab('organization')
+      setTrainingScheduleFocus(null)
+      setTrainingLanding('results')
     } else {
       if (!setActivePage(destination)) return
       selectResourceTab('organization')
@@ -666,7 +672,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
     if (!before) return
     // 같은 줄(윗선이 같은) 위젯의 높이와 가까우면 그 높이에 맞춥니다.
     const SNAP = 30
-    const clamp = (value: number) => Math.min(MAX_WIDGET_HEIGHT, Math.max(MIN_WIDGET_HEIGHT, Math.round(value)))
+    const clamp = (value: number) => Math.min(MAX_WIDGET_HEIGHT, Math.max(before.minH ?? MIN_WIDGET_HEIGHT, Math.round(value)))
     const inRow = (item: LayoutItem) => Math.abs(item.y - before.y) <= 8
     const rowMates = layout.filter(item => item.i !== id && inRow(item))
     const target = rowMates.map(item => item.h).sort((x, y) => Math.abs(x - resized.h) - Math.abs(y - resized.h))[0]
@@ -873,6 +879,8 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
 </nav>
     </>,
     composition: <CompositionPanel data={summary?.composition ?? null} error={summaryError} mode={config.sizes.composition as 'all' | 'summary' | 'positions' | undefined} />,
+    trainingStatus: <TrainingStatusPanel data={summary} error={summaryError} onOpen={() => onNavigate('training')} />,
+    trainingResults: <TrainingResultsPanel dataRevision={dataRevision} onOpen={() => onNavigate('training:results')} />,
     briefing: <>
       <section className="home-panel is-notify is-todo" aria-label="오늘 확인할 일">
         <span className="home-panel-chip"><Icon name="bell" size={14} />오늘 확인할 일{briefingLoaded && !(briefingError && briefingItems.length === 0) ? ` ${taskCount(briefingItems)}건` : ''}</span>
