@@ -4,7 +4,7 @@ import './personQuickSearch.css'
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
 const RECENT_KEY = 'project-ai-tf.recent-people'
 const RECENT_LIMIT = 8
-const SHOWN_LIMIT = 6
+const SHOWN_LIMIT = 30
 
 type Person = { military_number: string; name: string; branch: string; rank: string | null; specialty: string | null; service_year: number | null }
 type TrainingProgress = { service_year: number; training_plan: { name: string; hours: number }[]; required_hours: number; completed_hours: number; remaining_hours: number; training_status: string; prosecution_risk: boolean }
@@ -100,7 +100,7 @@ export default function PersonQuickSearch() {
       </div>
       {recent.length === 0
         ? <p className="qs-empty">최근 조회한 대상자가 없습니다.<br />군번이나 이름으로 검색해 보세요.</p>
-        : <ul className="qs-list">{recent.slice(0, 5).map(row)}</ul>}
+        : <ul className="qs-list">{recent.map(row)}</ul>}
     </>
   }
 

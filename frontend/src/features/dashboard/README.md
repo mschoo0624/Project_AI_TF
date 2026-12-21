@@ -10,6 +10,8 @@
 | 전입자 | 전입 승인일 또는 명부에서 ‘예비군 전입’으로 직접 등록한 업무의 발생일 |
 | 전출자 | 업무일지에 전출 확정으로 기록된 인원. 현재 별도의 전출 처리 화면은 없으며 인원 삭제는 제외 |
 
+훈련 위젯은 `TrainingPanels.tsx`에 있습니다. **훈련 이수 현황**은 `/dashboard/summary`의 현재 연차 대상·완료·미응소 인원을, **훈련 결과 처리**는 `/reservists/training-results/worklists`의 항목별 건수를 보여줍니다. 0건인 항목은 숨기고, 누르면 훈련결과 화면을 엽니다.
+
 이 폴더의 역할은 다음과 같습니다.
 
 - `dashboardLayout.ts`, `useDashboardConfig.ts`: 위젯 배치·크기·표시 설정
