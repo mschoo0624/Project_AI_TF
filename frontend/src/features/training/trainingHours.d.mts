@@ -21,3 +21,4 @@ export function bulkHourExclusionReason(
   eventHours: number,
   remainingHours: number | null,
 ): 'unknown_remaining' | 'event_capacity' | 'annual_allowance' | null
+export const TRAINING_RESULT_STATES: readonly string[]

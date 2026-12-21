@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import json
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
@@ -19,6 +20,9 @@ from user.app.models.annual_status import AnnualStatus
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
 from user.app.models.squad import DEFAULT_SQUAD_CAPACITY, Squad
+
+if TYPE_CHECKING:
+    from user.app.services.ranking_rules import RankingRules
 
 SQUAD_CATEGORIES = ("5~6년차", "7~8년차", "동원지정", "동원미지정")
 CATEGORY_ORDER = {category: index for index, category in enumerate(SQUAD_CATEGORIES)}
@@ -34,7 +38,6 @@ CADRE_MOBILIZATION_YEARS = range(1, 7)
 CADRE_CATEGORIES = {"부사관", "장교"}
 
 PRIORITY_CRITERIA = ("보병", "운전병", "기타")
-DEFAULT_CADRE_PRIORITY: tuple[str, ...] = PRIORITY_CRITERIA
 LICENSE_CLASSES = ("대형", "중형", "소형")
 LICENSE_ORDER = {value: index for index, value in enumerate(LICENSE_CLASSES)}
 INFANTRY_POSITION = "보병"
@@ -420,23 +423,13 @@ def validate_cadre_priority(value: Iterable[str]) -> tuple[str, ...]:
 
 
 def saved_cadre_priority(node: OrganizationNode | None) -> tuple[str, ...] | None:
+    """Legacy saved 부사관·장교 order; only read to derive the default ranking rules."""
     if node is None or not node.cadre_priority:
         return None
     try:
         return validate_cadre_priority(json.loads(node.cadre_priority))
     except (ValueError, TypeError):
         return None
-
-
-def resolve_cadre_priority(
-    requested: Iterable[str] | None, saved: tuple[str, ...] | None,
-) -> tuple[tuple[str, ...], str]:
-    """Return (order, source): request (validated, raises), saved 동대 default, or built-in."""
-    if requested is not None:
-        return validate_cadre_priority(requested), "request"
-    if saved is not None:
-        return saved, "saved"
-    return DEFAULT_CADRE_PRIORITY, "default"
 
 
 @dataclass(frozen=True)
@@ -447,54 +440,58 @@ class RankedCandidate:
     tier: str
     reason: str
     key: tuple
+    label: str = ""
 
     def as_dict(self) -> dict[str, object]:
-        return {"priority": self.priority, "priority_label": f"{self.priority}순위",
+        return {"priority": self.priority, "priority_label": self.label or f"{self.priority}순위",
                 "criterion": self.criterion, "tier": self.tier, "reason": self.reason}
 
 
-def _criterion_for(person: Person, cadre: bool) -> str:
-    position = (person.position or "").strip()
-    if position == INFANTRY_POSITION and (cadre or person.rank == "병장"):
-        return "보병"
-    if position == DRIVER_POSITION:
-        return "운전병"
-    return "기타"
+def rank_candidate(person: Person, rules: RankingRules | None = None) -> RankedCandidate:
+    """The one 1·2·3순위·기타 rule for every list, driven by the 동대's ranking rules.
 
-
-def rank_candidate(person: Person, cadre_priority: tuple[str, ...] = DEFAULT_CADRE_PRIORITY) -> RankedCandidate:
-    """Shared 1/2/3순위 rule. 병 order is fixed; 부사관·장교 follow the chosen criteria order."""
+    Key: tier, 소총수 last, item order in the tier, the item's sub-order, then 연차 and 군번.
+    """
     from user.app.services.assignment import (
         classify_person_specialty, is_priority_medic_origin, personnel_category, specialty_priority,
     )
+    from user.app.services.ranking_rules import DEFAULT_RULES, TIER_LABELS, match_rule, rule_group_for
 
-    cadre = personnel_category(person.rank) in CADRE_CATEGORIES
-    criterion = _criterion_for(person, cadre)
-    order = cadre_priority if cadre else PRIORITY_CRITERIA
-    priority = order.index(criterion) + 1
+    rules = rules or DEFAULT_RULES
+    match = match_rule(rules, person, rule_group_for(personnel_category(person.rank)))
+    priority = match.tier + 1
+    label = TIER_LABELS[match.tier]
     position = person.position or ""
     tier = classify_person_specialty(person, position)
     year = person.service_year if person.service_year is not None else 0
     license_class = (person.driver_license_class or "").strip()
-    if criterion == "보병":
-        within: tuple = (-year,)
-        detail = f"보병{' 병장' if person.rank == '병장' else ''} · {year}년차"
-    elif criterion == "운전병":
-        within = (LICENSE_ORDER.get(license_class, len(LICENSE_ORDER)),)
-        detail = f"운전병 {license_class or '면허 미등록'}"
+    sub_order = match.item.sub_order if match.item else "fit"
+    if sub_order in {"year_desc", "year_asc"}:
+        within: tuple = (-year if sub_order == "year_desc" else year,)
+        detail = f"{match.label} · {year}년차"
+    elif sub_order in {"license_desc", "license_asc"}:
+        rank = LICENSE_ORDER.get(license_class)
+        if rank is not None and sub_order == "license_asc":
+            rank = len(LICENSE_ORDER) - 1 - rank
+        within = (len(LICENSE_ORDER) if rank is None else rank,)
+        detail = f"{match.label} {license_class or '면허 미등록'}"
     else:
         medic_first = 0 if position == "의무병" and is_priority_medic_origin(person) else 1
-        within = (1 if position == RIFLEMAN_POSITION else 0, medic_first, specialty_priority(tier))
-        detail = f"{position or '직책 미등록'} · {tier} 주특기"
+        within = (medic_first, specialty_priority(tier))
+        prefix = f"{match.label} · " if match.item else ""
+        detail = f"{prefix}{position or '직책 미등록'} · {tier} 주특기"
     within = (*within, 0, 0, 0)[:3]
-    key = (priority, *within, -year, person.military_number)
-    return RankedCandidate(person, priority, criterion, tier, f"{priority}순위 · {detail}", key)
+    rifleman_last = 1 if position == RIFLEMAN_POSITION else 0
+    key = (priority, rifleman_last, match.index, *within, -year, person.military_number)
+    return RankedCandidate(person, priority, match.label, tier, f"{label} · {detail}", key, label)
 
 
 def rank_people(
-    people: Iterable[Person], cadre_priority: tuple[str, ...] = DEFAULT_CADRE_PRIORITY,
+    people: Iterable[Person], rules: RankingRules | Callable[[Person], RankingRules] | None = None,
 ) -> list[RankedCandidate]:
-    return sorted((rank_candidate(person, cadre_priority) for person in people), key=lambda item: item.key)
+    """Sort with one rule set, or with a per-person resolver (each person's own 동대 rules)."""
+    resolve = rules if callable(rules) else (lambda _person: rules)
+    return sorted((rank_candidate(person, resolve(person)) for person in people), key=lambda item: item.key)
 
 def designation_value(stored: str | None, current: str | None) -> str | None:
     """The raw designation the training rules read: current-year value first, then stored."""

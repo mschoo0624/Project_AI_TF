@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
@@ -14,6 +14,7 @@ from user.app.models.audit_log import AuditLog
 from user.app.models.training_schedule import TrainingSchedule
 from user.app.models.user import User
 from user.app.schemas.training_results import (
+    PersonResultCorrection,
     TrainingResultBatchConfirm,
     TrainingRosterAssignment,
     TrainingScheduleCreate,
@@ -22,10 +23,13 @@ from user.app.schemas.training_results import (
     TrainingScheduleUpdate,
     TrainingScheduleVersion,
 )
-from user.app.services.auth import get_current_user, require_approver, require_scheduler, require_viewer
+from user.app.services.auth import get_current_user, require_approver, require_authenticated_scheduler, require_scheduler, require_viewer
+from user.app.services.person_training_results import preview_person_result, save_person_result
 from user.app.services.training_results import (
+    RESULT_CSV_MAX_BYTES,
     ResultBatchValidationError,
     assign_schedule_roster,
+    assignment_selection_data,
     cancel_schedule,
     complete_schedule,
     confirm_result_batch,
@@ -34,7 +38,9 @@ from user.app.services.training_results import (
     export_results_csv,
     enable_demo_early_save,
     person_result_history,
+    preview_results_import,
     result_worklists,
+    results_template_csv,
     schedule_assignment_targets,
     schedule_eligible_people,
     schedule_roster,
@@ -218,6 +224,7 @@ def get_training_assignment_candidates(
 ) -> dict[str, object]:
     targets = schedule_assignment_targets(db, schedule_id, actor.role)
     return {
+        **assignment_selection_data(db, schedule_id, targets),
         "military_numbers": [
             target["military_number"]
             for target in targets if target["assignment_error"] is None
@@ -239,7 +246,7 @@ def get_training_eligible_people(
 def bulk_confirm_training_results(
     payload: TrainingResultBatchConfirm,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_scheduler),
+    actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
     try:
         if db.get_bind().dialect.name == "sqlite":
@@ -256,6 +263,81 @@ def bulk_confirm_training_results(
     except Exception:
         db.rollback()
         raise
+
+
+@router.post("/training-results/people/{military_number}/preview")
+def preview_person_training_result(
+    military_number: str,
+    payload: PersonResultCorrection,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        if not db.connection().connection.driver_connection.in_transaction:
+            db.execute(text("BEGIN"))
+        return preview_person_result(db, military_number, payload, actor)
+    except ResultBatchValidationError as error:
+        raise HTTPException(error.status_code, {"message": str(error), "errors": error.errors}) from error
+    finally:
+        db.rollback()
+
+
+@router.post("/training-results/people/{military_number}/confirm")
+def confirm_person_training_result(
+    military_number: str,
+    payload: PersonResultCorrection,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        db.execute(text("BEGIN IMMEDIATE"))
+        result = save_person_result(db, military_number, payload, actor)
+        db.commit()
+        return result
+    except ResultBatchValidationError as error:
+        db.rollback()
+        raise HTTPException(error.status_code, {"message": str(error), "errors": error.errors}) from error
+    except Exception:
+        db.rollback()
+        raise
+
+
+@router.get("/training-schedules/{schedule_id}/results-template.csv")
+def download_training_results_template(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> Response:
+    content = results_template_csv(db, schedule_id)
+    db.add(AuditLog(
+        user_id=actor.id,
+        action="training_results.template_export",
+        table_name="training_results_export",
+        entity_key=str(schedule_id),
+        actor_label=actor.username,
+        after_data=json.dumps({"schedule_id": schedule_id}, sort_keys=True),
+    ))
+    db.commit()
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="training-results-template-{schedule_id}.csv"'},
+    )
+
+
+@router.post("/training-schedules/{schedule_id}/results-import/preview")
+def preview_training_results_import(
+    schedule_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    content = file.file.read(RESULT_CSV_MAX_BYTES + 1)
+    try:
+        return preview_results_import(db, schedule_id, content, actor)
+    finally:
+        # The preview is a draft only; never keep anything it touched.
+        db.rollback()
 
 
 @router.get("/training-results/worklists")

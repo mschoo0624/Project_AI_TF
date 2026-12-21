@@ -2,7 +2,7 @@ import type { WorkLogDetail, WorkLogDigital, WorkLogSectionKey } from './api'
 
 export type WorkLogEditor = { detail: WorkLogDetail; digital: WorkLogDigital; notes: string; remote: WorkLogDetail | null }
 
-export const digitalEqual = (left: WorkLogDigital, right: WorkLogDigital) => JSON.stringify(left) === JSON.stringify(right)
+export const digitalEqual = (left: WorkLogDigital, right: WorkLogDigital) => left === right || JSON.stringify(left) === JSON.stringify(right)
 export const editorDirty = (editor: WorkLogEditor | null) => Boolean(editor && (editor.notes !== editor.detail.notes || !digitalEqual(editor.digital, editor.detail.digital)))
 export const editorFrom = (detail: WorkLogDetail): WorkLogEditor => ({ detail, digital: detail.digital, notes: detail.notes, remote: null })
 export const sameVersion = (left: WorkLogDetail, right: WorkLogDetail) => left.date === right.date && left.version === right.version

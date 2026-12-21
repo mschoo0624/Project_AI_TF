@@ -13,7 +13,7 @@ const toKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padSta
 const fromKey = (key: string) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d) }
 const dayLabel = (key: string) => { const d = fromKey(key); return `${d.getMonth() + 1}월 ${d.getDate()}일 (${weekdayLabels[d.getDay()]})` }
 
-// 마이페이지의 달력 + 할 일. 일정은 홈과 같은 저장소(useSchedules)를 씁니다.
+// 마이페이지의 달력 + 할 일. 일정은 홈 화면과 같은 저장소(useSchedules)를 씁니다.
 export default function MyPlanner({ userKey }: { userKey: string }) {
   const [schedules, setSchedules] = useSchedules(userKey)
   const [todos, setTodos] = useTodos(userKey)
@@ -88,7 +88,7 @@ export default function MyPlanner({ userKey }: { userKey: string }) {
     <section className="mp-card" aria-labelledby="mp-calendar-title">
       <div className="mp-card-head">
         <h2 id="mp-calendar-title">내 달력</h2>
-        <span>홈의 달력·주요 일정과 연동됩니다.</span>
+        <span>홈 화면의 달력·주요 일정과 연동됩니다.</span>
       </div>
       <div className="mp-cal-nav">
         <button type="button" aria-label="이전 달" onClick={() => setCursor(new Date(year, month - 1, 1))}>‹</button>

@@ -289,7 +289,9 @@ def list_assignment_candidates(
 ) -> dict[str, dict[str, list[dict[str, object]]]]:
 	
 	people = db.scalars(select(Person).order_by(Person.military_number)).all()
-	groups = grouped_candidates(people, position, branch)
+	from user.app.services.ranking_rules import rules_by_unit
+
+	groups = grouped_candidates(people, position, branch, rules_by_unit(db))
 	return {
 		branch_name: {
 			personnel_category: [
@@ -478,24 +480,18 @@ def list_persons_with_training_summary(
 		assigned=assigned,
 	))
 	hours_by_person = _current_roster_hours(db, people)
-	statuses_by_person = operational_statuses(db, people)
+	inputs = load_training_inputs(db, people)
+	statuses_by_person = operational_statuses(db, people, inputs=inputs)
 	from user.app.services.formation_rules import formation_columns
 	columns_by_person = formation_columns(db, people)
-	latest_records: dict[tuple[str, int], Education] = {}
-	person_ids = [person.military_number for person in people]
-	if person_ids:
-		for record in db.scalars(
-			select(Education)
-			.where(Education.person_id.in_(person_ids))
-			.order_by(Education.id)
-		).all():
-			latest_records[(record.person_id, record.education_year)] = record
 
 	result: list[PersonRosterRead] = []
 	for person in people:
 		summary = hours_by_person.get(person.military_number)
 		if summary is not None:
-			record = latest_records.get((person.military_number, person.service_year or 0))
+			# Training inputs are ordered by year and round. The roster shows the last inserted row.
+			record = max(inputs[person.military_number].records_by_year.get(person.service_year or 0, ()),
+			             key=lambda row: row.id, default=None)
 			attendance = record.attendance_status if record is not None else None
 			training_status = str(summary["training_status"])
 			if training_status != "NEEDS_REVIEW" and attendance == "조기퇴소":

@@ -31,7 +31,7 @@ export type Submission = {
   id: string; filename: string; saved_path: string; military_number: string; applicant_name: string;
   application_type: string; reason_category: string; extraction: Extraction; verification: Verification | null;
   context: Record<string, Fact>; status: 'pending' | 'approved' | 'declined' | 'revoked'; note: string | null;
-  confirmation_requested: boolean; created_at: string; decided_at: string | null; projectPostponementId?: number
+  confirmation_requested: boolean; received_on?: string | null; created_at: string; decided_at: string | null; projectPostponementId?: number
   analysis_state?: 'queued' | 'analyzing' | 'completed' | 'failed' | 'cancelled'; analysis_error?: string | null;
   analysis_completed_at?: string | null
   review_items: ReviewItem[]; review_checks: Record<string, boolean>; review_revision: number
@@ -88,6 +88,30 @@ export function formatApprovalTime(value?: string | null): string {
   if (Number.isNaN(date.getTime())) return '기록 없음'
   return approvalTimeFormatter.format(date)
 }
+export function koreaDate(now = new Date()): string {
+  return approvalTimeFormatter.format(now).slice(0, 10)
+}
+type SubmissionDates = Pick<Submission, 'received_on' | 'created_at'>
+export function receivedOn(item: SubmissionDates): string {
+  if (item.received_on) return item.received_on
+  const uploaded = formatApprovalTime(item.created_at)
+  return uploaded === '기록 없음' ? '' : uploaded.slice(0, 10)
+}
+export function submissionDates(item: SubmissionDates): string {
+  return `신청 접수일 ${receivedOn(item) || '기록 없음'} · 업로드 일시 ${formatApprovalTime(item.created_at)} (한국시간)`
+}
+export async function uploadSubmission(file: File, applicationType: string, receipt: string, person: MatchedPerson | null) {
+  if (!receipt || receipt > koreaDate()) throw new Error('신청 접수일은 오늘 또는 이전 날짜로 입력하세요.')
+  const form = new FormData()
+  form.append('file', file)
+  form.append('application_type', applicationType)
+  form.append('received_on', receipt)
+  if (person) {
+    form.append('military_number', person.military_number)
+    form.append('applicant_name', person.name)
+  }
+  return request<Submission>(`${CLASSIFIER_BASE}/submissions`, { method: 'POST', body: form })
+}
 export function fieldValue(submission: Submission, key: string): string {
   const value = submission.extraction.fields[key]?.value
   if (Array.isArray(value)) return value.length ? value.join(', ') : '—'
@@ -130,6 +154,11 @@ export async function linkSubmission(item: Submission): Promise<number> {
   notifyReviewChanged()
   return linked.id
 }
+export async function requestConfirmation(id: string, note: string) {
+  await request(`${CLASSIFIER_BASE}/submissions/${encodeURIComponent(id)}/request-confirmation`, jsonRequest('POST', { note }))
+  notifyReviewChanged()
+}
+
 export async function decide(item: Submission, decision: 'approved' | 'declined', note?: string, scope?: ApprovalScope) {
   if (decision === 'approved') {
     if (!item.military_number) throw new Error('먼저 대상자를 연결하세요.')

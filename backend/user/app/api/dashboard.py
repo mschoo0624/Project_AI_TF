@@ -39,8 +39,8 @@ def dashboard_summary(db: Session = Depends(get_db)) -> dict[str, object]:
 		db.execute(
 			select(Squad.name, func.count(Person.military_number))
 			.outerjoin(Person, Person.squad_id == Squad.id)
-			.group_by(Squad.id, Squad.name)
-			.order_by(Squad.id)
+			.group_by(Squad.name)
+			.order_by(func.min(Squad.id))
 		).all()
 	)
 

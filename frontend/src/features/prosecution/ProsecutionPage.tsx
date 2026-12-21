@@ -9,8 +9,8 @@ import './prosecution.css'
 
 export default function ProsecutionPage({ revision, active = true }: { revision: number; active?: boolean }) {
   const [tab, setTab] = useState<'targets' | 'draft'>('targets')
-  const targetsQuery = useProsecutionQuery<ProsecutionTarget[]>('/reservists/prosecution-targets', revision)
-  const draft = useProsecutionDraft(revision)
+  const targetsQuery = useProsecutionQuery<ProsecutionTarget[]>('/reservists/prosecution-targets', revision, active)
+  const draft = useProsecutionDraft(revision, active)
   const openDraft = (personId: string) => {
     if (draft.selectPerson(personId)) setTab('draft')
   }
@@ -19,7 +19,7 @@ export default function ProsecutionPage({ revision, active = true }: { revision:
     <WorkspaceTabs<'targets' | 'draft'> label="고발 검토 대상 메뉴" value={tab} onChange={setTab}
       items={[{ id: 'targets', label: '고발 검토 대상 목록' }, { id: 'draft', label: '고발장 작성' }]} />
     <div className="review-main-content rm-prosecution-content review-roster-content" hidden={tab !== 'targets'}>
-      <ProsecutionRoster revision={revision} targetsQuery={targetsQuery} onWrite={openDraft} writingDisabled={draft.saving} />
+      <ProsecutionRoster revision={revision} active={active} targetsQuery={targetsQuery} onWrite={openDraft} writingDisabled={draft.saving} />
     </div>
     <div className="review-main-content rm-prosecution-content" hidden={tab !== 'draft'}>
       <ProsecutionDraft draft={draft} active={active && tab === 'draft'} onShowTargets={() => setTab('targets')} />

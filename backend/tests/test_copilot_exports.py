@@ -42,7 +42,8 @@ def ask(db: Session, message: str, context: ChatContext | None = None):
 
 
 def read_csv(response) -> list[list[str]]:
-	filename, content = exports.fetch(response.download.url.rsplit("/", 1)[1])
+	filename, content, rows = exports.lookup(response.download.url.rsplit("/", 1)[1])
+	assert filename == response.download.filename and rows == response.download.rows
 	assert content.startswith(b"\xef\xbb\xbf")  # Excel이 한글을 깨뜨리지 않게 BOM이 있다.
 	return list(csv.reader(io.StringIO(content.decode("utf-8-sig"))))
 
@@ -119,7 +120,17 @@ def test_previous_shortfall_list_keeps_training_columns() -> None:
 	seed(db)
 	direct = read_csv(ask(db, "교육 미달자 엑셀로 줘"))
 	again = read_csv(ask(db, "이 명단 엑셀로 줘", ChatContext(label="교육 미달자", ids=[row[0] for row in direct[1:]])))
-	assert "남은 시간" in direct[0] and again[0] == direct[0]
+	assert "남은 시간" in direct[0] and again == direct
+
+
+def test_previous_list_intersects_training_filters_without_adding_other_members() -> None:
+	db = make_session()
+	seed(db)
+	direct = read_csv(ask(db, "교육 미달자 엑셀로 줘"))
+	again = read_csv(exports.export_list(db, ExportArgs(
+		military_numbers=["26-1", "26-2"], branch="육군", training="shortfall")))
+	assert [row[0] for row in again[1:]] == ["26-1"]
+	assert again == [direct[0], direct[1]]
 
 
 def test_llm_cannot_export_everyone_after_rules_dropped_a_condition(monkeypatch) -> None:
@@ -166,12 +177,16 @@ def test_export_does_not_change_data() -> None:
 	assert (db.scalar(select(func.count()).select_from(Postponement)), db.scalar(select(func.count()).select_from(Person))) == before
 
 
-def test_downloads_expire_and_are_limited() -> None:
-	assert exports.fetch("unknown-token") is None
+def test_downloads_expire_and_are_limited(monkeypatch) -> None:
+	assert exports.lookup("unknown-token") is None
 	first = exports.store("a.csv", ["x"], [["1"]])
+	assert exports.lookup(first.url.rsplit("/", 1)[1]) is not None
 	for number in range(exports.MAX_FILES):
 		exports.store(f"{number}.csv", ["x"], [["1"]])
-	assert exports.fetch(first.url.rsplit("/", 1)[1]) is None  # 가장 오래된 파일부터 지워진다.
+	assert exports.lookup(first.url.rsplit("/", 1)[1]) is None  # 가장 오래된 파일부터 지워진다.
+	monkeypatch.setattr(exports, "TTL_SECONDS", 0)
+	first = exports.store("expired.csv", ["x"], [["1"]])
+	assert exports.lookup(first.url.rsplit("/", 1)[1]) is None
 	assert "filename*=UTF-8''" in exports.content_disposition("서류 미비_20261124.csv")
 
 

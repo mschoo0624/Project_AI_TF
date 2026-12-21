@@ -6,10 +6,12 @@ import { FILL_LEGEND, fillStateDisplay, indexOrganization, type OrganizationNode
 import {
   SQUAD_CATEGORY_OPTIONS, confirmManualAssignments, errorText, fetchFormationOverview,
   fetchSquadCandidates, isAbort, previewFormation, reviewWarningPeople, updateSquadCategory,
-  type ConfirmResult, type FormationPlan, type OverviewPerson, type SquadCandidates,
+  type ConfirmResult, type FormationPlan, type OverviewPerson, type RankingRulesDiff, type SquadCandidates,
 } from './formation/formationApi'
 import { exclusionChips, planSummary } from './formation/planEdit'
+import { rulesLabel } from './formation/rankingRules'
 import FormationPlanPanel from './formation/FormationPlanPanel'
+import RankingRulesPanel from './formation/RankingRulesPanel'
 import ReviewWarningDialog from './ReviewWarningDialog'
 import { reviewWarningNames } from './formationReview'
 
@@ -82,7 +84,9 @@ export default function OrganizationPage({
   revision,
   onDataChanged,
   onOpenTrainingEvent,
+  active = true,
 }: {
+  active?: boolean
   revision: number
   onDataChanged: () => void
   onOpenTrainingEvent?: (scheduleId: number) => void
@@ -108,6 +112,7 @@ export default function OrganizationPage({
   }, [rolloverOpen])
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/organization/year-rollover/preview`, { signal: controller.signal })
       .then(async response => {
@@ -121,7 +126,7 @@ export default function OrganizationPage({
       } })
       .finally(() => { if (!controller.signal.aborted) setRolloverLoadedKey(rolloverKey) })
     return () => controller.abort()
-  }, [rolloverKey])
+  }, [active, rolloverKey])
 
   const applyRollover = async () => {
     if (!rollover || rolloverWorking) return
@@ -140,6 +145,7 @@ export default function OrganizationPage({
   }
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/squads`, { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error(await responseError(response, '분대 목록을 불러오지 못했습니다.'))
@@ -154,7 +160,7 @@ export default function OrganizationPage({
       }
     }).finally(() => { if (!controller.signal.aborted) setRosterLoading(false) })
     return () => controller.abort()
-  }, [revision, retryCount])
+  }, [active, revision, retryCount])
 
   const retry = () => {
     setRosterLoading(true)
@@ -167,7 +173,7 @@ export default function OrganizationPage({
     onDataChanged()
   }
   return <>
-    <OrganizationView squads={squads} refreshKey={`${revision}:${retryCount}`}
+    <OrganizationView active={active} squads={squads} refreshKey={`${revision}:${retryCount}`}
       onRefresh={refresh} onRetry={retry} rosterError={rosterError} rosterLoading={rosterLoading}
       onOpenPerson={setDetailPersonId} onOpenRollover={() => setRolloverOpen(true)}
       rolloverCount={rollover ? new Set([...rollover.changes, ...rollover.releases].map(person => person.military_number)).size : null} />
@@ -208,13 +214,14 @@ export default function OrganizationPage({
         {FILL_LEGEND.map(item => <span key={item.tone} className={`is-${item.tone}`}>{item.icon} {item.label}</span>)}
       </div>
     </dialog>
-    {detailPersonId !== null && <ResourceRosterPage key={detailPersonId}
+    {detailPersonId !== null && <ResourceRosterPage key={detailPersonId} active={active}
       revision={revision} onDataChanged={onDataChanged} onOpenTrainingEvent={onOpenTrainingEvent}
       detailPersonId={detailPersonId} onCloseDetail={() => setDetailPersonId(null)} />}
   </>
 }
 
-function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError, rosterLoading, onOpenPerson, onOpenRollover, rolloverCount }: {
+function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError, rosterLoading, onOpenPerson, onOpenRollover, rolloverCount, active }: {
+  active: boolean
   squads: Squad[]; refreshKey: string; onRefresh: () => void; onRetry: () => void;
   rosterError: string; rosterLoading: boolean;
   onOpenPerson: (id: string) => void;
@@ -235,6 +242,11 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
     error: string
   }>({ key: '', data: null, loading: false, error: '' })
   const [candidateRefresh, setCandidateRefresh] = useState(0)
+  const [rulesOpen, setRulesOpen] = useState(false)
+  const [rulesVersion, setRulesVersion] = useState<number | null>(null)
+  const [rulesNotice, setRulesNotice] = useState<{
+    action: 'save' | 'reset'; changed: number; tierChanged: number; pool: number; previewRefreshed: boolean
+  } | null>(null)
   const [treeQuery, setTreeQuery] = useState('')
   const [activePool, setActivePool] = useState<'new' | 'vacancies' | 'eligible' | 'excluded' | null>(null)
   const [showTree, setShowTree] = useState(true)
@@ -299,6 +311,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
   }
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/organization`, { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error(await responseError(response, '편제 정보를 불러오지 못했습니다.'))
@@ -314,10 +327,10 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
       if (!controller.signal.aborted) setError(e instanceof Error ? e.message : '편제 정보를 불러오지 못했습니다.')
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [refreshKey])
+  }, [active, refreshKey])
 
   useEffect(() => {
-    if (selectedId === null) return
+    if (!active || selectedId === null) return
     const controller = new AbortController()
     fetchFormationOverview(selectedId, controller.signal)
       .then(data => {
@@ -331,18 +344,18 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         }
       }).finally(() => { if (!controller.signal.aborted) setOverviewLoading(false) })
     return () => controller.abort()
-  }, [selectedId, refreshKey])
+  }, [active, selectedId, refreshKey])
 
   const tree = useMemo(() => indexOrganization(nodes), [nodes])
   const { childrenOf } = tree
   const selected = selectedId === null ? null : tree.byId.get(selectedId) ?? null
   const candidateSquadId = selected?.kind === 'squad' ? selected.squad_id : null
   const candidateRequestKey = candidateSquadId !== null && activePool === 'eligible'
-    ? `${candidateSquadId}:${refreshKey}:${candidateRefresh}` : null
+    ? `${candidateSquadId}:${refreshKey}:${candidateRefresh}:rules-${rulesVersion}` : null
   useEffect(() => {
-    if (!candidateRequestKey || candidateSquadId === null) return
+    if (!active || !candidateRequestKey || candidateSquadId === null) return
     const controller = new AbortController()
-    fetchSquadCandidates(candidateSquadId, null, controller.signal)
+    fetchSquadCandidates(candidateSquadId, controller.signal)
       .then(data => {
         if (!controller.signal.aborted) setCandidateState({
           key: candidateRequestKey, data, loading: false, error: '',
@@ -356,7 +369,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         }
       })
     return () => controller.abort()
-  }, [candidateRequestKey, candidateSquadId])
+  }, [active, candidateRequestKey, candidateSquadId])
   const currentCandidateState = candidateRequestKey && candidateState.key === candidateRequestKey
     ? candidateState : {
       key: candidateRequestKey ?? '', data: null,
@@ -530,15 +543,26 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ parent_id: parentId }) }, '편제 이동 실패')
     setExpanded(current => new Set([...current, parentId]))
   }
-  const runPreview = async (cadrePriority: readonly string[] | null) => {
+  const runPreview = async () => {
     if (!selected || planLoading || !canAutoFill) return
     setPlanLoading(true); setPlanError(''); setConfirmResult(null)
     try {
-      const data = await previewFormation(selected.id, cadrePriority)
+      const data = await previewFormation(selected.id)
       setPlan(data)
     } catch (cause) {
       if (!isAbort(cause)) setPlanError(errorText(cause, '자동편성 미리보기를 불러오지 못했습니다.'))
     } finally { setPlanLoading(false) }
+  }
+  // Saved rules change every 순위 list: reload the overview and candidates (new rule-version key)
+  // and rebuild an open preview, because confirm rejects a preview made with older rules.
+  const rulesSaved = (result: RankingRulesDiff, action: 'save' | 'reset') => {
+    setRulesOpen(false)
+    setRulesVersion(result.rules.version)
+    const previewRefreshed = plan !== null
+    setRulesNotice({ action, changed: result.changed_count, tierChanged: result.tier_changed_count,
+      pool: result.pool_count, previewRefreshed })
+    refresh()
+    if (previewRefreshed) void runPreview()
   }
   const assignCandidate = async (personId: string, acknowledged: boolean) => {
     if (candidateSquadId === null || assignBusyId) return
@@ -602,7 +626,6 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
             {open ? '▲' : '▼'}</button> : <span className="rm-org-toggle-placeholder" />}
           <button type="button" className="rm-org-tree-select" onClick={() => selectNode(node)}
             aria-current={selectedId === node.id ? 'page' : undefined}>
-            <span aria-hidden="true" className="rm-org-folder">{node.kind === 'squad' ? '▢' : '▱'}</span>
             <span className="rm-org-tree-name">{node.name}<small>{unitNames[node.kind]}</small></span>
           </button>
           <span className={`rm-org-tree-count is-${display.tone}`} aria-label={`${display.label}, ${display.count}명`}>
@@ -700,10 +723,18 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
           </details>
           {selected?.kind === 'root' && <button type="button" className="rm-org-secondary-action" disabled={working}
             onClick={() => void expandFormation()}>소대·분대 확장</button>}
+          {selected && <button type="button" className="rm-org-secondary-action" disabled={working}
+            onClick={() => setRulesOpen(true)}>순위 기준</button>}
           <button type="button" className="rm-org-primary-action" disabled={working || planLoading || !canAutoFill}
-            onClick={() => void runPreview(null)}>{planLoading ? '미리보기 작성 중…' : '자동편성 미리보기'}</button>
+            onClick={() => void runPreview()}>{planLoading ? '미리보기 작성 중…' : '자동편성 미리보기'}</button>
         </div>
       </header>
+      {rulesNotice && <div className="rm-org-result-banner" role="status">
+        <strong>순위 기준 {rulesNotice.action === 'reset' ? '기본값으로 되돌림' : '저장'}</strong>
+        <span><b>{rulesNotice.changed}명의 순위가 바뀜</b> (구간 변경 {rulesNotice.tierChanged}명 · 편성 대상 {rulesNotice.pool}명)
+          {rulesNotice.previewRefreshed && ' · 미리보기를 새 기준으로 다시 만들었습니다.'}</span>
+        <button type="button" aria-label="알림 닫기" onClick={() => setRulesNotice(null)}>✕</button>
+      </div>}
 
       <div className="rm-org-result-chips" aria-label="편성 결과 요약">
         <button type="button" className={activePool === 'new' ? 'is-active' : ''} onClick={() => { setActivePool('new'); setPage(1); setCheckedMembers(new Set()) }}
@@ -757,12 +788,12 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
 
       {planError && <div className="rm-org-error" role="alert">
         <div><strong>자동편성 미리보기를 불러오지 못했습니다.</strong><p>{planError}</p></div>
-        <button type="button" disabled={planLoading} onClick={() => void runPreview(null)}>다시 시도</button>
+        <button type="button" disabled={planLoading} onClick={() => void runPreview()}>다시 시도</button>
       </div>}
       {planLoading && !plan && <div className="rm-org-table-skeleton" aria-label="자동편성 미리보기 로딩 중" role="status"><i /><i /><i /></div>}
       {plan && selected && <FormationPlanPanel key={plan.snapshot_id} nodeId={selected.id} plan={plan}
         working={planLoading}
-        onRefreshPreview={order => void runPreview(order)}
+        onRefreshPreview={() => void runPreview()}
         onClose={() => setPlan(null)}
         onConfirmed={confirmed => { setPlan(null); setConfirmResult(confirmed); refresh() }} />}
       {confirmResult && <div className="rm-org-result-banner" role="status">
@@ -830,7 +861,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
         <header><div><h2>{selected.name} 편성 대상</h2>
           <span>현재 {currentCandidateState.data?.current_count ?? selected.person_count}/{currentCandidateState.data?.capacity ?? selected.planned_strength ?? '—'}명
             {currentCandidateState.data ? ` · 남은 자리 ${currentCandidateState.data.remaining_seats}` : ''}</span></div>
-          <small>공유 편성 규칙 · 부사관·장교 기준 {currentCandidateState.data?.cadre_priority.join(' → ') ?? '서버 기본'} · 그룹별 최대 3명</small>
+          <small>공유 편성 규칙 · 순위 기준 {currentCandidateState.data ? rulesLabel(currentCandidateState.data.ranking_rules) : '—'} · 그룹별 최대 3명</small>
         </header>
         {assignError && <p className="rm-org-error" role="alert">{assignError}</p>}
         {currentCandidateState.loading && <div className="rm-org-table-skeleton" aria-label="편성 대상 추천 로딩 중" role="status"><i /><i /><i /></div>}
@@ -1048,5 +1079,7 @@ function OrganizationView({ squads, refreshKey, onRefresh, onRetry, rosterError,
       busy={assignBusyId !== null}
       onConfirm={() => void assignCandidate(reviewPrompt.personId, true)}
       onCancel={() => setReviewPrompt(null)} />}
+    {rulesOpen && selected && <RankingRulesPanel nodeId={selected.id}
+      onSaved={rulesSaved} onClose={() => setRulesOpen(false)} />}
   </div>
 }

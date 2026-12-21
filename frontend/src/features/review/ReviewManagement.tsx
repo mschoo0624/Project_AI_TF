@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import OperationalStatusBadges from '../resource/OperationalStatusBadges'
 import {
-  fetchBootstrap, reviewReason,
+  createReviewLoader, reviewReason,
   type Bootstrap, type Person, type QueueItem,
 } from './api'
 import './ReviewManagement.css'
@@ -19,17 +19,9 @@ import { RosterHeading, RosterSummary, RosterPagination } from '../../components
 // Shared live submission data is adapted in ./api.ts.
 type ReviewTab = 'roster' | 'inbox' | 'ai'
 type QueuedRow = QueueItem & { done: string | null }
-type DatedQueueItem = QueueItem & {
-  application_date?: string | null
-  applied_at?: string | null
-  submitted_at?: string | null
-}
 
 function applicationDate(item: QueueItem): string {
-  const dated = item as DatedQueueItem
-  // The current API exports `issued`, not the date of an application.
-  const value = dated.application_date ?? dated.applied_at ?? dated.submitted_at
-  return value ? value.slice(0, 10).replace(/-/g, '.') : '—'
+  return item.application_date?.replace(/-/g, '.') || '—'
 }
 
 function ClassChip({ label }: { label: string }) {
@@ -82,7 +74,7 @@ function PersonDetail({ person, onClose }: { person: Person; onClose: () => void
           {person.documents.length > 0 && <section className="review-person-documents"><h3>제출 서류</h3>
             <div className="review-document-list">{person.documents.map(doc => <div className="review-document-row" key={doc.id}>
               <div><strong>{doc.type === '—' ? doc.filename : doc.type}</strong><span className="review-muted">{doc.owner}</span>{doc.file_path && <a className="review-document-download" href={`${doc.file_path}?download=true`} download={doc.filename} aria-label={`${doc.filename} 다운로드`}>서류 다운로드</a>}</div>
-              <div><span className="review-muted">발급 {doc.issued}</span><span className="review-document-status">{doc.status}</span>{doc.status === '승인' && <span className="review-muted">승인 일시: {formatApprovalTime(doc.reviewed_at)} (한국시간)</span>}</div>
+              <div><span className="review-muted">신청 접수일 {doc.application_date || '—'}</span><span className="review-muted">발급일 {doc.issued}</span><span className="review-document-status">{doc.status}</span>{doc.status === '승인' && <span className="review-muted">승인 일시: {formatApprovalTime(doc.reviewed_at)} (한국시간)</span>}</div>
             </div>)}</div>
           </section>}
         </div>
@@ -208,7 +200,7 @@ function InboxView({ queue, completed, onOpenAnalysis, active = true }: { queue:
         <colgroup><col className="review-col-check"/><col className="review-col-number"/><col className="review-col-name"/><col className="review-col-reason"/><col className="review-col-date"/></colgroup>
         <thead><tr>
           <th><input type="checkbox" checked={allChecked} aria-label="현재 페이지 전체 선택" onChange={event => setCheckedIds(prev => event.target.checked ? [...new Set([...prev, ...pageRows.map(item => item.id)])] : prev.filter(id => !pageRows.some(item => item.id === id)))} /></th>
-          <th>No.</th><th>이름</th><th>검토 사유</th><th>신청일자</th>
+          <th>No.</th><th>이름</th><th>검토 사유</th><th>신청 접수일</th>
         </tr></thead>
         <tbody>{pageRows.map((item, index) => <tr key={item.id} className={`${selectedId === item.id ? 'selected' : ''} ${item.done ? 'done' : ''}`}
           onClick={() => chooseRow(item.id)} onKeyDown={event => { if (event.key === 'Enter') chooseRow(item.id) }} tabIndex={0} aria-selected={selectedId === item.id}>
@@ -257,13 +249,15 @@ export default function ReviewManagement({ active = true }: { active?: boolean }
   useEffect(() => {
     if (!reviewing) return
     const controller = new AbortController()
+    const load = createReviewLoader()
     let running = false
     let changedWhileLoading = false
-    const reload = async () => {
-      if (running) { changedWhileLoading = true; return }
+    let refreshRosterPending = false
+    const reload = async (refreshRoster = false) => {
+      if (running) { changedWhileLoading = true; refreshRosterPending ||= refreshRoster; return }
       running = true
       try {
-        const payload = await fetchBootstrap(controller.signal)
+        const payload = await load(controller.signal, refreshRoster)
         if (!controller.signal.aborted) { setData(payload); setError('') }
       } catch (cause) {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '불러오지 못했습니다')
@@ -271,15 +265,23 @@ export default function ReviewManagement({ active = true }: { active?: boolean }
         running = false
         if (changedWhileLoading && !controller.signal.aborted) {
           changedWhileLoading = false
-          void reload()
+          const refresh = refreshRosterPending
+          refreshRosterPending = false
+          void reload(refresh)
         }
       }
     }
     void reload()
     const timer = window.setInterval(() => { if (!running) void reload() }, 5000)
-    window.addEventListener('review-data-changed', reload)
-    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('review-data-changed', reload) }
-  }, [reviewing, revision])
+    const refresh = () => { void reload(true) }
+    window.addEventListener('review-data-changed', refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      controller.abort(); window.clearInterval(timer)
+      window.removeEventListener('review-data-changed', refresh)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [reviewing, tab, revision])
 
   return <div className="review-management">
     <Tabs tab={tab} setTab={setTab} />

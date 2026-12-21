@@ -26,9 +26,8 @@ from user.app.services.formation_rules import (
 	RankedCandidate,
 	_normalized_unit,
 	group_order,
+	rank_candidate,
 	rank_people,
-	resolve_cadre_priority,
-	saved_cadre_priority,
 	squad_capacity_of,
 )
 from user.app.services.specialties import ARMY_REFERENCE, POSITION_SPECIALTIES, TEST_POSITION_SPECIALTIES
@@ -448,6 +447,10 @@ def transfer_assignment_recommendations(
 		receiving_root_id = current_receiving_root_id(db)
 	person_data["unit"] = transfer_receiving_unit(db, receiving_root_id)
 	person = Person(**person_data)
+	from user.app.services.ranking_rules import rules_for_root
+
+	rules = rules_for_root(db.get(OrganizationNode, receiving_root_id))
+	ranking = rank_candidate(person, rules)
 	context = PlacementContext.load(db, [person])
 	recommendations = recommend_squads_for(db, person, context=context)
 	failure = None if recommendations else context.target_failure(person)
@@ -484,6 +487,9 @@ def transfer_assignment_recommendations(
 			failure["detail"] if failure["rule"] == "자격 제외" else f"{failure['rule']}: {failure['detail']}"
 		),
 		"failed_rule": None if failure is None else failure["rule"],
+		# The transferred person's own 순위 under the receiving 동대's ranking rules.
+		"ranking": ranking.as_dict(),
+		"ranking_rules": rules.summary(),
 	}
 
 
@@ -507,37 +513,28 @@ def candidate_row(context: PlacementContext, ranked: RankedCandidate) -> dict[st
 	}
 
 
-def cadre_priority_for_root(
-	db: Session, root_name: str | None, requested: Iterable[str] | None = None,
-) -> tuple[tuple[str, ...], str]:
-	root = None
-	if root_name is not None:
-		root = db.scalar(select(OrganizationNode).where(
-			OrganizationNode.kind == "root", OrganizationNode.name == root_name,
-		))
-	return resolve_cadre_priority(requested, saved_cadre_priority(root))
-
-
 def squad_candidate_people(
-	db: Session, squad_id: int, cadre_priority: Iterable[str] | None = None, *, limit: int = 3,
+	db: Session, squad_id: int, *, limit: int = 3,
 ) -> dict[str, object]:
-	"""Read-only: top candidates per 1/2/3순위 for a squad, built on the shared ranking.
+	"""Read-only: top candidates per 1·2·3순위·기타 for a squad, built on the shared ranking.
 
 	A squad with members has one compatible group. An empty squad lists the top candidates for
 	each compatible 군별·인원 구분 group of its category, and a squad without a category lists
 	each category so the user can see who would fit before setting it.
 	"""
+	from user.app.services.ranking_rules import TIER_LABELS, rules_for_root_name
+
 	context = PlacementContext.load(db)
 	info = context.squads.get(squad_id)
 	if info is None:
 		raise ValueError("선택한 분대가 없습니다.")
 	members = context.members.get(squad_id, [])
-	order, source = cadre_priority_for_root(db, info.root_name, cadre_priority)
+	rules = rules_for_root_name(db, info.root_name)
 	base = {
 		"squad_id": squad_id, "squad_name": info.name, "path": info.path,
 		"category": info.category, "current_count": len(members), "capacity": info.capacity,
 		"remaining_seats": max(info.capacity - len(members), 0),
-		"cadre_priority": list(order), "cadre_priority_source": source,
+		"ranking_rules": rules.summary(),
 	}
 	if len(members) >= info.capacity:
 		return {**base, "groups": [], "reason": "분대 정원이 가득 찼습니다."}
@@ -552,7 +549,7 @@ def squad_candidate_people(
 		pool = [person for person in unassigned
 		        if context.placement_error(person, squad_id) is None]
 	grouped: dict[FormationGroup, dict[int, list[dict[str, object]]]] = {}
-	for ranked in rank_people(pool, order):
+	for ranked in rank_people(pool, rules):
 		rows = grouped.setdefault(context.group(ranked.person), {}).setdefault(ranked.priority, [])
 		if len(rows) < limit:
 			rows.append(candidate_row(context, ranked))
@@ -561,8 +558,8 @@ def squad_candidate_people(
 			"category": group[2], "category_label": CATEGORY_LABELS.get(group[2] or "", None),
 			"branch_group": group[0], "personnel_category": group[1],
 			"priorities": [
-				{"priority": priority, "label": f"{priority}순위", "candidates": priorities.get(priority, [])}
-				for priority in (1, 2, 3)
+				{"priority": priority, "label": TIER_LABELS[priority - 1], "candidates": priorities.get(priority, [])}
+				for priority in range(1, len(TIER_LABELS) + 1)
 			],
 		}
 		for group, priorities in sorted(grouped.items(), key=lambda item: (
@@ -608,15 +605,19 @@ def grouped_candidates(
 	people: Iterable[Person],
 	position: str,
 	branch: str | None = None,
+	rules: object = None,
 ) -> dict[str, dict[str, list[AssignmentCandidate]]]:
-	"""Candidates for one 직책, grouped by branch and personnel category in shared 순위 order."""
+	"""Candidates for one 직책, grouped by branch and personnel category in shared 순위 order.
+
+	rules: a RankingRules or a per-person resolver (see ranking_rules.rules_by_unit).
+	"""
 	groups: dict[str, dict[str, list[AssignmentCandidate]]] = {
 		branch_name: {category: [] for category in PERSONNEL_CATEGORIES}
 		for branch_name in BRANCHES
 	}
 	selected = [person for person in people
 	            if (person.position or "") == position and (branch is None or person.branch == branch)]
-	for ranked in rank_people(selected):
+	for ranked in rank_people(selected, rules):
 		category = personnel_category(ranked.person.rank)
 		if ranked.person.branch in groups and category in groups[ranked.person.branch]:
 			groups[ranked.person.branch][category].append(AssignmentCandidate(ranked.person, ranked.tier, category))

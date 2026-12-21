@@ -10,6 +10,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
@@ -27,6 +28,7 @@ from user.app.models.training_recalculation import TrainingRoundState
 from user.app.models.user import User
 from user.app.schemas.training_results import (
     TrainingResultBatchConfirm,
+    TrainingResultEntry,
     TrainingScheduleCreate,
     TrainingScheduleUpdate,
     TrainingRosterAssignment,
@@ -73,6 +75,14 @@ STATUS_ALIASES = {
 VALID_RESULT_STATES = {"이수", "참석", "무단불참", "연기", "보류", "조기퇴소"}
 DELAY_TYPES = {"delay", "연기"}
 HOLD_TYPES = {"hold", "보류", "법규보류", "방침보류"}
+OVERRIDE_REASON_REQUIRED = "허용시간 초과 사유가 필요합니다."
+REVERSAL_REASON_REQUIRED = "확정된 무단불참을 정정하려면 사유가 필요합니다."
+RESULT_CSV_COLUMNS = ("군번", "결과", "인정시간", "시간 초과 허용", "메모")
+RESULT_CSV_MAX_BYTES = 1024 * 1024
+RESULT_CSV_MAX_ROWS = 2000
+CSV_TRUE_VALUES = {"y", "yes", "예", "o", "허용", "true", "1"}
+CSV_FALSE_VALUES = {"", "n", "no", "아니오", "x", "false", "0"}
+CSV_FORMULA_PREFIXES = {"=", "+", "-", "@"}
 
 
 class ResultBatchValidationError(Exception):
@@ -510,26 +520,32 @@ def _schedule_person_training_round(
         ))
         if saved_round is not None:
             saved_round = max(1, min(3, saved_round))
+            if saved_round == 3:
+                return saved_round
 
     year_records = db.scalars(select(Education).where(
         Education.person_id == person.military_number,
         Education.education_year == schedule.service_year,
     )).all()
-    progress = all_training_progress(db, person)
-    year_progress = (
-        progress[schedule.service_year]
-        if schedule.service_year < len(progress)
-        else None
-    )
-    required_hours = training_record_required_hours(
-        schedule.training_type,
-        schedule.service_year,
-        mobilization_status_for_year(db, person, schedule.service_year),
-        person.branch,
-        person.rank,
-        person.position,
-        bool(year_progress and year_progress.get("officer_type_ii_makeup")),
-    )
+    if not year_records:
+        return saved_round or 1
+    # Only an early dismissal can advance a round based on completed hours.
+    required_hours = None
+    if EARLY_DISMISSAL_ADVANCES_ROUND and any(
+        record.attendance_status == "조기퇴소" and record.training_hours > 0
+        for record in year_records
+    ):
+        progress = all_training_progress(db, person)
+        year_progress = progress[schedule.service_year] if schedule.service_year < len(progress) else None
+        required_hours = training_record_required_hours(
+            schedule.training_type,
+            schedule.service_year,
+            mobilization_status_for_year(db, person, schedule.service_year),
+            person.branch,
+            person.rank,
+            person.position,
+            bool(year_progress and year_progress.get("officer_type_ii_makeup")),
+        )
     approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
     current_round = 1
     for record in year_records:
@@ -625,7 +641,7 @@ def _small_remainder_review_case(
 
 def _schedule_roster_person_error(
     db: Session, schedule: TrainingSchedule, person: Person,
-    training_round: int | None = None,
+    expected_round: int | None = None,
     actor_role: str = "scheduler",
 ) -> str | None:
     if person.service_year is not None and schedule.service_year > person.service_year:
@@ -636,16 +652,16 @@ def _schedule_roster_person_error(
     ).limit(1)) is not None:
         return "Person is already on this roster"
 
-    year_records = db.scalars(select(Education).where(
-        Education.person_id == person.military_number,
-        Education.education_year == schedule.service_year,
-    )).all()
     progress = all_training_progress(db, person)
     if schedule.service_year >= len(progress):
         return "Service year has no training plan"
     year_progress = progress[schedule.service_year]
     if int(year_progress["required_hours"]) <= 0:
         return "Service year has no training requirement"
+    year_records = db.scalars(select(Education).where(
+        Education.person_id == person.military_number,
+        Education.education_year == schedule.service_year,
+    )).all()
     required_hours = training_record_required_hours(
         schedule.training_type,
         schedule.service_year,
@@ -655,14 +671,12 @@ def _schedule_roster_person_error(
         person.position,
         bool(year_progress.get("officer_type_ii_makeup")),
     )
-    approved_excusal_ids = _approved_excusal_record_ids(db, person.military_number, year_records)
-    expected_round = _schedule_person_training_round(
-        db, schedule, person
-    )
-    assigned_round = training_round if training_round is not None else schedule.training_round
+    assigned_round = schedule.training_round
     if _normalized_training_type(schedule.training_type) not in TYPE_I_TRAINING_NAMES:
+        if expected_round is None:
+            expected_round = _schedule_person_training_round(db, schedule, person)
         if assigned_round != expected_round:
-            if assigned_round < expected_round:
+            if assigned_round < expected_round and required_hours is not None:
                 prior_attempt = next((
                     record for record in year_records
                     if "".join(record.training_type.split()) in TYPE_II_TRAINING_NAMES
@@ -680,7 +694,7 @@ def _schedule_roster_person_error(
             and record.training_round == assigned_round - 1
         ), None)
         review_case = (
-            _small_remainder_review_case(db, person, previous_round_record)
+            _small_remainder_review_case(db, person, previous_round_record, progress=progress)
             if previous_round_record is not None
             else None
         )
@@ -705,7 +719,10 @@ def _schedule_roster_person_error(
         "scheduled",
         0,
         required_hours,
-        approved_deferral_record_ids=approved_excusal_ids,
+        approved_deferral_record_ids=(
+            _approved_excusal_record_ids(db, person.military_number, sequence_records)
+            if sequence_records else None
+        ),
     )
 
 
@@ -741,7 +758,7 @@ def assign_schedule_roster(
             continue
         training_round = schedule.training_round
         eligibility_error = _schedule_roster_person_error(
-            db, schedule, person, training_round, actor.role
+            db, schedule, person, actor_role=actor.role
         )
         if eligibility_error:
             errors.append({"person_id": person_id, "error": eligibility_error})
@@ -872,7 +889,6 @@ def schedule_assignment_targets(
         ):
             continue
         training_round = _schedule_person_training_round(db, schedule, person)
-        scheduled_round = schedule.training_round
         if schedule.status != "scheduled":
             error = "Schedule is not open for roster assignment"
         elif schedule.demo_early_save_enabled or schedule.demo_early_save_used:
@@ -881,7 +897,7 @@ def schedule_assignment_targets(
             error = "Schedule has no sessions"
         else:
             error = _schedule_roster_person_error(
-                db, schedule, person, scheduled_round, actor_role
+                db, schedule, person, expected_round=training_round, actor_role=actor_role
             )
         targets.append({
             "military_number": person.military_number,
@@ -899,6 +915,57 @@ def schedule_assignment_candidates(
         for target in schedule_assignment_targets(db, schedule_id, actor_role)
         if target["assignment_error"] is None
     ]
+
+
+def assignment_selection_data(
+    db: Session, schedule_id: int, targets: list[dict[str, object]],
+) -> dict[str, object]:
+    """Display metadata for the existing assignment cohort; never changes eligibility."""
+    from user.app.services.training_planning import training_planning
+
+    schedule = db.get(TrainingSchedule, schedule_id)
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="Training schedule not found")
+    assigned = set(db.scalars(select(Education.person_id).where(Education.schedule_id == schedule_id)))
+    target_map = {str(row["military_number"]): row for row in targets}
+    report = training_planning(db, person_ids=set(target_map) | assigned)
+    planning = {row.military_number: row for row in report.people}
+    people = db.scalars(select(Person).where(
+        Person.military_number.in_(set(target_map) | assigned),
+    ).order_by(Person.name, Person.military_number))
+    rows = []
+    counts = {"assignable": 0, "assigned": 0, "unavailable": 0}
+    reasons: dict[str, int] = {}
+    for person in people:
+        target = target_map.get(person.military_number)
+        error = target["assignment_error"] if target is not None else None
+        state = "assigned" if person.military_number in assigned else "unavailable" if error else "assignable"
+        counts[state] += 1
+        reason = "이미 이 일정에 부과됨" if state == "assigned" else str(error) if error else None
+        if state == "unavailable" and reason:
+            reasons[reason] = reasons.get(reason, 0) + 1
+        hours = planning[person.military_number]
+        rows.append({
+            "military_number": person.military_number, "name": person.name,
+            "branch": person.branch, "rank": person.rank, "service_year": person.service_year,
+            "specialty": person.specialty, "personnel_category": hours.personnel_category,
+            "registration_status": person.status,
+            "training_round": target["training_round"] if target is not None else None,
+            "assignment_state": state, "assignment_reason": reason,
+            "hours_state": hours.hours_state, "hours_label": hours.hours_label,
+            "current_hours": hours.current_hours.model_dump(),
+            "warnings": hours.review_reasons,
+        })
+    return {
+        "people": rows, "counts": {**counts, "all": len(rows)},
+        "unavailable_by_reason": reasons, "as_of": report.as_of.isoformat(),
+        "schedule": {
+            "id": schedule.id, "title": schedule.title, "training_type": schedule.training_type,
+            "training_round": schedule.training_round, "service_year": schedule.service_year,
+            "status": schedule.status, "version": schedule.version,
+            "sessions": [{"session_date": row.session_date.isoformat()} for row in schedule.sessions],
+        },
+    }
 
 
 # Subset of resolve_person_status labels that block taking part in a training session.
@@ -941,9 +1008,10 @@ def schedule_eligible_people(
     Built on the shared training plan, status and ranking functions; nothing is written.
     """
     from user.app.services.formation_rules import (
-        CATEGORY_LABELS, DEFAULT_CADRE_PRIORITY, formation_columns, rank_candidate, training_info,
+        CATEGORY_LABELS, formation_columns, rank_candidate, training_info,
     )
     from user.app.services.person_status import resolve_person_status, _today_korea
+    from user.app.services.ranking_rules import TIER_LABELS, rules_by_unit
 
     schedule = db.get(TrainingSchedule, schedule_id)
     if schedule is None:
@@ -967,7 +1035,8 @@ def schedule_eligible_people(
     else:
         schedule_error = None
 
-    groups: dict[int, list[dict[str, object]]] = {1: [], 2: [], 3: []}
+    groups: dict[int, list[dict[str, object]]] = {tier: [] for tier in range(1, len(TIER_LABELS) + 1)}
+    rules_for = rules_by_unit(db)
     ranked_keys: dict[str, tuple] = {}
     excluded: list[dict[str, object]] = []
     categories: set[str] = set()
@@ -986,7 +1055,7 @@ def schedule_eligible_people(
         }
         if not training_plan_has_type(
             schedule.training_type, schedule.service_year,
-            mobilization_status_for_year(db, person, schedule.service_year),
+            mobilization_status_for_year(db, person, schedule.service_year, inputs=inputs[person.military_number]),
             person.branch, person.rank, person.position,
         ):
             excluded.append({**row, "reason": f"훈련 유형 불일치 ({info['training_type']})"})
@@ -1004,12 +1073,12 @@ def schedule_eligible_people(
             reason = conflicts[person.military_number]
         else:
             reason = schedule_error or _schedule_roster_person_error(
-                db, schedule, person, schedule.training_round, actor_role,
+                db, schedule, person, actor_role=actor_role,
             )
         if reason:
             excluded.append({**row, "reason": reason})
             continue
-        ranked = rank_candidate(person, DEFAULT_CADRE_PRIORITY)
+        ranked = rank_candidate(person, rules_for(person))
         ranked_keys[person.military_number] = ranked.key
         groups[ranked.priority].append({**row, **ranked.as_dict()})
 
@@ -1028,7 +1097,7 @@ def schedule_eligible_people(
             "category_labels": [CATEGORY_LABELS.get(item, item) for item in sorted(categories)],
             "session_dates": [session.session_date.isoformat() for session in schedule.sessions],
         },
-        "eligible": {f"{priority}순위": rows for priority, rows in groups.items()},
+        "eligible": {TIER_LABELS[priority - 1]: rows for priority, rows in groups.items()},
         "eligible_count": sum(len(rows) for rows in groups.values()),
         "excluded": excluded,
         "excluded_by_reason": counts,
@@ -1423,7 +1492,7 @@ def _entry_errors(
 
     if record.attendance_status in UNEXCUSED_ABSENCE and canonical not in UNEXCUSED_ABSENCE:
         if not (entry.reversal_reason and entry.reversal_reason.strip()):
-            errors.append("확정된 무단불참을 정정하려면 사유가 필요합니다.")
+            errors.append(REVERSAL_REASON_REQUIRED)
 
     if canonical == "무단불참":
         needs_approver = (
@@ -1456,7 +1525,7 @@ def _entry_errors(
                 elif actor.role != "approver":
                     errors.append("연간 허용시간 초과 확인은 approver 권한이 필요합니다.")
                 elif not (entry.override_reason and entry.override_reason.strip()):
-                    errors.append("허용시간 초과 사유가 필요합니다.")
+                    errors.append(OVERRIDE_REASON_REQUIRED)
     elif entry.override_allowance or entry.override_reason:
         errors.append("초과 허용은 인정시간 결과에서만 사용할 수 있습니다.")
     return errors
@@ -1465,6 +1534,7 @@ def _entry_errors(
 def confirm_result_batch(
     db: Session, payload: TrainingResultBatchConfirm, actor: User,
     today: date | None = None,
+    *, audit_context: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     today = today or date.today()
     if payload.source_kind not in {"manual", "기록 초안"}:
@@ -1477,6 +1547,8 @@ def confirm_result_batch(
         ])
 
     normalized_request = payload.model_dump(mode="json", exclude={"idempotency_key"})
+    if audit_context is not None:
+        normalized_request["audit_context"] = audit_context
     normalized_request["entries"] = sorted(normalized_request["entries"], key=lambda row: row["education_id"])
     request_hash = hashlib.sha256(
         json.dumps(normalized_request, ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -1592,6 +1664,8 @@ def confirm_result_batch(
                 **after,
                 "override_reason": entry.override_reason,
                 "reversal_reason": entry.reversal_reason,
+                "input_source": entry.input_source,
+                **(audit_context or {}),
             },
                                   ensure_ascii=False, sort_keys=True),
             created_at=_now(),
@@ -1650,14 +1724,9 @@ def export_results_csv(db: Session, service_year: int | None = None) -> str:
         "training_hours", "source_kind", "confirmed_by", "notes",
     ])
 
-    def safe_cell(value: object) -> object:
-        if isinstance(value, str) and value.lstrip(" \t\r\n")[:1] in {"=", "+", "-", "@"}:
-            return f"'{value}"
-        return value
-
     for record in records:
         person = db.get(Person, record.person_id)
-        writer.writerow([safe_cell(value) for value in [
+        writer.writerow([csv_safe_cell(value) for value in [
             record.person_id, person.name if person else "", record.education_year,
             record.training_year or "", record.schedule_id or "", record.training_type,
             record.training_round, record.scheduled_date.isoformat() if record.scheduled_date else "",
@@ -1665,3 +1734,209 @@ def export_results_csv(db: Session, service_year: int | None = None) -> str:
             record.confirmed_by or "", record.notes or "",
         ]])
     return output.getvalue()
+
+
+def csv_safe_cell(value: object) -> object:
+    """Prefix spreadsheet formula characters so exported cells are read as text."""
+    if isinstance(value, str) and value.lstrip(" \t\r\n")[:1] in CSV_FORMULA_PREFIXES:
+        return f"'{value}"
+    return value
+
+
+def _schedule_or_404(db: Session, schedule_id: int) -> TrainingSchedule:
+    schedule = db.get(TrainingSchedule, schedule_id)
+    if schedule is None:
+        raise HTTPException(status_code=404, detail="Training schedule not found")
+    return schedule
+
+
+def results_template_csv(db: Session, schedule_id: int) -> bytes:
+    _schedule_or_404(db, schedule_id)
+    records = db.scalars(select(Education).where(
+        Education.schedule_id == schedule_id,
+    ).order_by(Education.person_id, Education.id)).all()
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    writer.writerow(RESULT_CSV_COLUMNS)
+    for record in records:
+        has_result = record.attendance_status in VALID_RESULT_STATES
+        writer.writerow([csv_safe_cell(value) for value in [
+            record.person_id,
+            record.attendance_status if has_result else "",
+            record.training_hours if has_result else "",
+            "",
+            record.notes or "",
+        ]])
+    return output.getvalue().encode("utf-8-sig")
+
+
+def _decode_results_csv(content: bytes) -> str:
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        pass
+    try:
+        return content.decode("cp949")
+    except UnicodeDecodeError as error:
+        raise HTTPException(
+            status_code=422, detail="CSV 인코딩을 읽을 수 없습니다. UTF-8 또는 CP949(엑셀 한글)로 저장해 주세요.",
+        ) from error
+
+
+def _imported_text(value: str) -> str:
+    value = value.strip()
+    # Undo the export/template neutralization so a round trip keeps the original text.
+    if value.startswith("'") and value[1:].lstrip(" \t")[:1] in CSV_FORMULA_PREFIXES:
+        return value[1:]
+    return value
+
+
+def preview_results_import(
+    db: Session, schedule_id: int, content: bytes, actor: User,
+    today: date | None = None,
+) -> dict[str, Any]:
+    """Validate an uploaded result CSV against one schedule roster without writing anything."""
+    today = today or date.today()
+    schedule = _schedule_or_404(db, schedule_id)
+    if len(content) > RESULT_CSV_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"CSV 파일은 {RESULT_CSV_MAX_BYTES // 1024}KB 이하여야 합니다.")
+    text_content = _decode_results_csv(content)
+    if not text_content.strip():
+        raise HTTPException(status_code=422, detail="CSV 파일이 비어 있습니다.")
+    try:
+        rows = list(csv.reader(io.StringIO(text_content, newline="")))
+    except csv.Error as error:
+        raise HTTPException(status_code=422, detail=f"CSV 형식을 읽을 수 없습니다: {error}") from error
+    header = [cell.strip().lstrip("\ufeff") for cell in rows[0]]
+    missing = [column for column in RESULT_CSV_COLUMNS if column not in header]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"CSV 머리글에 필요한 열이 없습니다: {', '.join(missing)}. 양식을 내려받아 사용해 주세요.",
+        )
+    data_rows = [
+        (index + 2, row) for index, row in enumerate(rows[1:])
+        if any(cell.strip() for cell in row)
+    ]
+    if len(data_rows) > RESULT_CSV_MAX_ROWS:
+        raise HTTPException(status_code=413, detail=f"CSV는 {RESULT_CSV_MAX_ROWS}행 이하여야 합니다.")
+    position = {column: header.index(column) for column in RESULT_CSV_COLUMNS}
+
+    def cell(row: list[str], column: str) -> str:
+        index = position[column]
+        return row[index] if index < len(row) else ""
+
+    records_by_person: dict[str, list[Education]] = {}
+    for record in db.scalars(select(Education).where(
+        Education.schedule_id == schedule_id,
+    ).order_by(Education.id)).all():
+        records_by_person.setdefault(record.person_id, []).append(record)
+    people = {
+        person.military_number: person
+        for person in db.scalars(select(Person).where(
+            Person.military_number.in_(list(records_by_person)),
+        )).all()
+    } if records_by_person else {}
+    occurrences: dict[str, int] = {}
+    for _, row in data_rows:
+        military_number = _imported_text(cell(row, "군번"))
+        if military_number:
+            occurrences[military_number] = occurrences.get(military_number, 0) + 1
+
+    draft: list[dict[str, Any]] = []
+    issues: list[dict[str, Any]] = []
+    skipped = 0
+    for row_number, row in data_rows:
+        military_number = _imported_text(cell(row, "군번"))
+
+        def issue(kind: str, errors: list[str]) -> None:
+            issues.append({
+                "row_number": row_number, "military_number": military_number or None,
+                "kind": kind, "errors": errors,
+            })
+
+        if not military_number:
+            issue("invalid", ["군번이 비어 있습니다."])
+            continue
+        if occurrences.get(military_number, 0) > 1:
+            issue("duplicate", [f"같은 군번이 파일에 {occurrences[military_number]}번 있습니다."])
+            continue
+        records = records_by_person.get(military_number, [])
+        if not records:
+            issue("unmatched", ["선택한 훈련일정에 배정된 인원이 아닙니다."])
+            continue
+        if len(records) > 1:
+            issue("invalid", ["이 일정에 같은 군번의 기록이 여러 개 있어 자동으로 맞출 수 없습니다."])
+            continue
+        record = records[0]
+        result = _imported_text(cell(row, "결과"))
+        hours_text = _imported_text(cell(row, "인정시간"))
+        override_text = _imported_text(cell(row, "시간 초과 허용"))
+        notes = _imported_text(cell(row, "메모"))
+        if not result:
+            skipped += 1
+            continue
+        row_errors: list[str] = []
+        if result not in VALID_RESULT_STATES:
+            row_errors.append(f"결과 '{result}'는 지원하지 않습니다. ({', '.join(sorted(VALID_RESULT_STATES))})")
+        hours: int | None = None
+        counted_result = result in {"이수", "참석"} or (result == "조기퇴소" and EARLY_DISMISSAL_COUNTS_HOURS)
+        if hours_text == "":
+            hours = None if counted_result else 0
+            if hours is None:
+                row_errors.append("인정시간이 비어 있습니다.")
+        elif not hours_text.isdigit():
+            row_errors.append(f"인정시간 '{hours_text}'은 0 이상의 정수여야 합니다.")
+        else:
+            hours = int(hours_text)
+        if override_text.lower() in CSV_TRUE_VALUES:
+            override = True
+        elif override_text.lower() in CSV_FALSE_VALUES:
+            override = False
+        else:
+            override = False
+            row_errors.append(f"시간 초과 허용 '{override_text}'은 Y 또는 N으로 입력해 주세요.")
+        if row_errors:
+            issue("invalid", row_errors)
+            continue
+        try:
+            entry = TrainingResultEntry(
+                education_id=record.id, expected_version=record.version,
+                attendance_status=result, training_hours=hours,
+                notes=notes or None, override_allowance=override,
+            )
+        except ValidationError as error:
+            issue("invalid", [str(item.get("msg")) for item in error.errors()])
+            continue
+        person = people.get(record.person_id)
+        if person is None:
+            issue("invalid", ["예비군 정보를 찾을 수 없습니다."])
+            continue
+        entry_errors = _entry_errors(db, record, person, entry, actor, today)
+        needs_input = [
+            message for message in entry_errors
+            if message in {OVERRIDE_REASON_REQUIRED, REVERSAL_REASON_REQUIRED}
+        ]
+        blocking = [message for message in entry_errors if message not in needs_input]
+        if blocking:
+            issue("invalid", blocking)
+            continue
+        draft.append({
+            "row_number": row_number,
+            "education_id": record.id,
+            "expected_version": record.version,
+            "military_number": record.person_id,
+            "name": person.name,
+            "attendance_status": entry.attendance_status,
+            "training_hours": entry.training_hours,
+            "override_allowance": override,
+            "notes": entry.notes,
+            "needs_input": needs_input,
+        })
+    return {
+        "schedule_id": schedule.id,
+        "draft": draft,
+        "issues": issues,
+        "skipped": skipped,
+        "total_rows": len(data_rows),
+    }

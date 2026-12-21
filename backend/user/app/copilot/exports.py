@@ -27,7 +27,7 @@ from user.app.copilot.approvals import TYPE_NAMES, PendingPostponementsArgs, pen
 from user.app.copilot.changes import ChangeKind, Period, changed_people, clock, label_for
 from user.app.copilot.common import ToolResult, josa
 from user.app.services.organization_labels import squad_labels
-from user.app.copilot.filters import PersonFilter, resolve_people
+from user.app.copilot.filters import PersonFilter, Resolved, resolve_people
 from user.app.copilot.insights import KST, collect_status
 from user.app.copilot.schemas import Download
 from user.app.models.person import Person
@@ -35,6 +35,7 @@ from user.app.models.user import User
 from user.app.services.prosecution_defaults import require_document_actor
 from user.app.services.assignment import personnel_category
 from user.app.services.person_status import operational_status_labels, operational_statuses
+from user.app.services.training_summary import current_year_hours, prosecution_reasons
 
 TTL_SECONDS = 15 * 60
 MAX_FILES = 20
@@ -123,18 +124,17 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 	resolved = None
 	if args.military_numbers is not None:
 		chosen = set(args.military_numbers)
-		people = list(db.scalars(select(Person).where(Person.military_number.in_(chosen))).all())
-		if not args.is_empty():
-			allowed = {person.military_number for person in resolve_people(db, args.conditions()).people}
-			people = [person for person in people if person.military_number in allowed]
+		if args.is_empty():
+			people = list(db.scalars(select(Person).where(Person.military_number.in_(chosen))))
+		else:
+			resolved = resolve_people(db, args)
+			people = [person for person in resolved.people if person.military_number in chosen]
 		label = args.scope_label or "직전 명단"
-		chips = [label, *args.conditions().labels()]
+		chips = [label, *args.labels()]
 		# 직전 답변이 교육 미달자·고발 검토 대상 명단이었으면 직접 요청했을 때와 같은 열(이수 시간·사유)을 넣는다.
 		training = args.training or ("shortfall" if "교육 미달" in label else "prosecution" if "고발" in label else None)
-		if training:
-			resolved = resolve_people(db, PersonFilter(training=training))
 	else:
-		resolved = resolve_people(db, args.conditions())
+		resolved = resolve_people(db, args)
 		if resolved.question:
 			return ToolResult(resolved.question)
 		condition = resolved.applied or args
@@ -151,6 +151,12 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 	if len(people) > MAX_ROWS:
 		return ToolResult(f"{label}{len(people)}명은 한 번에 내보내기엔 많아요. 조건을 좁혀 주세요.", conditions=chips)
 
+	# 직전 명단에서 열만 이어받는 경우, 필터를 다시 적용하지 않고 명단에 있는 인원만 계산한다.
+	if training and not args.training:
+		if training == "shortfall":
+			resolved = Resolved(hours=current_year_hours(db, people))
+		else:
+			resolved = Resolved(reasons=prosecution_reasons(db, people))
 	people.sort(key=lambda person: person.military_number)
 	squads = squad_labels(db, (person.squad_id for person in people))
 	headers = ["군번", "이름", "군별", "계급", "구분", "연차", "직책", "소속", "동원 상태", "상태"]
@@ -169,15 +175,15 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 			" · ".join(operational_status_labels(statuses[person.military_number])),
 		]
 		if resolved is not None and extra:
-			hours = resolved.hours.get(person.military_number)
 			if training == "shortfall":
+				hours = resolved.hours.get(person.military_number)
 				row += [hours.required, hours.completed, hours.remaining, hours.carryover] if hours else ["", "", "", ""]
 			else:
 				row += [resolved.reasons.get(person.military_number, "")]
 		elif extra:
 			row += [""] * len(extra)
 		if extra_columns is not None:
-			row += extra_columns[1].get(person.military_number, [""] * len(extra_columns[0]))
+			row += extra_columns[1].get(person.military_number) or [""] * len(extra_columns[0])
 		rows.append(row)
 	return _done(label, headers + extra + (extra_columns[0] if extra_columns else []), rows, chips)
 
@@ -188,11 +194,10 @@ def _changed(db: Session, args: ExportArgs) -> ToolResult:
 	found = changed_people(db, period, kind=args.change_kind)
 	label = label_for(period, args.change_kind)
 	chips = [period, args.change_kind or "수정"]
-	ids = sorted(found)
-	if not ids:
+	if not found:
 		return ToolResult(f"{label}{josa(label, '이', '가')} 없어서 파일을 만들지 않았어요.", conditions=chips)
 	extras = {number: [", ".join(sorted(change.kinds)), clock(change.last_at)] for number, change in found.items()}
-	result = _members(db, ExportArgs(military_numbers=ids, scope_label=label), (["수정 내용", "마지막 수정"], extras))
+	result = _members(db, ExportArgs(military_numbers=list(found), scope_label=label), (["수정 내용", "마지막 수정"], extras))
 	result.conditions = chips
 	return result
 

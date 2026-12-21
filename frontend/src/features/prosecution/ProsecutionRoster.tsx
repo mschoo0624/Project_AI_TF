@@ -1,39 +1,54 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { RosterHeading, RosterSummary, RosterPagination } from '../../components/PersonnelRosterParts'
 import ProsecutionProfile from './ProsecutionProfile'
 import { useProsecutionQuery } from './useProsecutionQuery'
 import type { ProsecutionQueryState } from './useProsecutionQuery'
 import type { ProsecutionTarget, TrainingReviewTarget } from './types'
 
+const EMPTY: never[] = []
 const PAGE_SIZE = 20
 const targetColumns = [['군번', 16], ['성명', 14], ['연차', 9], ['분대', 9], ['고발 사유', 26], ['고발 근거 무단불참', 12], ['작업', 14]] as const
 const reviewColumns = [['군번', 22], ['성명', 22], ['연차', 16], ['미이수 연차', 24], ['잔여시간', 16]] as const
 const count = (value: number) => `${value.toLocaleString('ko-KR')}명`
 
-export default function ProsecutionRoster({ revision, targetsQuery, onWrite, writingDisabled }: {
+export default function ProsecutionRoster({ revision, targetsQuery, onWrite, writingDisabled, active = true }: {
+  active?: boolean
   revision: number; targetsQuery: ProsecutionQueryState<ProsecutionTarget[]>; onWrite: (personId: string) => void; writingDisabled: boolean
 }) {
   const [list, setList] = useState<'targets' | 'training'>('targets')
-  const reviewQuery = useProsecutionQuery<TrainingReviewTarget[]>('/reservists/training-review-targets', revision, list === 'training')
-  const targets = targetsQuery.data ?? []
-  const reviewTargets = reviewQuery.data ?? []
+  const reviewQuery = useProsecutionQuery<TrainingReviewTarget[]>('/reservists/training-review-targets', revision, active && list === 'training')
+  const targets = targetsQuery.data ?? EMPTY
+  const reviewTargets = reviewQuery.data ?? EMPTY
   const [selectedTarget, setSelectedTarget] = useState<ProsecutionTarget | null>(null)
   const [search, setSearch] = useState('')
   const [branch, setBranch] = useState('')
   const [filters, setFilters] = useState({ search: '', branch: '' })
   const [pages, setPages] = useState({ targets: 1, training: 1 })
-  const term = filters.search.trim().toLowerCase()
-  const matches = (person: { name: string; military_number: string; branch: string }) =>
-    (!term || `${person.name} ${person.military_number}`.toLowerCase().includes(term)) && (!filters.branch || person.branch === filters.branch)
-  const filtered = targets.filter(matches)
-  const filteredReview = reviewTargets.filter(matches)
   const isTargets = list === 'targets'
+  const { branches, assigned } = useMemo(() => {
+    const values = new Set<string>()
+    let assigned = 0
+    for (const person of targets) {
+      values.add(person.branch)
+      if (person.squad_id != null) assigned++
+    }
+    for (const person of reviewTargets) values.add(person.branch)
+    return { branches: [...values].sort(), assigned }
+  }, [targets, reviewTargets])
+  const term = filters.search.trim().toLowerCase()
+  const { filtered, filteredReview } = useMemo(() => {
+    function filter<T extends ProsecutionTarget | TrainingReviewTarget>(rows: T[]) {
+      if (!term && !filters.branch) return rows
+      return rows.filter(person => (!filters.branch || person.branch === filters.branch)
+        && (!term || `${person.name} ${person.military_number}`.toLowerCase().includes(term)))
+    }
+    return { filtered: isTargets ? filter(targets) : EMPTY, filteredReview: isTargets ? EMPTY : filter(reviewTargets) }
+  }, [term, filters.branch, isTargets, targets, reviewTargets])
   const { loading, error } = isTargets ? targetsQuery : reviewQuery
   const total = isTargets ? filtered.length : filteredReview.length
   const page = Math.min(pages[list], Math.max(1, Math.ceil(total / PAGE_SIZE)))
   const offset = (page - 1) * PAGE_SIZE
   const columns = isTargets ? targetColumns : reviewColumns
-  const branches = [...new Set([...targets, ...reviewTargets].map(person => person.branch))].sort()
   const title = isTargets ? '고발 검토 대상 목록' : '훈련 미이수 검토'
   const applyFilters = (next: typeof filters) => { setFilters(next); setPages({ targets: 1, training: 1 }) }
   const targetCount = (value: number) => targetsQuery.loading || targetsQuery.error ? '—' : count(value)
@@ -44,8 +59,8 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
       <RosterSummary metrics={[
         { label: '고발 검토 대상', value: targetCount(targets.length), description: '고발 요건 검토 인원; 확정 고발 아님', color: 'blue' },
         { label: '미이수 검토', value: reviewQuery.data === null || reviewQuery.error ? '—' : count(reviewTargets.length), description: '잔여시간 확인 대상', color: 'orange' },
-        { label: '분대 편성', value: targetCount(targets.filter(person => person.squad_id != null).length), description: '소속 분대가 있는 대상자', color: 'blue' },
-        { label: '미편성', value: targetCount(targets.filter(person => person.squad_id == null).length), description: '소속 분대가 없는 대상자', color: 'orange' },
+        { label: '분대 편성', value: targetCount(assigned), description: '소속 분대가 있는 대상자', color: 'blue' },
+        { label: '미편성', value: targetCount(targets.length - assigned), description: '소속 분대가 없는 대상자', color: 'orange' },
       ]} />
       <form className="rm-search-controls" onSubmit={event => { event.preventDefault(); applyFilters({ search, branch }) }}>
         <label className="rm-query-input"><span aria-hidden="true">⌕</span>
@@ -97,6 +112,6 @@ export default function ProsecutionRoster({ revision, targetsQuery, onWrite, wri
         <RosterPagination total={total} page={page} pageSize={PAGE_SIZE} onPageChange={value => setPages(current => ({ ...current, [list]: value }))} label={`${title} 페이지`} />
       </section>
     </div>
-    {selectedTarget && <ProsecutionProfile key={selectedTarget.military_number} target={selectedTarget} onClose={() => setSelectedTarget(null)} />}
+    {selectedTarget && <ProsecutionProfile key={selectedTarget.military_number} active={active} target={selectedTarget} onClose={() => setSelectedTarget(null)} />}
   </main>
 }

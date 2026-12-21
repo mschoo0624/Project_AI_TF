@@ -2,13 +2,11 @@
 
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 import re
 
+from . import submissions
 from .verification import Evaluation, rules_catalog
-
-
-KOREA = timezone(timedelta(hours=9))
 
 
 def _empty_endpoint():
@@ -35,14 +33,6 @@ class PeriodCandidate:
     date_evidence: dict
 
 
-def _submitted_on(item):
-    try:
-        value = datetime.fromisoformat(item['created_at'].replace('Z', '+00:00'))
-        return value.replace(tzinfo=value.tzinfo or timezone.utc).astimezone(KOREA).date()
-    except (KeyError, ValueError, TypeError, AttributeError):
-        return None
-
-
 def _duration_end(start, count, unit):
     if not 0 < count <= 36500:
         raise ValueError('기간의 수치를 확인하세요.')
@@ -62,7 +52,6 @@ def _duration_end(start, count, unit):
 
 class PeriodEvidence:
     def __init__(self, item):
-        self.item = item
         self.evaluation = Evaluation([item.get('extraction') or {}], {})
         self.cache = {}
         self.sources = {}
@@ -101,12 +90,6 @@ class PeriodEvidence:
     def day(self, field, select=None):
         value = self.read(field)
         return Evaluation.date_endpoint(value, select) if value is not None else None
-
-    def submitted(self):
-        value = _submitted_on(self.item)
-        if value:
-            self.sources['created_at'] = {'field': 'created_at', 'label': '문서 제출일 (한국시간)', 'evidence': []}
-        return value
 
     def matches(self, condition):
         if not condition:
@@ -222,24 +205,13 @@ class PeriodEvidence:
             start, end, date_evidence = self.duration(rule)
         else:
             raise ValueError('지원하지 않는 기간 규칙입니다.')
-        label = rule['label']
-        source = rule.get('start_source')
-        if source == 'submitted' or (source == 'submitted_if_missing' and start is None):
-            start = self.submitted()
-            basis = f'문서 제출 시각을 한국시간으로 환산한 접수일 {start}'
-            if source == 'submitted_if_missing':
-                basis = f'{self.label(rule.get("start_field"))} 미기재: {rule.get("start_source_label", "신청일")}(한국시간) {start} 적용'
-                if start is not None:
-                    label = rule.get('start_fallback_label', label)
-            date_evidence['start_date'] = self.endpoint(
-                start, basis, ['created_at'])
         if start is not None and end is not None and end < start:
-            raise ValueError('종료일이 시작일보다 빠릅니다. 제출 시점과 문서 기간을 확인하세요.')
-        return PeriodCandidate(start, end, label, date_evidence) if start or end else None
+            raise ValueError('문서의 종료일이 시작일보다 빠릅니다. 기재된 기간을 확인하세요.')
+        return PeriodCandidate(start, end, rule['label'], date_evidence) if start or end else None
 
 
-def suggest_period(item):
-    """Read only: no approval, model call, or submission/DB mutation."""
+def document_period(item):
+    """Compute the evidence interval for training comparisons independently of receipt."""
     spec = rules_catalog()['types'].get(item.get('application_type'), {}).get('period', {})
     result = {'start_date': None, 'end_date': None, 'status': 'needs_review',
               'basis': spec.get('basis', ''), 'warnings': [], 'sources': [],
@@ -289,11 +261,40 @@ def suggest_period(item):
                     'evidence': _unique(entry for endpoint in endpoints for entry in endpoint['evidence']),
                     'fields': _unique(field for endpoint in endpoints for field in endpoint['fields']),
                 }
-    for key, label in (('start_date', '시작일'), ('end_date', '종료일')):
-        if result[key]:
-            continue
-        message = spec.get('missing_messages', {}).get(key)
-        result['warnings'].append(message or f'{label}을 확정할 근거가 없습니다. 담당자가 확인하여 입력하세요.')
-        if message:
-            result['date_evidence'][key]['basis'] = message
+    else:
+        # The reviewer can supply a missing date. Conflicting evidence returned early above.
+        result['status'] = 'partial'
+    return result
+
+
+def suggest_period(item):
+    """Use the application receipt as the editable start, retaining the document-derived end."""
+    result = document_period(item)
+    if item.get('analysis_state') != 'completed' or not item.get('extraction'):
+        return result
+
+    start = submissions.received_on(item)
+    result['start_date'] = start
+    if start:
+        field = 'received_on' if item.get('received_on') else 'created_at'
+        label = '신청 접수일' if field == 'received_on' else '접수일 기록이 없어 업로드일(한국시간) 적용'
+        result['date_evidence']['start_date'] = {
+            'value': start, 'basis': f'{label} {start}', 'evidence': [], 'fields': [field],
+        }
+        result['sources'].insert(0, {'field': field, 'label': label, 'evidence': []})
+    else:
+        result['date_evidence']['start_date'] = _empty_endpoint()
+        result['warnings'].append('신청 접수일을 확인할 수 없습니다. 적용 시작일을 직접 입력하세요.')
+
+    end = result['end_date']
+    result['basis'] = '신청 접수일부터 문서상 사유 종료일까지'
+    if start and end and end < start:
+        result['warnings'].append(f'문서상 종료일({end})이 신청 접수일({start})보다 빠릅니다. 적용 기간을 확인하세요.')
+        result['end_date'] = None
+        result['date_evidence']['end_date'] = _empty_endpoint()
+        result['status'] = 'needs_review'
+    elif result['status'] != 'needs_review':
+        result['status'] = 'suggested' if start and end else 'partial'
+        if not end:
+            result['warnings'].append('종료일을 확정할 근거가 없습니다. 담당자가 확인하여 입력하세요.')
     return result

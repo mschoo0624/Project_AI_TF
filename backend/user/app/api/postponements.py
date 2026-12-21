@@ -64,15 +64,16 @@ def resolve_applicant(payload: ResolveApplicant, db: Session = Depends(get_db)):
             return {'submission': item, 'message': '대상자가 연결되어 있습니다.'}
         field = item.get('extraction', {}).get('fields', {}).get('subject_name', {})
         name = field.get('value') if field.get('status') == 'observed' else None
+        name = name.strip() if isinstance(name, str) else ''
         if payload.military_number:
             person = db.get(Person, payload.military_number.strip())
             matches = [person] if person else []
         else:
-            matches = list(db.scalars(select(Person).where(Person.name == name.strip())).all()) if isinstance(name, str) and name.strip() else []
+            matches = db.scalars(select(Person).where(Person.name == name).limit(2)).all() if name else []
         if len(matches) != 1:
             return {'submission': item, 'message': '동명이인이 있습니다. 군번으로 대상자를 연결하세요.' if len(matches) > 1 else '일치하는 대상자를 찾지 못했습니다. 군번으로 대상자를 연결하세요.'}
         person = matches[0]
-        if isinstance(name, str) and name.strip() and person.name != name.strip():
+        if name and person.name != name:
             raise HTTPException(422, 'PDF에서 추출한 성명과 대상자 성명이 다릅니다.')
         response = httpx.post(f'{VERIFICATION_URL}/submissions/{item["id"]}/identity', json={
             'military_number': person.military_number, 'applicant_name': person.name}, timeout=15)
@@ -138,6 +139,8 @@ def verify_postponement(payload: VerificationInput, db: Session = Depends(get_db
             return verify_documents(payload.documents, context, payload.submission_id)
         return verify_documents(payload.documents, context)
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            raise HTTPException(409, '새 검증 요청이나 문서 변경으로 검증이 취소되었습니다. 최신 상태를 확인하세요.') from exc
         if exc.response.status_code == 422:
             raise HTTPException(422, '검증 입력 형식이나 외부 확인값을 확인하세요.') from exc
         raise HTTPException(502, '검증 서비스를 사용할 수 없습니다.') from exc

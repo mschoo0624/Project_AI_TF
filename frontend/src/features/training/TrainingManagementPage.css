@@ -541,3 +541,15 @@
 .training-result-table th { white-space:nowrap; }
 .training-history-panel>header { border-radius:0 8px 8px 0; }
 @media (max-width:1100px) { .training-results-layout { grid-template-columns:minmax(0,1fr); } }
+/* 훈련결과: 일정 달력 선택 · CSV 가져오기 초안 */
+.training-results-csv-actions { display:flex; flex-wrap:wrap; gap:6px; }
+.training-results-calendar { margin:10px 0 12px; outline:none; }
+.training-results-calendar .unit-card { padding:12px; }
+.training-results-calendar .unit-chip.is-selected { outline:2px solid #0b1f4d; outline-offset:1px; box-shadow:0 0 0 3px rgba(38,112,237,.25); }
+.training-source-tag { margin-left:6px; padding:1px 6px; border-radius:8px; background:#fff4d6; color:#8a5a00; font-size:10px; font-weight:700; white-space:nowrap; }
+.training-import-report { display:grid; gap:8px; margin:0 0 12px; padding:12px 14px; border:1px solid #f0d58a; border-left:3px solid #d99a00; border-radius:10px; background:#fffbef; color:#4a3b12; font-size:12px; }
+.training-import-report>header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.training-import-report>p { margin:0; }
+.training-import-report tr.is-invalid td:nth-child(3), .training-import-report tr.is-stale td:nth-child(3) { color:#a52c2c; font-weight:700; }
+.training-import-report tr.is-unmatched td:nth-child(3), .training-import-report tr.is-duplicate td:nth-child(3) { color:#8a5a00; font-weight:700; }
+.training-import-needs { margin:0; padding-left:18px; }

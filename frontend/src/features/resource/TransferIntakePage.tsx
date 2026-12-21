@@ -72,6 +72,7 @@ type AssignmentOptions = {
   squads: SquadRecommendation[]
   receiving_root_id: number
   receiving_unit: string
+  ranking?: { priority: number; priority_label: string; reason: string }
 }
 type ConfirmationTarget = {
   transfer: TransferItem
@@ -169,7 +170,9 @@ async function responseError(response: Response, fallback: string) {
   }
 }
 
-export default function TransferIntakePage({ revision, onDataChanged, onPendingCountChange, highlightIds = [] }: {
+export default function TransferIntakePage({ revision, onDataChanged, onPendingCountChange, highlightIds = [], active = true, badgeActive = false }: {
+  active?: boolean
+  badgeActive?: boolean
   revision: number
   onDataChanged: () => void
   onPendingCountChange: (count: number) => void
@@ -194,30 +197,31 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
 
   // Copilot이 가리킨 전입자로 스크롤합니다.
   useEffect(() => {
-    if (!highlightKey || loading) return
+    if (!active || !highlightKey || loading) return
     document.querySelector('.rm-transfer-item.is-copilot-highlight')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [highlightKey, loading])
+  }, [active, highlightKey, loading])
   const [sampleNotice, setSampleNotice] = useState('')
 
   useEffect(() => {
+    if (!active && !badgeActive) return
     const controller = new AbortController()
-    fetch(`${API_BASE}/transfers?status=all`, { signal: controller.signal })
+    fetch(`${API_BASE}/transfers?status=${active ? 'all' : 'pending'}`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error(await responseError(response, '전입자 목록을 불러오지 못했습니다.'))
         return response.json() as Promise<TransferItem[]>
       })
       .then(result => {
         if (controller.signal.aborted) return
-        setTransfers(result)
+        if (active) setTransfers(result)
         onPendingCountChange(result.filter(transfer => transfer.status === 'pending').length)
         setError('')
       })
       .catch(cause => {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '전입자 목록을 불러오지 못했습니다.')
       })
-      .finally(() => { if (!controller.signal.aborted) setLoadedRevision(revision) })
+      .finally(() => { if (active && !controller.signal.aborted) setLoadedRevision(revision) })
     return () => controller.abort()
-  }, [revision, onPendingCountChange])
+  }, [active, badgeActive, revision, onPendingCountChange])
 
   const updateTrainingRecord = (index: number, changes: Partial<TrainingRecord>) => {
     setForm(current => ({
@@ -470,6 +474,10 @@ export default function TransferIntakePage({ revision, onDataChanged, onPendingC
             ⚠ 고발 검토 대상 경고가 있습니다. 검토용 표시이며 편성 자격과 우선순위에는 영향을 주지 않습니다.
           </p>}
           <section className="rm-transfer-recommendations" aria-label="분대 선택">
+            {confirmationTarget.options.ranking && <p className="rm-transfer-ranking" role="note">
+              전입자 순위 ({confirmationTarget.options.receiving_unit} 순위 기준): <strong>{confirmationTarget.options.ranking.priority_label}</strong>
+              {' · '}{confirmationTarget.options.ranking.reason}
+            </p>}
             {confirmationTarget.options.recommendations.length === 0
               && <div className="fr-transfer-failure" role="status">
                 <strong>{confirmationTarget.options.failed_rule ?? '편성 가능한 분대 없음'}</strong>

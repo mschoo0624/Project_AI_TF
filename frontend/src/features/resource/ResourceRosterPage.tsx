@@ -3,6 +3,11 @@ import { RosterHeading, RosterSummary, RosterPagination } from '../../components
 import type { FormEvent } from 'react'
 import { authenticatedFetch, readAuth } from '../auth/auth'
 import PersonProfileFields from './PersonProfileFields'
+import PanelDialog from '../../components/PanelDialog'
+import PersonResultEditor from './PersonResultEditor'
+import TrainingRecordCreateDialog from './TrainingRecordCreateDialog'
+import { CorrectionError } from './personResultCorrection'
+import type { PersonDetailTab } from './rosterNavigation'
 import TrainingHoursBar, { TrainingStatusChip } from './TrainingHoursBar'
 import type { TrainingHoursSummary } from './TrainingHoursBar'
 import { operationalStatusKeys, operationalStatusLabel, operationalStatusLabels, operationalStatusOptions } from './personStatus'
@@ -70,9 +75,11 @@ type TrainingRecord = {
   schedule_id?: number | null
   required_hours?: number | null
   notes: string | null
+  correction_reason_required?: boolean
 }
 
 type TrainingProgress = {
+  transfer_hours?: number
   service_year: number
   mobilization_status: string | null
   training_plan: { name: string; hours: number }[]
@@ -101,17 +108,6 @@ type RecalculationAudit = {
   changes: { entity: string; key: string; before: unknown; after: unknown }[]
 }
 
-type TrainingRecordForm = {
-  service_year: number
-  training_year: number
-  scheduled_date: string
-  training_type: string
-  training_round: number
-  attendance_status: string
-  training_hours: number
-  notes: string
-}
-
 type CreatePersonForm = {
   military_number: string
   name: string
@@ -130,7 +126,6 @@ type CreatePersonForm = {
   previous_training_hours: string
 }
 
-const trainingTypes = ['기본훈련', '동원훈련Ⅰ형', '동원훈련Ⅱ형', '작계훈련(전·후반기)']
 const personBranches = ['육군', '해군', '공군', '해병대']
 const personRanks = ['이병', '일병', '상병', '병장', '하사', '중사', '상사', '소위', '중위', '대위']
 const personMobilizationStatuses = ['동원지정', '동원미지정', '학생예비군', '일부보류', '해당없음']
@@ -239,7 +234,8 @@ async function responseError(response: Response, fallback: string) {
   }
 }
 
-export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent, detailPersonId, onCloseDetail }: {
+export default function ResourceRosterPage({ revision, onDataChanged, copilotFilter = null, onClearCopilotFilter, onOpenTrainingEvent, detailPersonId, onCloseDetail, detailReadOnly = false, linkedPersonId = null, linkedDetailTab = 'training', onPersonDetailNavigate, active = true }: {
+  active?: boolean
   revision: number
   onDataChanged: () => void
   copilotFilter?: { label: string; ids: string[] } | null
@@ -247,6 +243,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   onOpenTrainingEvent?: (scheduleId: number) => void
   detailPersonId?: string
   onCloseDetail?: () => void
+  detailReadOnly?: boolean
+  linkedPersonId?: string | null
+  linkedDetailTab?: PersonDetailTab
+  onPersonDetailNavigate?: (person: string | null, tab: PersonDetailTab, replace?: boolean) => void
 }) {
   const [squads, setSquads] = useState<Squad[]>([])
   const [people, setPeople] = useState<ResourcePerson[]>([])
@@ -271,15 +271,21 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [groupValue, setGroupValue] = useState<string | null>(null)
   const [rankYearOptionsVisible, setRankYearOptionsVisible] = useState(true)
   const [checked, setChecked] = useState<Set<string>>(() => new Set())
-  const [selectedId, setSelectedId] = useState<string | null>(detailPersonId ?? null)
+  const [selectedId, setSelectedId] = useState<string | null>(detailPersonId ?? linkedPersonId)
+  const [mainDetailTab, setMainDetailTab] = useState<PersonDetailTab>(linkedDetailTab)
+  const [seenDetailRoute, setSeenDetailRoute] = useState({ person: linkedPersonId, tab: linkedDetailTab })
   const [records, setRecords] = useState<TrainingRecord[]>([])
   const [trainingProgress, setTrainingProgress] = useState<TrainingProgress[]>([])
   const [recalculationAudit, setRecalculationAudit] = useState<RecalculationAudit[]>([])
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
-  const [detailTab, setDetailTab] = useState<'progress' | 'records' | 'results'>('progress')
-  const [recordForm, setRecordForm] = useState<TrainingRecordForm | null>(null)
-  const [editingRecord, setEditingRecord] = useState<number | null>(null)
+  const [detailReload, setDetailReload] = useState(0)
+  // 결과 정정의 최신 자료 조회도 현재 상세 화면과 함께 취소합니다.
+  const detailRequest = useRef<AbortController | null>(null)
+  const [editingRecord, setEditingRecord] = useState<TrainingRecord | null>(null)
+  const [editingYear, setEditingYear] = useState<number | null>(null)
+  const [creatingTrainingYear, setCreatingTrainingYear] = useState<number | null>(null)
+  const [editorMessage, setEditorMessage] = useState('')
   const [actionError, setActionError] = useState('')
   const [assignmentLoading, setAssignmentLoading] = useState(false)
   const [createPersonOpen, setCreatePersonOpen] = useState(false)
@@ -295,6 +301,17 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   const [dragWidth, setDragWidth] = useState<{ key: RosterColumn; width: number } | null>(null)
   const [columnOptionsOpen, setColumnOptionsOpen] = useState(false)
   const tableRef = useRef<HTMLTableElement>(null)
+
+  if (seenDetailRoute.person !== linkedPersonId || seenDetailRoute.tab !== linkedDetailTab) {
+    setSeenDetailRoute({ person: linkedPersonId, tab: linkedDetailTab })
+    if (seenDetailRoute.person !== linkedPersonId) {
+      setSelectedId(linkedPersonId)
+      setRecords([]); setTrainingProgress([]); setRecalculationAudit([])
+      setDetailError(''); setActionError(''); setEditingRecord(null); setEditingYear(null); setEditorMessage('')
+      setDetailLoading(Boolean(linkedPersonId))
+    }
+    setMainDetailTab(linkedDetailTab)
+  }
 
   const saveLayout = (next: RosterTableLayout) => {
     setLayout(next)
@@ -345,6 +362,7 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   }
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     fetch(`${API_BASE}/squads`, { signal: controller.signal })
       .then(async response => {
@@ -354,9 +372,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       .then(result => { if (!controller.signal.aborted) setSquads(result) })
       .catch(() => { if (!controller.signal.aborted) setSquads([]) })
     return () => controller.abort()
-  }, [revision])
+  }, [active, revision])
 
   useEffect(() => {
+    if (!active) return
     const controller = new AbortController()
     // 이름·군번 검색 및 나머지 필터는 로컬에 보관하여 탭 전환 중에도 유지합니다.
     const load = async () => {
@@ -368,18 +387,19 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         const result = await response.json() as ResourcePerson[]
         if (!controller.signal.aborted) setPeople(result)
       } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '인원 목록을 불러오지 못했습니다.')
+        if (!controller.signal.aborted) setError(detailReadOnly || onPersonDetailNavigate ? '인원 정보를 불러오지 못했습니다. 다시 불러오기를 눌러 주세요.' : cause instanceof Error ? cause.message : '인원 목록을 불러오지 못했습니다.')
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
     }
     void load()
     return () => controller.abort()
-  }, [revision])
+  }, [active, revision, detailReload, detailReadOnly, onPersonDetailNavigate])
 
   useEffect(() => {
-    if (!selectedId) return
+    if (!active || !selectedId) return
     const controller = new AbortController()
+    detailRequest.current = controller
     const load = async () => {
       setDetailLoading(true)
       setDetailError('')
@@ -398,14 +418,17 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
           setRecalculationAudit(result.recalculation_audit ?? [])
         }
       } catch (cause) {
-        if (!controller.signal.aborted) setDetailError(cause instanceof Error ? cause.message : '훈련 기록을 불러오지 못했습니다.')
+        if (!controller.signal.aborted) setDetailError(detailReadOnly ? '훈련 정보를 불러오지 못했습니다. 다시 불러오기를 눌러 주세요.' : cause instanceof Error ? cause.message : '훈련 기록을 불러오지 못했습니다.')
       } finally {
         if (!controller.signal.aborted) setDetailLoading(false)
       }
     }
     void load()
-    return () => controller.abort()
-  }, [selectedId, revision])
+    return () => {
+      controller.abort()
+      if (detailRequest.current === controller) detailRequest.current = null
+    }
+  }, [active, selectedId, revision, detailReload, detailReadOnly])
 
   // Copilot 검색 결과(군번 목록)는 기존 검색 조건 위에 한 번 더 걸립니다.
   const copilotIds = useMemo(() => copilotFilter ? new Set(copilotFilter.ids) : null, [copilotFilter])
@@ -573,12 +596,18 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     ? '-' : (squadNames.get(person.squad_id) ?? `${person.squad_id}번 분대`)
 
   const openPerson = (id: string) => {
-    setRecords([]); setTrainingProgress([]); setRecalculationAudit([]); setDetailError(''); setActionError(''); setRecordForm(null); setEditingRecord(null)
-    setDetailTab('progress'); setDetailLoading(true); setSelectedId(id)
+    setRecords([]); setTrainingProgress([]); setRecalculationAudit([]); setDetailError(''); setActionError(''); setEditingRecord(null); setEditingYear(null); setCreatingTrainingYear(null); setEditorMessage('')
+    setMainDetailTab('training'); setDetailLoading(true); setSelectedId(id)
+    onPersonDetailNavigate?.(id, 'training')
   }
   const closePerson = () => {
-    setSelectedId(null); setRecords([]); setDetailError(''); setActionError(''); setRecordForm(null); setEditingRecord(null)
+    setSelectedId(null); setRecords([]); setDetailError(''); setActionError(''); setEditingRecord(null); setEditingYear(null); setCreatingTrainingYear(null); setEditorMessage('')
     onCloseDetail?.()
+    onPersonDetailNavigate?.(null, 'training')
+  }
+  const changeDetailTab = (tab: PersonDetailTab) => {
+    setMainDetailTab(tab)
+    onPersonDetailNavigate?.(selectedId, tab, true)
   }
   const confirmPersonAssignment = async (person: ResourcePerson, squadId: number, reviewAcknowledged: boolean) => {
     const response = await authenticatedFetch(`${API_BASE}/squads/assignments/confirm`, {
@@ -631,68 +660,11 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
       setAssignmentLoading(false)
     }
   }
-  const refreshDetails = () => {
-    if (!selectedId) return
-    setDetailError('')
-    setDetailLoading(true)
-    fetch(`${API_BASE}/reservists/${encodeURIComponent(selectedId)}/training-hours`)
-      .then(async response => {
-        if (!response.ok) throw new Error(await responseError(response, '훈련 정보를 불러오지 못했습니다.'))
-        return response.json() as Promise<{ records: TrainingRecord[]; progress: TrainingProgress[] }>
-      })
-      .then(result => { setRecords(result.records ?? []); setTrainingProgress(result.progress ?? []) })
-      .catch(cause => setActionError(cause instanceof Error ? cause.message : '훈련 정보를 불러오지 못했습니다.'))
-      .finally(() => setDetailLoading(false))
-  }
-  const startAddRecord = () => {
-    const serviceYear = selected?.service_year && selected.service_year <= 8 ? selected.service_year : 1
-    setActionError(''); setEditingRecord(null); setRecordForm({
-      service_year: serviceYear, training_year: new Date().getFullYear(), training_type: '기본훈련',
-      scheduled_date: '', training_round: 1, attendance_status: 'scheduled', training_hours: 0, notes: '',
-    })
-    setDetailTab('records')
-  }
-  const startEditRecord = (record: TrainingRecord) => {
-    setActionError(''); setEditingRecord(record.id); setRecordForm({
-      service_year: record.education_year, training_year: record.training_year ?? new Date().getFullYear(),
-      scheduled_date: record.scheduled_date ?? '',
-      training_type: record.training_type, training_round: record.training_round,
-      attendance_status: record.attendance_status, training_hours: record.training_hours, notes: record.notes ?? '',
-    })
-    setDetailTab('records')
-  }
-  const saveRecord = async () => {
-    if (!selectedId || !recordForm) return
-    const expectedVersion = editingRecord === null
-      ? undefined
-      : records.find(record => record.id === editingRecord)?.version
-    if (editingRecord !== null && expectedVersion === undefined) {
-      setActionError('훈련 기록을 새로고침한 뒤 다시 수정해 주세요.')
-      return
-    }
-    const url = editingRecord === null
-      ? `${API_BASE}/reservists/${encodeURIComponent(selectedId)}/training-hours`
-      : `${API_BASE}/reservists/${encodeURIComponent(selectedId)}/training-hours/${editingRecord}`
-    try {
-      const response = await fetch(url, {
-        method: editingRecord === null ? 'POST' : 'PATCH',
-        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
-          ...recordForm,
-          ...(expectedVersion === undefined ? {} : { expected_version: expectedVersion }),
-          scheduled_date: recordForm.scheduled_date || null,
-        }),
-      })
-      if (!response.ok) throw new Error(await responseError(response, '훈련 기록 저장에 실패했습니다.'))
-      setRecordForm(null); setEditingRecord(null); refreshDetails()
-    } catch (cause) { setActionError(cause instanceof Error ? cause.message : '훈련 기록 저장에 실패했습니다.') }
-  }
-  const deleteRecord = async (id: number) => {
-    if (!selectedId || !window.confirm('이 훈련 기록을 삭제하시겠습니까?')) return
-    try {
-      const response = await fetch(`${API_BASE}/reservists/${encodeURIComponent(selectedId)}/training-hours/${id}`, { method: 'DELETE' })
-      if (!response.ok) throw new Error(await responseError(response, '훈련 기록 삭제에 실패했습니다.'))
-      refreshDetails()
-    } catch (cause) { setActionError(cause instanceof Error ? cause.message : '훈련 기록 삭제에 실패했습니다.') }
+  const editYear = (year: number) => {
+    const rows = records.filter(record => record.education_year === year)
+    if (rows.length === 0) setCreatingTrainingYear(year)
+    else if (rows.length === 1) setEditingRecord(rows[0])
+    else setEditingYear(year)
   }
   const submitCreatePerson = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -914,9 +886,10 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         <RosterPagination total={filtered.length} page={actualPage} pageSize={pageSize} onPageChange={setPage} label="인원 목록 페이지" />
       </section>
     </div>}
-    {detailPersonId && !selected && <div className="rm-person-detail-backdrop">
-      <section className="rm-person-detail" role="dialog" aria-modal="true" aria-label="대상자 상세 정보">
+    {(detailPersonId || linkedPersonId) && !selected && <div className="rm-person-detail-backdrop">
+      <section className="rm-person-detail" role={detailReadOnly ? 'region' : 'dialog'} aria-modal={detailReadOnly ? undefined : true} aria-label="대상자 상세 정보">
         <header className="rm-detail-heading"><h2>대상자 상세 정보</h2><div className="rm-detail-heading-actions">
+          {(detailReadOnly || onPersonDetailNavigate) && <button type="button" onClick={() => setDetailReload(value => value + 1)}>다시 불러오기</button>}
           <button type="button" onClick={closePerson}>닫기</button>
         </div></header>
         <div className="rm-detail-body"><p className="rm-detail-note" role={error || !loading ? 'alert' : 'status'}>
@@ -927,52 +900,115 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
     {selected && <div className="rm-person-detail-backdrop" onMouseDown={event => {
       if (event.target === event.currentTarget) closePerson()
     }}>
-      <section className="rm-person-detail" role="dialog" aria-modal="true" aria-label="대상자 상세 정보">
+      <section className="rm-person-detail" role={detailReadOnly ? 'region' : 'dialog'} aria-modal={detailReadOnly ? undefined : true} aria-label="대상자 상세 정보">
       <header className="rm-detail-heading"><h2>대상자 상세 정보</h2><div className="rm-detail-heading-actions">
-        {selected.squad_id === null && <button type="button" className="rm-detail-auto-assign"
+        {(detailReadOnly || onPersonDetailNavigate) && <button type="button" onClick={() => setDetailReload(value => value + 1)}>다시 불러오기</button>}
+        {!detailReadOnly && selected.squad_id === null && <button type="button" className="rm-detail-auto-assign"
           disabled={assignmentLoading || !selected.operational_statuses.includes('편성 가능')}
           title={selected.operational_statuses.includes('편성 가능') ? '동원 분류와 무관하게 같은 직책의 호환 분대에 자동편성' : '활성·1년차 이상·직책 등록이 필요하며, 학생예비군과 현재 보류·연기·일부보류 대상자는 제외됩니다.'}
           onClick={() => void autoAssignPerson()}>{assignmentLoading ? '편성 중...' : '자동편성'}</button>}
-        <button type="button" onClick={closePerson}>닫기</button>
+        <button type="button" autoFocus={detailReadOnly} onClick={closePerson}>닫기</button>
       </div></header>
       <div className="rm-detail-body">
         <div className="rm-detail-person"><span className="rm-detail-avatar" aria-hidden="true">♙</span><div>
           <h3>{selected.name}</h3><p>군번: {selected.military_number}</p>
           <span className="rm-detail-tag">{squadLabel(selected)}</span>
         </div></div>
-        <details className="rm-person-information">
-          <summary>인적사항 펼치기 · 수정</summary>
-          <PersonProfileFields key={selected.military_number} person={selected} squadName={squadLabel(selected)} onSaved={updated => {
+        <nav className="rm-detail-tabs" role="tablist" aria-label="대상자 상세 탭">
+          {([['training', '훈련현황'], ['card', '편성카드']] as const).map(([tab, label]) => <button key={tab}
+            type="button" role="tab" id={`detail-${detailPersonId ? 'embedded' : 'roster'}-${selected.military_number}-${tab}-tab`}
+            aria-controls={`detail-${detailPersonId ? 'embedded' : 'roster'}-${selected.military_number}-${tab}`}
+            aria-selected={mainDetailTab === tab} tabIndex={mainDetailTab === tab ? 0 : -1}
+            className={mainDetailTab === tab ? 'is-active' : ''} onClick={() => changeDetailTab(tab)}
+            onKeyDown={event => {
+              const next = event.key === 'Home' ? 'training' : event.key === 'End' ? 'card'
+                : ['ArrowLeft', 'ArrowRight'].includes(event.key) ? tab === 'card' ? 'training' : 'card' : null
+              if (!next) return
+              event.preventDefault()
+              changeDetailTab(next)
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`[aria-controls$="-${next}"]`)?.focus()
+            }}>{label}</button>)}
+        </nav>
+        <section className="rm-detail-card" hidden={mainDetailTab !== 'card'} role="tabpanel"
+          id={`detail-${detailPersonId ? 'embedded' : 'roster'}-${selected.military_number}-card`}
+          aria-labelledby={`detail-${detailPersonId ? 'embedded' : 'roster'}-${selected.military_number}-card-tab`}>
+          <div className="rm-training-panel-heading"><h4>인적사항</h4>
+            <FormationCardDownloadButton key={selected.military_number} militaryNumber={selected.military_number} name={selected.name} />
+          </div>
+          <PersonProfileFields key={selected.military_number} readOnly={detailReadOnly} person={selected} squadName={squadLabel(selected)} onSaved={updated => {
             const oldNumber = selected.military_number
             setPeople(current => current.map(person => person.military_number === oldNumber ? { ...person, ...updated } : person))
             setSelectedId(current => current === oldNumber ? updated.military_number : current)
             setChecked(current => { const next = new Set(current); if (next.delete(oldNumber)) next.add(updated.military_number); return next })
+            if (updated.military_number !== oldNumber) onPersonDetailNavigate?.(updated.military_number, 'card', true)
             onDataChanged()
           }} />
-        </details>
-        <nav className="rm-detail-tabs" aria-label="훈련 상세 메뉴">
-          <button type="button" className={detailTab === 'progress' ? 'is-active' : ''} onClick={() => setDetailTab('progress')}>훈련 현황</button>
-          <button type="button" className={detailTab === 'results' ? 'is-active' : ''} onClick={() => setDetailTab('results')}>훈련 결과</button>
-          <button type="button" className={`rm-detail-tab--records${detailTab === 'records' ? ' is-active' : ''}`} onClick={() => setDetailTab('records')}>훈련 기록 ({records.length})</button>
-        </nav>
+        </section>
+        <section hidden={mainDetailTab !== 'training'} role="tabpanel"
+          id={`detail-${detailPersonId ? 'embedded' : 'roster'}-${selected.military_number}-training`}
+          aria-labelledby={`detail-${detailPersonId ? 'embedded' : 'roster'}-${selected.military_number}-training-tab`}>
+        {editorMessage && <p className="rm-detail-note" role="status">{editorMessage}</p>}
         {actionError && <p className="rm-detail-note rm-error">{actionError}</p>}
         {detailLoading ? <p className="rm-detail-note">훈련 정보를 불러오는 중입니다.</p>
           : detailError ? <p className="rm-detail-note rm-error">{detailError}</p>
-          : detailTab === 'progress' ? <TrainingProgressPanel
+          : <TrainingProgressPanel
               person={selected}
               currentYear={selected.service_year}
               progress={trainingProgress}
               records={records}
               audit={recalculationAudit}
               onOpenTrainingEvent={onOpenTrainingEvent}
-            />
-          : detailTab === 'results' ? <TrainingResultsPanel currentYear={selected.service_year} records={records} progress={trainingProgress} />
-          : <TrainingRecordsPanel records={records} form={recordForm} editingId={editingRecord}
-              onAdd={startAddRecord} onEdit={startEditRecord} onChange={setRecordForm} onCancel={() => { setRecordForm(null); setEditingRecord(null) }}
-              onSave={saveRecord} onDelete={deleteRecord} />}
+              onEditYear={detailReadOnly ? undefined : editYear}
+              onEditRecord={detailReadOnly ? undefined : setEditingRecord}
+              onAddPlannedYear={detailReadOnly ? undefined : setCreatingTrainingYear}
+            />}
+        </section>
       </div>
       </section>
     </div>}
+    {selected && editingYear !== null && <PanelDialog title={`${editingYear}년차 수정할 훈련 선택`} className="rm-result-dialog" onClose={() => setEditingYear(null)}>
+      <div className="rm-result-dialog-body"><p>연차 전체의 시간을 직접 바꾸지 않고, 수정할 훈련 기록 한 건을 선택합니다.</p>
+        {records.filter(record => record.education_year === editingYear).map(record => <button type="button" className="rm-year-record-choice" key={record.id}
+          onClick={() => { setEditingYear(null); setEditingRecord(record) }}>
+          {record.training_type} · {record.training_round}차 · {record.scheduled_date ?? '일정 미부과'} · {record.training_hours}시간
+        </button>)}
+      </div>
+    </PanelDialog>}
+    {selected && editingRecord && <PersonResultEditor key={`${selected.military_number}-${editingRecord.id}`} person={selected.military_number}
+      record={editingRecord} onClose={() => setEditingRecord(null)}
+      onSaved={() => {
+        setEditingRecord(null); setEditorMessage('훈련 결과 1건을 저장했습니다.'); onDataChanged()
+      }}
+      onRefresh={async () => {
+        const signal = detailRequest.current?.signal
+        if (!signal) throw new DOMException('상세 조회가 종료되었습니다.', 'AbortError')
+        signal.throwIfAborted()
+        const response = await authenticatedFetch(`${API_BASE}/reservists/${encodeURIComponent(selected.military_number)}/training-hours`, { signal }, { preserveSessionOnUnauthorized: true })
+        signal.throwIfAborted()
+        if (!response.ok) throw new CorrectionError('최신 훈련 자료를 불러오지 못했습니다. 권한과 연결 상태를 확인해 주세요.', response.status, response.headers.get('X-Request-ID') ?? '')
+        const data = await response.json() as { records: TrainingRecord[]; progress: TrainingProgress[]; recalculation_audit: RecalculationAudit[] }
+        signal.throwIfAborted()
+        setRecords(data.records); setTrainingProgress(data.progress); setRecalculationAudit(data.recalculation_audit)
+        return data.records.find(record => record.id === editingRecord.id) ?? null
+      }} />}
+    {selected && creatingTrainingYear !== null && <TrainingRecordCreateDialog
+      key={`${selected.military_number}-${creatingTrainingYear}`}
+      person={selected.military_number}
+      serviceYear={creatingTrainingYear}
+      planned={creatingTrainingYear > (selected.service_year ?? creatingTrainingYear)}
+      trainingTypes={[...new Set([
+        ...trainingProgress.find(item => item.service_year === creatingTrainingYear)?.training_plan.map(plan => plan.name) ?? [],
+        ...records.filter(record => record.education_year === creatingTrainingYear).map(record => record.training_type),
+      ])]}
+      onClose={() => setCreatingTrainingYear(null)}
+      onSaved={() => {
+        setCreatingTrainingYear(null)
+        setEditorMessage(creatingTrainingYear > (selected.service_year ?? creatingTrainingYear)
+          ? `${creatingTrainingYear}년차 훈련 예정 기록을 추가했습니다.`
+          : `${creatingTrainingYear}년차 훈련 기록을 추가했습니다.`)
+        onDataChanged()
+      }}
+    />}
     {createPersonOpen && <div className="rm-create-person-backdrop" onMouseDown={event => {
       if (event.target === event.currentTarget && !createPersonLoading) setCreatePersonOpen(false)
     }}>
@@ -1011,15 +1047,22 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
   </div>
 }
 
-function TrainingProgressPanel({ person, currentYear, progress, records, audit, onOpenTrainingEvent }: {
+function TrainingProgressPanel({ person, currentYear, progress, records, audit, onOpenTrainingEvent, onEditYear, onEditRecord, onAddPlannedYear }: {
   person: Pick<ResourcePerson, 'military_number' | 'name'>
   currentYear: number | null
   progress: TrainingProgress[]
   records: TrainingRecord[]
   audit: RecalculationAudit[]
   onOpenTrainingEvent?: (scheduleId: number) => void
+  onEditYear?: (year: number) => void
+  onEditRecord?: (record: TrainingRecord) => void
+  onAddPlannedYear?: (year: number) => void
 }) {
-  const years = progress.filter(item => item.service_year > 0 && (currentYear === null || item.service_year <= currentYear))
+  const plannedYears = new Set(records
+    .filter(record => ['scheduled', '훈련 예정'].includes(record.attendance_status))
+    .map(record => record.education_year))
+  const years = progress.filter(item => item.service_year > 0
+    && (currentYear === null || item.service_year <= currentYear || plannedYears.has(item.service_year)))
   return <div className="rm-training-panel rm-training-panel--full">
     <div className="rm-training-panel-heading"><h4>연차별 현황</h4>
       <FormationCardDownloadButton key={person.military_number} militaryNumber={person.military_number} name={person.name} />
@@ -1043,38 +1086,38 @@ function TrainingProgressPanel({ person, currentYear, progress, records, audit, 
         over_limit: item.over_limit,
       }
       const yearRecords = records.filter(record => record.education_year === item.service_year)
-      const typeIIRounds = [...new Set([
-        ...item.training_plan.map(plan => plan.name),
-        ...yearRecords.map(record => record.training_type),
-      ].filter(isTypeIITraining))]
-      return <section className="training-hours-year-card" key={item.service_year}>
+      const canEditYear = onEditYear && (currentYear === null || item.service_year <= currentYear)
+      return <section className="training-hours-year-card" key={item.service_year} aria-label={`${item.service_year}년차 훈련현황`}>
         <div className="training-hours-year-heading">
           <strong>{item.service_year}년차{item.service_year === currentYear ? ' · 현재' : ''}</strong>
+          <div className="rm-year-heading-actions">
+          {canEditYear && <button type="button" className="rm-btn rm-year-edit"
+            title={yearRecords.length ? '수정할 훈련 기록을 선택합니다.' : '훈련 기록이 없어 새 기록을 추가합니다.'}
+            aria-label={`${item.service_year}년차 훈련 결과 ${yearRecords.length ? '수정' : '추가'}`}
+            onClick={() => onEditYear(item.service_year)}>{yearRecords.length ? '수정' : '추가'}</button>}
           <TrainingStatusChip
             summary={summary}
             statusLabel={summary.training_status === 'NEEDS_REVIEW'
               ? 'NEEDS_REVIEW'
               : summary.training_status}
           />
-        </div>
-        <TrainingHoursBar summary={summary} size="full" />
-        {typeIIRounds.map(trainingType => <div className="training-hours-round-group" key={trainingType}>
-          <strong className="training-hours-round-title">{trainingType}</strong>
-          <div className="training-hours-rounds" aria-label={`${item.service_year}년차 ${trainingType} 차수별 결과`}>
-            {buildYearRounds(yearRecords.filter(record => record.training_type === trainingType), item.service_year).map(round => (
-              <div className={`training-hours-round training-hours-round--${round.kind}`} key={round.round}>
-                <strong>{round.round}차 · {round.label}</strong>
-                <small>{round.trainingHours > 0 ? `${round.trainingHours}시간` : '시간 미기록'}</small>
-                {round.scheduleId != null && onOpenTrainingEvent && <button
-                  type="button"
-                  onClick={() => { if (round.scheduleId != null) onOpenTrainingEvent(round.scheduleId) }}
-                >훈련 일정 보기</button>}
-              </div>
-            ))}
           </div>
-        </div>)}
+        </div>
+        <TrainingHoursBar summary={summary} size="full"
+          onActivate={canEditYear && yearRecords.length ? () => onEditYear(item.service_year) : undefined} />
+        {item.service_year === currentYear && onAddPlannedYear
+          && progress.some(next => next.service_year === item.service_year + 1)
+          && <button type="button" className="rm-year-add" aria-label={`${item.service_year + 1}년차 훈련 예정 추가`}
+            title={`${item.service_year + 1}년차 훈련 예정 추가`}
+            onClick={() => onAddPlannedYear(item.service_year + 1)}><span aria-hidden="true">+</span></button>}
+        {item.service_year === currentYear && item.transfer_hours != null && item.transfer_hours > 0 &&
+          <div className="training-hours-copy"><small>올해 전입 인정 {item.transfer_hours}시간</small></div>}
+        <TrainingResultsPanel currentYear={currentYear} records={yearRecords} progress={progress}
+          serviceYears={[item.service_year]} compact onOpenTrainingEvent={onOpenTrainingEvent} />
+        <TrainingRecordsPanel records={yearRecords} onEdit={canEditYear ? onEditRecord : undefined} />
       </section>
     })}
+    {years.length === 0 && <><p className="rm-detail-note">표시할 연차별 훈련 현황이 없습니다.</p><TrainingRecordsPanel records={records} onEdit={onEditRecord} /></>}
     <details className="training-hours-audit">
       <summary>훈련 감사 이력 ({audit.length})</summary>
       {audit.length === 0 ? <p>표시할 감사 이력이 없습니다.</p> : <div className="training-hours-audit-list">
@@ -1115,8 +1158,6 @@ type RoundCell = {
 }
 const isTypeITraining = (trainingType: string) =>
   ['동원훈련Ⅰ형', '동원훈련I형', '동원훈련1형'].includes(trainingType.replace(/\s/g, ''))
-const isTypeIITraining = (trainingType: string) =>
-  ['동원훈련Ⅱ형', '동원훈련II형', '동원훈련2형'].includes(trainingType.replace(/\s/g, ''))
 const prosecutionLabel = (status: string, hasCause: boolean, kind: RoundStatusKind) =>
   !hasCause ? status : kind === 'absent' ? '무단불참 · 고발 대상' : `${status} · 무단불참 고발 사유 있음`
 
@@ -1188,22 +1229,25 @@ function buildSingleStatus(records: TrainingRecord[]): RoundCell {
     scheduleId: latest?.schedule_id,
   }
 }
-function TrainingResultsPanel({ currentYear, records, progress }: {
+function TrainingResultsPanel({ currentYear, records, progress, serviceYears, compact = false, onOpenTrainingEvent }: {
   currentYear: number | null
   records: TrainingRecord[]
   progress: TrainingProgress[]
+  serviceYears?: number[]
+  compact?: boolean
+  onOpenTrainingEvent?: (scheduleId: number) => void
 }) {
-  const years = currentYear === null ? [] : Array.from({ length: currentYear }, (_, index) => index + 1)
-  return <div className="rm-training-panel">
-    <div className="rm-training-panel-heading"><h4>차수별 훈련 결과</h4><span>현재 및 과거 연차 · 훈련 종류별 결과와 이수시간</span></div>
+  const years = serviceYears ?? (currentYear === null ? [] : Array.from({ length: currentYear }, (_, index) => index + 1))
+  return <div className={`rm-training-panel${compact ? ' rm-training-panel--annual' : ''}`}>
+    {!compact && <div className="rm-training-panel-heading"><h4>차수별 훈련 결과</h4><span>현재 및 과거 연차 · 훈련 종류별 결과와 이수시간</span></div>}
     {years.length === 0 ? <p className="rm-detail-note">해당 연차의 훈련 결과가 없습니다.</p> : <div className="rm-round-grid">
       {years.map(year => {
         const yearRecords = records.filter(record => record.education_year === year)
-        const trainingTypes = [...new Set(yearRecords.map(record => record.training_type))]
-        const hasAnyRecord = trainingTypes.length > 0
         const annualProgress = progress.find(item => item.service_year === year)
+        const trainingTypes = [...new Set([...annualProgress?.training_plan.map(plan => plan.name) ?? [], ...yearRecords.map(record => record.training_type)])]
+        const hasAnyRecord = trainingTypes.length > 0
         return <div className="rm-round-grid-row" key={year}>
-          <span className="rm-round-grid-year">{year}년차{annualProgress && <small>{annualProgress.completed_hours}/{annualProgress.required_hours}시간</small>}</span>
+          {!compact && <span className="rm-round-grid-year">{year}년차{annualProgress && <small>{annualProgress.completed_hours}/{annualProgress.required_hours}시간</small>}</span>}
           <div className="rm-round-grid-groups">
             {trainingTypes.map(type => {
               const typeRecords = yearRecords.filter(record => record.training_type === type)
@@ -1219,6 +1263,8 @@ function TrainingResultsPanel({ currentYear, records, progress }: {
                     {cell.requiredHours != null
                       ? <small>{cell.trainingHours ?? 0}/{cell.requiredHours}시간</small>
                       : (cell.trainingHours ?? 0) > 0 && <small>{cell.trainingHours}시간</small>}
+                    {cell.scheduleId != null && onOpenTrainingEvent && <button type="button"
+                      onClick={() => { if (cell.scheduleId != null) onOpenTrainingEvent(cell.scheduleId) }}>훈련 일정 보기</button>}
                   </div>)}
                 </div>
               </div>
@@ -1235,36 +1281,20 @@ function TrainingResultsPanel({ currentYear, records, progress }: {
   </div>
 }
 
-function TrainingRecordsPanel({
-  records, form, editingId, onAdd, onEdit, onChange, onCancel, onSave, onDelete,
-}: {
+function TrainingRecordsPanel({ records, onEdit }: {
   records: TrainingRecord[]
-  form: TrainingRecordForm | null
-  editingId: number | null
-  onAdd: () => void
-  onEdit: (record: TrainingRecord) => void
-  onChange: (form: TrainingRecordForm | null) => void
-  onCancel: () => void
-  onSave: () => void
-  onDelete: (id: number) => void
+  onEdit?: (record: TrainingRecord) => void
 }) {
-  const update = (key: keyof TrainingRecordForm, value: string | number) => {
-    if (form) onChange({ ...form, [key]: value })
-  }
-  return <div className="rm-training-panel rm-training-panel--records">
-    <div className="rm-training-panel-heading"><h4>훈련 기록</h4><button type="button" className="rm-btn rm-btn-primary" onClick={onAdd}>+ 기록 추가</button></div>
-    {form && <div className="rm-record-editor">
-      <label>복무연차<input type="number" min="1" max="8" value={form.service_year} onChange={event => update('service_year', Number(event.target.value))} /></label>
-      <label>훈련연도<input type="number" value={form.training_year} onChange={event => update('training_year', Number(event.target.value))} /></label>
-      <label>훈련일<input type="date" value={form.scheduled_date} onChange={event => update('scheduled_date', event.target.value)} /></label>
-      <label>훈련종류<select value={form.training_type} onChange={event => update('training_type', event.target.value)}>{trainingTypes.map(type => <option key={type}>{type}</option>)}</select></label>
-      <label>차수<select value={form.training_round} onChange={event => update('training_round', Number(event.target.value))}><option value={1}>1차</option><option value={2}>2차</option><option value={3}>3차</option></select></label>
-      <label>출결<select value={form.attendance_status} onChange={event => update('attendance_status', event.target.value)}><option value="scheduled">훈련 예정</option><option value="completed">이수</option><option value="참석">참석</option><option value="무단불참">무단불참</option><option value="postponed">연기</option><option value="보류">보류</option></select></label>
-      <label>훈련시간<input type="number" min="0" value={form.training_hours} onChange={event => update('training_hours', Number(event.target.value))} /></label>
-      <label className="wide">메모<input value={form.notes} onChange={event => update('notes', event.target.value)} /></label>
-      <div className="rm-record-actions wide"><button type="button" className="rm-btn" onClick={onCancel}>취소</button><button type="button" className="rm-btn rm-btn-primary" onClick={onSave}>{editingId === null ? '추가' : '저장'}</button></div>
+  return <details className="rm-annual-records" open={records.length > 0}>
+    <summary>훈련 기록 · 메모 ({records.length})</summary>
+    {records.length === 0 ? <p className="rm-detail-note">등록된 훈련 기록이 없습니다.</p> : <div className="rm-record-table-wrap">
+      <table className="rm-record-table"><thead><tr><th>훈련일</th><th>종류</th><th>차수</th><th>결과</th><th>인정시간</th><th>메모</th>{onEdit && <th>관리</th>}</tr></thead>
+        <tbody>{records.map(record => <tr key={record.id}><td>{record.scheduled_date ?? '일정 미부과'}</td><td>{record.training_type}</td><td>{record.training_round}차</td>
+          <td>{effectiveAttendanceStatus(record) === '조기퇴소' ? '조기퇴소' : roundStatusLabel[attendanceKind(effectiveAttendanceStatus(record))]}</td>
+          <td>{record.training_hours}시간</td><td>{record.notes || '-'}</td>
+          {onEdit && <td><button type="button" className="rm-record-action" onClick={() => onEdit(record)}
+            aria-label={`${record.training_type} ${record.training_round}차 ${record.scheduled_date ?? ''} 결과 수정`}>수정</button></td>}</tr>)}</tbody>
+      </table>
     </div>}
-    {records.length === 0 ? <p className="rm-detail-note">등록된 훈련 기록이 없습니다.</p> : <div className="rm-record-table-wrap"><table className="rm-record-table"><thead><tr><th>연차</th><th>훈련연도</th><th>훈련일</th><th>종류</th><th>차수</th><th>출결</th><th>시간</th><th>관리</th></tr></thead><tbody>{records.map(record => <tr key={record.id}><td>{record.education_year}년차</td><td>{record.training_year ?? '-'}</td><td>{record.scheduled_date ?? '-'}</td><td>{record.training_type}</td><td>{record.training_round}차</td><td>{record.attendance_status}</td><td>{record.training_hours}시간</td><td><button type="button" className="rm-record-action" onClick={() => onEdit(record)}>수정</button><button type="button" className="rm-record-action danger" onClick={() => onDelete(record.id)}>삭제</button></td></tr>)}</tbody></table></div>}
-    <p className="rm-detail-note">훈련시간은 해당 연차의 목표시간을 초과할 수 없습니다.</p>
-  </div>
+  </details>
 }

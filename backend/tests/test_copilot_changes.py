@@ -118,7 +118,7 @@ def test_exports_changed_people_with_what_and_when() -> None:
 	seed(db)
 	response = ask(db, "오늘 수정한 인원들 엑셀로 줘")
 	assert response.download.rows == 2
-	filename, content = exports.fetch(response.download.url.rsplit("/", 1)[1])
+	filename, content, _ = exports.lookup(response.download.url.rsplit("/", 1)[1])
 	rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig"))))
 	assert rows[0][-2:] == ["수정 내용", "마지막 수정"] and "오늘_수정된_인원" in filename
 	by_number = {row[0]: row for row in rows[1:]}
@@ -130,7 +130,7 @@ def test_previous_changed_list_exports_with_change_columns() -> None:
 	db = make_session()
 	seed(db)
 	response = ask(db, "이 명단 엑셀로 줘", ChatContext(label="오늘 수정된 인원", ids=["26-1"]))
-	_, content = exports.fetch(response.download.url.rsplit("/", 1)[1])
+	_, content, _ = exports.lookup(response.download.url.rsplit("/", 1)[1])
 	assert "수정 내용" in content.decode("utf-8-sig").splitlines()[0]
 	assert response.download.rows == 2  # 목록의 일부가 아니라 같은 기간의 수정 인원 전체를 다시 계산한다.
 
@@ -194,7 +194,7 @@ def test_exports_by_kind_and_keeps_kind_from_previous_list() -> None:
 	seed(db)
 	seed_approval(db)
 	response = ask(db, "결제한 인원들 액셀로 줘")
-	_, content = exports.fetch(response.download.url.rsplit("/", 1)[1])
+	_, content, _ = exports.lookup(response.download.url.rsplit("/", 1)[1])
 	rows = list(csv.reader(io.StringIO(content.decode("utf-8-sig"))))
 	assert [row[0] for row in rows[1:]] == ["26-3"] and rows[1][-2] == "결재 승인"
 	again = ask(db, "이 명단 엑셀로 줘", ChatContext(label="오늘 편성된 인원", ids=["26-1"]))

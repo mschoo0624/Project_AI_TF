@@ -59,15 +59,13 @@ def period_catalog(types):
         return candidate(id, label, 'window', [field], field=field, before=before,
                          after=after, **kwargs)
 
-    def setperiod(key, *children, warnings=(), provision=None, missing_messages=None):
+    def setperiod(key, *children, warnings=(), provision=None):
         postponement = key.startswith('postponement.')
         types[key]['period'] = dict(
             **source,
             provision=provision or ('제24조 및 별표 7의 해당 연기사유 기간' if postponement
                                    else '제23조: 보류사유 발생일부터 해소일까지'),
             warnings=list(warnings), children=list(children))
-        if missing_messages:
-            types[key]['period']['missing_messages'] = missing_messages
 
     # Normal employment lasts only for the documented qualifying appointment/job.
     for key in types:
@@ -92,8 +90,7 @@ def period_catalog(types):
                                          'custody_start', 'custody_end'),
               warnings=['사회봉사 6개월 요건과 처분 종류를 별도로 확인합니다. 모든 수감에 6개월을 일괄 적용하지 않습니다.'])
     for key in ('policy.basic_livelihood', 'policy.single_parent_low_income'):
-        setperiod(key, date_range('registration_submission', '보류 신청 접수일부터 자격 해소일까지',
-                                 None, 'designation_end', start_source='submitted'),
+        setperiod(key, date_range('registration_submission', '자격 해소일', None, 'designation_end'),
                   provision='제23조: 기초생활수급자·차상위계층 한부모가족 가장은 보류원서 제출일부터 보류사유 해소일까지')
     setperiod('policy.older_cadre', manual('cadre_period', '만 41세가 되는 해의 1월 1일 및 간부 신분 해소일 확인',
                                          ['context.applicant_birth_date', 'context.rank_group']),
@@ -118,27 +115,25 @@ def period_catalog(types):
         split_pattern=r'(?<=[.!?])\s+|\n')
     duration_fields = list(dict.fromkeys(['treatment_opinion', *anchors.values()]))
     for key in ('postponement.illness', 'policy.long_illness'):
-        submitted = {'start_source': 'submitted'} if key == 'policy.long_illness' else {}
+        long_illness = key == 'policy.long_illness'
         children = [date_range('treatment_dates', '문서에 명시된 치료 기간',
-                               None if submitted else 'treatment_start', 'treatment_end', **submitted),
+                               None if long_illness else 'treatment_start', 'treatment_end'),
                     candidate('treatment_duration', '치료 소견에 명시된 기간', 'duration', duration_fields,
-                              **duration_settings, **submitted)]
-        if not submitted:
+                              **duration_settings)]
+        if not long_illness:
             children.insert(0, date_range('admission', '입원부터 퇴원까지', 'admission_date', 'discharge_date'))
         setperiod(key, *children,
                   provision='제23조 제1항 제3호 라목 2) 라): 치료기간의 기준일 및 보류원서 제출일부터 치료 종료일까지'
-                  if submitted else '제24조 및 별표 7 제1호: 입원·질병·심신장애 사유 기간')
+                  if long_illness else '제24조 및 별표 7 제1호: 입원·질병·심신장애 사유 기간')
 
     setperiod('postponement.family',
               date_window('death', '사망일을 포함한 7일', 'death_date', 0, 6),
               date_range('care', '위독 가족 간호 필요 기간', 'care_start', 'care_end'))
     setperiod('postponement.disaster', date_range('recovery', '재난·재해 수습 기간', 'recovery_start', 'recovery_end'))
-    setperiod('postponement.exam', date_range('exam', '시험 응시 기간: 응시원서 접수일부터 시험 완료일까지', 'registration_date', 'exam_date', end_select='max',
-              start_source='submitted_if_missing', start_source_label='연기 신청일',
-              start_fallback_label='시험 응시 기간 초깃값: 원서 접수일 미기재 시 연기 신청일부터 시험 완료일까지'),
+    setperiod('postponement.exam', date_range('exam', '응시원서 접수일부터 시험 완료일까지',
+                                            'registration_date', 'exam_date', end_select='max'),
               manual('multistage_exam', '다단계 시험의 이전 단계 합격·발표 대기와 최초 훈련 부과일은 별도 확인', ['exam_stage']),
               provision='제24조 및 별표 7 제5호: 각종 시험응시',
-              missing_messages={'start_date': '응시원서 접수일과 연기 신청일을 확인할 수 없습니다. 시작일을 직접 확인하여 입력하세요.'},
               warnings=[
                   '다단계 시험은 이전 단계 합격 또는 합격 발표 대기 여부를 확인하세요. 제2차·제3차 표기만으로 합격일·발표일을 확정하지 않습니다.',
                   '최초 훈련 부과일 기준 6개월 이후의 다음 단계 시험은 연기 대상에서 제외됩니다.',

@@ -8,8 +8,7 @@ import ProsecutionPage from '../prosecution/ProsecutionPage'
 import TravelManagementPage from './TravelManagementPage'
 import { resourceTabs } from './resourceTabs'
 import type { ResourceTabId } from './resourceTabs'
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '/api'
+import type { PersonDetailTab, RosterRoute } from './rosterNavigation'
 
 type RosterSubTabId = 'people' | 'transfers'
 
@@ -21,7 +20,7 @@ export type CopilotView = {
 }
 
 export default function ResourceManagement(
-  { initialTab = 'organization', selectedTab, onTabChange, copilotView = null, dataRevision = 0, onClearCopilotFilter, onOpenTrainingEvent }: {
+  { initialTab = 'organization', selectedTab, onTabChange, copilotView = null, dataRevision = 0, onClearCopilotFilter, onOpenTrainingEvent, detailRoute = null, onPersonDetailNavigate }: {
     initialTab?: ResourceTabId
     selectedTab?: ResourceTabId
     onTabChange?: (tab: ResourceTabId) => void
@@ -29,6 +28,8 @@ export default function ResourceManagement(
     dataRevision?: number
     onClearCopilotFilter?: () => void
     onOpenTrainingEvent?: (scheduleId: number) => void
+    detailRoute?: RosterRoute | null
+    onPersonDetailNavigate?: (person: string | null, tab: PersonDetailTab, replace?: boolean) => void
   } = {},
 ) {
   const [localTab, setLocalTab] = useState<ResourceTabId>(initialTab)
@@ -46,6 +47,11 @@ export default function ResourceManagement(
     setSeenCopilotKey(copilotKey)
     if (copilotSubtab) setRosterSubTab(copilotSubtab)
   }
+  const [seenDetailRoute, setSeenDetailRoute] = useState(detailRoute)
+  if (detailRoute !== seenDetailRoute) {
+    setSeenDetailRoute(detailRoute)
+    if (detailRoute?.person) setRosterSubTab('people')
+  }
 
   const refreshResourceData = () => setRevision(value => value + 1)
 
@@ -54,18 +60,6 @@ export default function ResourceManagement(
     window.addEventListener('review-data-changed', refresh)
     return () => window.removeEventListener('review-data-changed', refresh)
   }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    fetch(`${API_BASE}/transfers`, { signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw new Error('전입자 수를 불러오지 못했습니다.')
-        return response.json() as Promise<unknown[]>
-      })
-      .then(transfers => { if (!controller.signal.aborted) setPendingTransfers(transfers.length) })
-      .catch(() => { if (!controller.signal.aborted) setPendingTransfers(0) })
-    return () => controller.abort()
-  }, [revision])
 
   return <section className={`rm-shell${activeTab === 'organization' ? ' rm-shell--organization' : ''}`} aria-label="자원관리">
     <nav className="rm-top-tabs" aria-label="자원관리 하위 메뉴">
@@ -87,25 +81,31 @@ export default function ResourceManagement(
           <button type="button" className={rosterSubTab === 'people' ? 'is-active' : ''}
             aria-current={rosterSubTab === 'people' ? 'page' : undefined} onClick={() => setRosterSubTab('people')}>편성인원목록</button>
           <button type="button" className={rosterSubTab === 'transfers' ? 'is-active' : ''}
-            aria-current={rosterSubTab === 'transfers' ? 'page' : undefined} onClick={() => setRosterSubTab('transfers')}>
+            aria-current={rosterSubTab === 'transfers' ? 'page' : undefined} onClick={() => {
+              setRosterSubTab('transfers')
+              if (detailRoute?.person) onPersonDetailNavigate?.(null, 'training')
+            }}>
             전입자{pendingTransfers > 0 && <span className="rm-transfer-tab-count" aria-label={`확인 대기 ${pendingTransfers}명`}>
               {pendingTransfers > 99 ? '99+' : pendingTransfers}
             </span>}
           </button>
         </nav>
         <div className="rm-roster-subtab-pane" hidden={rosterSubTab !== 'people'}>
-          <ResourceRosterPage revision={revision} onDataChanged={refreshResourceData}
+          <ResourceRosterPage active={activeTab === 'roster' && rosterSubTab === 'people'} revision={revision} onDataChanged={refreshResourceData}
+            linkedPersonId={detailRoute?.person ?? null} linkedDetailTab={detailRoute?.tab ?? 'training'}
+            onPersonDetailNavigate={onPersonDetailNavigate}
             copilotFilter={copilotView?.filter ?? null} onClearCopilotFilter={onClearCopilotFilter}
             onOpenTrainingEvent={onOpenTrainingEvent} />
         </div>
         <div className="rm-roster-subtab-pane" hidden={rosterSubTab !== 'transfers'}>
-          <TransferIntakePage revision={revision} onDataChanged={refreshResourceData} onPendingCountChange={setPendingTransfers}
+          <TransferIntakePage active={activeTab === 'roster' && rosterSubTab === 'transfers'} badgeActive={activeTab === 'roster'}
+            revision={revision} onDataChanged={refreshResourceData} onPendingCountChange={setPendingTransfers}
             highlightIds={copilotView?.highlight ?? []} />
         </div>
       </div>
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'organization'}>
-      <OrganizationPage revision={revision} onDataChanged={refreshResourceData} onOpenTrainingEvent={onOpenTrainingEvent} />
+      <OrganizationPage active={activeTab === 'organization'} revision={revision} onDataChanged={refreshResourceData} onOpenTrainingEvent={onOpenTrainingEvent} />
     </div>
     <div className="rm-tab-pane" hidden={activeTab !== 'hold'}>
       <ReviewManagement active={activeTab === 'hold'} />

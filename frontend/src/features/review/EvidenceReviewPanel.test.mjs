@@ -34,7 +34,7 @@ function label(node) {
   if (Array.isArray(node)) return node.map(label).join('')
   return label(node?.props?.children ?? '')
 }
-function harness(submission = source(), context = profile(), handleContext, extraProps = {}) {
+function harness(submission = source(), context = profile(), handleContext, extraProps = {}, overlaps = false) {
   let cursor = 0, changed = false, disposed = false, active = true
   const slots = [], effects = [], requests = [], highlights = [], corrections = []
   const react = {
@@ -58,12 +58,13 @@ function harness(submission = source(), context = profile(), handleContext, extr
     react, './approvalScope': helpers, './ProvisionDialog': { default: () => null },
     './classifierApi': {
       API_BASE: '/api', CLASSIFIER_BASE: '/classifier-api', analysisComplete: item => item.analysis_state === 'completed',
+      submissionDates: item => item.received_on,
       loadCatalog: async () => ({}), fieldValue: () => '—', jsonRequest: (method, body) => ({ method, body: JSON.stringify(body) }),
       correctDecision: async (...args) => { corrections.push(args); return { ...submission, review_revision: submission.review_revision + 1 } },
       request: async (url, init = {}) => {
         requests.push({ url, ...init })
         if (url.endsWith('/review-context')) return handleContext ? handleContext(url, init, context) : context
-        if (url.includes('/training-overlap?')) return { overlaps: false }
+        if (url.includes('/training-overlap?')) return { overlaps }
         if (url.endsWith('/review-checks')) return { ...submission, extraction: { ...submission.extraction }, review_checks: JSON.parse(init.body).checks, review_revision: submission.review_revision + 1 }
         throw new Error(`Unexpected request ${url}`)
       },
@@ -88,6 +89,84 @@ function harness(submission = source(), context = profile(), handleContext, extr
     dispose() { disposed = true; slots.forEach(slot => slot?.cleanup?.()) },
   }
 }
+
+test('review boxes retain the yellow visible field warnings even when checked', async t => {
+  const h = harness(source({
+    extraction: { fields: {
+      diagnosis: { value: '진단', status: 'unresolved', evidence: [] },
+      document_title: { value: '진단서', status: 'conflicting', evidence: [] },
+      subject_name: { value: '대상자', status: 'observed', evidence: [] },
+    } },
+    review_items: [
+      { id: 'injury', label: '질병', fields: ['diagnosis'] },
+      { id: 'document_type', label: '서류', fields: ['document_title'] },
+      { id: 'issuer', label: '발급기관', fields: [] },
+      { id: 'normal', label: '정상', fields: ['subject_name'] },
+    ],
+    review_checks: { injury: true, document_type: true },
+  }))
+  t.after(() => h.dispose())
+  const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
+  assert.match(boxes[0].props.className, /--warning/)
+  assert.match(boxes[1].props.className, /--warning/)
+  assert.match(boxes[2].props.className, /--warning/)
+  assert.equal(boxes[3].props.className, 'review-evidence-check')
+})
+
+test('hidden failed checks do not override visible review warnings', async t => {
+  const h = harness(source({
+    extraction: { fields: { diagnosis: { value: '진단', status: 'unresolved', evidence: [] } } },
+    review_items: [{ id: 'injury', label: '질병', fields: ['diagnosis'] }, { id: 'other', label: '기타', fields: ['document_title'] }],
+    verification: { checks: [{ id: 'condition', status: 'fail', values: { diagnosis: '진단' } }] },
+  }))
+  t.after(() => h.dispose())
+  const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
+  assert.match(boxes[0].props.className, /--warning/)
+  assert.equal(boxes[1].props.className, 'review-evidence-check')
+})
+
+test('linked identity and overlapping dates stay neutral despite hidden missing and review checks', async t => {
+  const observed = value => ({ value, status: 'observed', evidence: [] })
+  const h = harness(source({
+    extraction: { fields: {
+      subject_name: observed('검토 대상자'), subject_birth_date: { value: null, status: 'missing', evidence: [] },
+      diagnosis: observed('진단'), diagnosis_date: observed('2026-12-10'),
+      admission_date: { value: null, status: 'invalid', evidence: [] },
+    } },
+    review_items: [
+      { id: 'identity', label: '본인확인', fields: ['subject_name', 'subject_birth_date'], person_fields: ['name'] },
+      { id: 'injury', label: '질병', fields: ['diagnosis'] },
+      { id: 'dates', label: '날짜', fields: ['diagnosis_date', 'admission_date'] },
+      { id: 'issuer', label: '발급주체', fields: [] },
+    ],
+    verification: { checks: [
+      { id: 'patient_identity', status: 'missing', values: { subject_name: '검토 대상자' } },
+      { id: 'opinion', status: 'review', values: { diagnosis: '진단' } },
+      { id: 'period', status: 'missing', values: { diagnosis_date: '2026-12-10' } },
+    ] },
+  }), profile({ person: { name: '검토 대상자', military_number: '22-1', branch: '육군' } }), undefined, {}, true)
+  t.after(() => h.dispose())
+  const boxes = nodes(await h.flush()).filter(node => node.type === 'section')
+  for (const box of boxes.slice(0, 3)) {
+    assert.equal(box.props.className, 'review-evidence-check')
+    assert.doesNotMatch(label(box), /확인 필요|불일치/)
+  }
+  assert.match(label(boxes[2]), /날짜 겹침/)
+  assert.match(label(boxes[3]), /확인 필요/)
+  assert.match(boxes[3].props.className, /--warning/)
+})
+
+test('visible name mismatch takes precedence over a yellow field warning', async t => {
+  const h = harness(source({
+    extraction: { fields: { subject_name: { value: '다른 이름', status: 'unresolved', evidence: [] } } },
+    review_items: [{ id: 'identity', label: '본인확인', fields: ['subject_name'], person_fields: ['name'] }],
+  }), profile({ person: { name: '검토 대상자', military_number: '22-1', branch: '육군' } }))
+  t.after(() => h.dispose())
+  const box = nodes(await h.flush()).find(node => node.type === 'section')
+  assert.match(label(box), /불일치/)
+  assert.match(label(box), /확인 필요/)
+  assert.match(box.props.className, /--error/)
+})
 
 test('completed corrections preserve saved and manually edited dates while period suggestions refresh', async t => {
   const original = source({ status: 'approved', review_checks: { identity: true } })
@@ -173,13 +252,13 @@ test('switching keyed document panels aborts the old request and initializes a s
   assert.equal(h.field('적용 종료일').props.value, '')
 })
 
-test('submission timestamps without PDF evidence do not create empty highlight buttons', async t => {
+test('application receipt dates without PDF evidence do not create empty highlight buttons', async t => {
   const context = profile(); context.period_suggestion.sources = [
-    { field: 'created_at', label: '문서 제출일 (한국시간)', evidence: [] },
+    { field: 'received_on', label: '신청 접수일', evidence: [] },
     { field: 'enrolled_on', label: '입학일', evidence: [{ page: 1, bbox: [10, 10, 20, 20] }] },
   ]
   const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
-  assert.equal(h.button('문서 제출일 (한국시간) 근거'), undefined)
+  assert.equal(h.button('신청 접수일 근거'), undefined)
   assert.ok(h.button('입학일 근거'))
 })
 
@@ -240,16 +319,18 @@ test('date tooltips retain initial evidence after manual editing and completed r
   assert.equal(h.field('대상 훈련').props.value, 7)
 })
 
-test('a system submission date has a readable date tooltip and never invents PDF highlights', async t => {
+test('the receipt date initializes the editable start date without a PDF highlight', async t => {
   const context = profile()
   context.period_suggestion.date_evidence = {
-    start_date: { value: '2026-03-02', basis: '시스템 문서 제출일 (한국시간)을 시작일로 사용', fields: ['created_at'], evidence: [] },
+    start_date: { value: '2026-03-02', basis: '신청 접수일을 시작일로 사용', fields: ['received_on'], evidence: [] },
     end_date: { value: null, basis: '문서에 종료일이 없어 직접 확인 필요', fields: [], evidence: [] },
   }
   context.period_suggestion.end_date = null
-  const h = harness(source(), context); t.after(() => h.dispose()); await h.flush()
+  const h = harness(source({ received_on: '2026-03-02', created_at: '2026-03-10T08:00:00Z' }), context)
+  t.after(() => h.dispose()); await h.flush()
+  assert.equal(h.field('적용 시작일').props.value, '2026-03-02')
   h.dateLabel('적용 시작일').props.onMouseEnter()
-  assert.ok(label(h.tooltip('적용 시작일')).includes('시스템 문서 제출일 (한국시간)'))
+  assert.ok(label(h.tooltip('적용 시작일')).includes('신청 접수일을 시작일로 사용'))
   assert.deepEqual(h.highlights.at(-1), [])
   h.dateLabel('적용 종료일').props.onMouseEnter()
   assert.ok(label(h.tooltip('적용 종료일')).includes('최초 추천 종료일: 확인 필요'))

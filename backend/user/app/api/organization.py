@@ -1,4 +1,6 @@
 """Hierarchy editing and scoped automatic vacancy filling API."""
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import OperationalError
@@ -9,9 +11,10 @@ from user.app.models.user import User
 from user.app.services.auth import require_authenticated_scheduler, require_scheduler, require_viewer
 from user.app.services.formation_rollover import confirm_rollover, preview_rollover
 from user.app.services.organization import (
-    FormationPreviewChanged, confirm_formation_preview, create_unit, delete_unit,
-    expand_formation, formation_overview, hierarchy, move_unit, release_members, rename_unit,
-    save_cadre_priority, set_squad_category, undo_formation_auto_fill, validate_formation_plan,
+    FormationPreviewChanged, RankingRulesChanged, confirm_formation_preview, create_unit, delete_unit,
+    expand_formation, formation_overview, hierarchy, move_unit, ranking_rules_view, release_members,
+    rename_unit, reset_ranking_rules, save_ranking_rules, set_squad_category, try_ranking_rules,
+    undo_formation_auto_fill, validate_formation_plan,
 )
 
 router = APIRouter(prefix="/organization", tags=["organization"])
@@ -40,11 +43,6 @@ class Placement(BaseModel):
     squad_id: int
 
 
-class FormationPreviewRequest(BaseModel):
-    # 부사관·장교 1/2/3순위 기준 순서 (보병/운전병/기타). 없으면 동대 저장값, 그다음 기본값.
-    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
-
-
 class FormationPlanValidation(BaseModel):
     placements: list[Placement] = Field(default_factory=list, max_length=5000)
     # 교체로 빠지는 기존 편성 인원 (확정 전까지는 가상으로만 제외).
@@ -52,22 +50,32 @@ class FormationPlanValidation(BaseModel):
     focus_person: str | None = Field(default=None, min_length=1, max_length=50)
     # 이 분대에 배치·교체 가능한 인원 목록을 함께 반환 (정원이 찬 분대도 포함).
     focus_squad: int | None = Field(default=None, ge=1)
-    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
 
 
 class FormationPlanConfirmation(BaseModel):
     snapshot_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     placements: list[Placement] | None = Field(default=None, max_length=5000)
     releases: list[str] = Field(default_factory=list, max_length=5000)
-    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
+    # 미리보기에 사용한 순위 기준 버전. 저장된 기준이 바뀌었으면 확정을 거부한다.
+    ranking_rules_version: int | None = Field(default=None, ge=0)
 
 
 class SquadCategoryUpdate(BaseModel):
     category: str | None = Field(default=None, max_length=16)
 
 
-class CadrePriorityUpdate(BaseModel):
-    cadre_priority: list[str] | None = Field(default=None, min_length=3, max_length=3)
+class RankingRulesDraft(BaseModel):
+    # {"병사": {"tiers": [[항목...], [..], [..], [..]]}, "부사관": ..., "장교": ...}
+    # 항목 = {kind: position|specialty, value, sub_order}; the service validates the shape.
+    rules: dict[str, dict[str, Any]]
+
+
+class RankingRulesUpdate(RankingRulesDraft):
+    expected_version: int = Field(ge=0)
+
+
+class RankingRulesReset(BaseModel):
+    expected_version: int = Field(ge=0)
 
 
 class FormationUndoRequest(BaseModel):
@@ -134,12 +142,10 @@ def get_formation_overview(node_id: int, db: Session = Depends(get_db)) -> dict[
 
 
 @router.post("/{node_id}/auto-fill/preview", dependencies=[Depends(require_viewer)])
-def preview_auto_fill(
-    node_id: int, payload: FormationPreviewRequest | None = None, db: Session = Depends(get_db),
-) -> dict[str, object]:
-    """Dry run: nothing is saved until the reviewed plan is confirmed."""
+def preview_auto_fill(node_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+    """Dry run with the 동대's saved ranking rules: nothing is saved until confirmed."""
     try:
-        return formation_overview(db, node_id, payload.cadre_priority if payload else None)
+        return formation_overview(db, node_id)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -153,7 +159,7 @@ def validate_auto_fill(
         return validate_formation_plan(
             db, node_id, [(item.military_number, item.squad_id) for item in payload.placements],
             payload.focus_person, payload.focus_squad,
-            releases=payload.releases, cadre_priority=payload.cadre_priority,
+            releases=payload.releases,
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
@@ -172,8 +178,8 @@ def confirm_auto_fill(
             placements=None if payload.placements is None else [
                 (item.military_number, item.squad_id) for item in payload.placements
             ],
-            cadre_priority=payload.cadre_priority,
             releases=payload.releases,
+            ranking_rules_version=payload.ranking_rules_version,
         )
     except FormationPreviewChanged as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -194,13 +200,51 @@ def change_squad_category(
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
-@router.put("/{node_id}/cadre-priority", dependencies=[Depends(require_authenticated_scheduler)])
-def change_cadre_priority(
-    node_id: int, payload: CadrePriorityUpdate, db: Session = Depends(get_db),
+@router.get("/{node_id}/ranking-rules", dependencies=[Depends(require_viewer)])
+def get_ranking_rules(node_id: int, db: Session = Depends(get_db)) -> dict[str, object]:
+    """The 동대's 1·2·3순위·기타 rules with the complete 직책·주특기 catalog for the editor."""
+    try:
+        return ranking_rules_view(db, node_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.post("/{node_id}/ranking-rules/try", dependencies=[Depends(require_viewer)])
+def try_rules(node_id: int, payload: RankingRulesDraft, db: Session = Depends(get_db)) -> dict[str, object]:
+    """적용해 보기: validate a draft and list whose 순위 would change. Nothing is saved."""
+    try:
+        return try_ranking_rules(db, node_id, payload.rules)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+# Same permission as confirming an auto-fill. Follow-up: no per-동대 scoping of users yet.
+@router.put("/{node_id}/ranking-rules", dependencies=[Depends(require_authenticated_scheduler)])
+def save_rules(
+    node_id: int, payload: RankingRulesUpdate, db: Session = Depends(get_db),
     actor: User = Depends(require_authenticated_scheduler),
 ) -> dict[str, object]:
     try:
-        return save_cadre_priority(db, node_id, payload.cadre_priority, actor.id, actor.username)
+        return save_ranking_rules(db, node_id, payload.rules, payload.expected_version, actor.id, actor.username)
+    except RankingRulesChanged as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail=BUSY) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/{node_id}/ranking-rules/reset", dependencies=[Depends(require_authenticated_scheduler)])
+def reset_rules(
+    node_id: int, payload: RankingRulesReset, db: Session = Depends(get_db),
+    actor: User = Depends(require_authenticated_scheduler),
+) -> dict[str, object]:
+    try:
+        return reset_ranking_rules(db, node_id, payload.expected_version, actor.id, actor.username)
+    except RankingRulesChanged as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except OperationalError as error:
+        raise HTTPException(status_code=409, detail=BUSY) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 

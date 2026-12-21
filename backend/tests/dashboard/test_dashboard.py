@@ -1,5 +1,10 @@
 """Dashboard headcounts and composition use current personnel and training facts."""
 
+from contextlib import closing
+from datetime import date, datetime
+import sqlite3
+
+import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from user.app.database import Base
@@ -7,10 +12,13 @@ from user.app.models.person import Person
 from user.app.models.education import Education
 from user.app.models.annual_status import AnnualStatus
 from user.app.models.postpoment import Postponement
-from user.app.api.dashboard import dashboard_summary
+from user.app.models.squad import Squad
+from user.app.models.transfer_intake import TransferIntake
+from user.app.models.travel_record import TravelRecord
+from user.app.api.dashboard import dashboard_daily, dashboard_summary
 from user.app.services.training import all_training_progress
 from user.app.services.dashboard import daily_counts, composition_counts
-from datetime import date, datetime
+from user.app.worklog import repository
 
 
 def test_summary_uses_unique_people_and_current_service_year():
@@ -23,6 +31,8 @@ def test_summary_uses_unique_people_and_current_service_year():
         people[4].service_year = 2
         people[4].mobilization_status = '학생예비군'
         people[5].mobilization_status = '일부보류'
+        people[0].squad = Squad(name='4분대')
+        people[1].squad = Squad(name='4분대')
         db.add_all(people)
         db.add(AnnualStatus(person_id='4', service_year=1, mobilization_status='동원미지정'))
         db.add_all([
@@ -38,6 +48,7 @@ def test_summary_uses_unique_people_and_current_service_year():
         db.commit()
         result = dashboard_summary(db)
         assert result['total_people'] == 6
+        assert result['by_squad'] == {'4분대': 2}
         assert result['held_or_delayed'] == 2
         assert result['prosecution_people'] == 1
         assert result['absent_people'] == 1
@@ -145,4 +156,86 @@ def test_daily_counts_korean_day_boundaries_and_unique_approvals():
             Postponement(person_id='1', type='delay', reason='undated', status='approved'),
         ])
         db.commit()
-        assert daily_counts(db, date(2026, 9, 22))['counts'] == dict(hold=1, delay=0)
+        assert daily_counts(db, date(2026, 9, 22))['counts'] == dict(
+            hold=1, delay=0, departure=0, arrival=0, transfer_in=0, transfer_out=0,
+        )
+
+
+def test_daily_travel_counts_actual_movements_once_and_refreshes_after_correction():
+    engine = create_engine('sqlite://')
+    Base.metadata.create_all(engine)
+    day = date(2026, 9, 22)
+    previous = date(2026, 9, 21)
+    with Session(engine) as db:
+        db.add_all(Person(military_number=str(i), name='Test') for i in range(5))
+        pending = TravelRecord(person_id='2', departure_date=previous, expected_return_date=day)
+        db.add_all([
+            TravelRecord(person_id='0', departure_date=previous, actual_return_date=day),
+            TravelRecord(person_id='0', departure_date=day),
+            TravelRecord(person_id='0', departure_date=day),
+            TravelRecord(person_id='1', departure_date=previous, actual_return_date=day),
+            pending,
+            TravelRecord(person_id='3', kind='seaman', departure_date=day, actual_return_date=day),
+            TravelRecord(person_id='4', kind='aircrew', departure_date=day, actual_return_date=day),
+        ])
+        db.commit()
+
+        assert dashboard_daily(day, db) == {
+            'date': '2026-09-22',
+            'counts': dict(hold=0, delay=0, departure=1, arrival=2, transfer_in=0, transfer_out=0),
+        }
+        pending.actual_return_date = day
+        db.commit()
+        assert daily_counts(db, day)['counts']['arrival'] == 3
+        assert daily_counts(db, previous)['counts']['departure'] == 3
+
+
+@pytest.mark.parametrize('shared_store', [True, False])
+def test_daily_transfers_use_confirmation_and_occurrence_day_not_submission_or_report_day(shared_store):
+    archive = repository.db_path()
+    engine = create_engine(f'sqlite:///{archive.as_posix()}' if shared_store else 'sqlite://')
+    Base.metadata.create_all(engine)
+    day = date(2026, 9, 22)
+    with Session(engine) as db:
+        for number, status, reviewed in (
+            ('1', 'confirmed', datetime(2026, 9, 21, 15)),
+            ('2', 'confirmed', datetime(2026, 9, 22, 14, 59)),
+            ('3', 'confirmed', datetime(2026, 9, 22, 15)),
+            ('4', 'pending', None),
+            ('5', 'rejected', datetime(2026, 9, 22, 9)),
+        ):
+            db.add(TransferIntake(military_number=number, status=status, reviewed_at=reviewed,
+                                  person_details={}, training_records=[], submitted_at=datetime(2026, 9, 21)))
+        db.commit()
+        assert daily_counts(db, day)['counts']['transfer_in'] == 2
+        if shared_store:
+            assert not db.connection().exec_driver_sql(
+                "SELECT 1 FROM sqlite_master WHERE name='worklog_event'"
+            ).first()
+        else:
+            assert not archive.exists()
+
+        def record(category, action, number, registration=None):
+            repository.append_event(
+                category=category, action=f'{category}.{action}', summary='처리', actor='test',
+                occurred_at='2026-09-22T10:00:00+09:00', people=[{'military_number': number}],
+                details={'변경 항목': [{'항목': '등록 구분', '이후': registration}]},
+            )
+
+        record('personnel', 'create', '1', '예비군 전입')
+        record('personnel', 'create', '6', '예비군 전입')
+        record('personnel', 'create', '7', '신규')
+        record('personnel', 'delete', '8')
+        record('transfer_out', 'reject', '8')
+        with closing(sqlite3.connect(repository.db_path())) as log:
+            log.execute('UPDATE worklog_day SET approved_revision=1 WHERE date=?', (day.isoformat(),))
+            log.commit()
+        record('transfer_out', 'confirm', '9')
+        record('transfer_out', 'confirm', '9')
+        counts = daily_counts(db, day)['counts']
+        assert counts['transfer_in'] == 3
+        assert counts['transfer_out'] == 1
+        following = daily_counts(db, date(2026, 9, 23))['counts']
+        assert following['transfer_in'] == 1
+        assert following['transfer_out'] == 0
+    engine.dispose()

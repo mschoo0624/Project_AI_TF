@@ -11,6 +11,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parents[2] / "project_ai_tf.db"
+DEFAULT_UNIT_NAME = "온빛누리동대"
 DB_PATH = Path(os.getenv("DB_PATH", str(DEFAULT_DB_PATH)))
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DB_PATH}")
 
@@ -44,6 +45,41 @@ def ensure_formation_category_columns(connection: Connection) -> None:
     node_columns = {column["name"] for column in inspect(connection).get_columns("organization_node")}
     if "cadre_priority" not in node_columns:
         connection.execute(text("ALTER TABLE organization_node ADD COLUMN cadre_priority VARCHAR(64)"))
+    if "ranking_rules" not in node_columns:
+        connection.execute(text("ALTER TABLE organization_node ADD COLUMN ranking_rules TEXT"))
+
+
+def backup_before_ranking_rules_migration(bind: Engine) -> Path | None:
+    """Online-backup a file DB once, right before the ranking_rules column is added.
+
+    Returns the backup path, or None when no migration is needed (new DB, column present,
+    or an in-memory DB). Any backup failure stops startup before the schema changes.
+    """
+    import logging
+    import sqlite3
+    from datetime import datetime
+
+    if bind.url.get_backend_name() != "sqlite":
+        return None
+    database = bind.url.database
+    if not database or database == ":memory:":
+        return None
+    inspector = inspect(bind)
+    if "organization_node" not in inspector.get_table_names():
+        return None
+    if "ranking_rules" in {column["name"] for column in inspector.get_columns("organization_node")}:
+        return None
+    source_path = Path(database)
+    target = source_path.with_name(f"{source_path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+    try:
+        with sqlite3.connect(str(source_path)) as source, sqlite3.connect(str(target)) as copy:
+            source.backup(copy)
+    except Exception as error:
+        raise RuntimeError(
+            f"순위 기준 컬럼 추가 전 DB 백업에 실패했습니다 ({target}). 서버 시작을 중단합니다: {error}"
+        ) from error
+    logging.getLogger(__name__).warning("ranking_rules migration: backed up %s to %s", source_path, target)
+    return target
 
 
 def main_db_path() -> Path:
@@ -140,6 +176,7 @@ def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> N
     from user.app import models  # noqa: F401
 
     bind = bind if bind is not None else engine
+    backup_before_ranking_rules_migration(bind)
     Base.metadata.create_all(bind=bind)
     ensure_prosecution_document_schema(bind)
 
@@ -167,6 +204,7 @@ def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> N
         ensure_person_detail_columns(connection)
         ensure_formation_category_columns(connection)
         ensure_training_complaint_columns(connection)
+        _rename_default_unit(connection)
         if repair_legacy_data:
             from user.app.services.prosecution_defaults import seed_unit_settings
             seed_unit_settings(connection)
@@ -402,6 +440,23 @@ def init_db(*, repair_legacy_data: bool = True, bind: Engine | None = None) -> N
     prepare_shared_tables(bind)
 
 
+def _rename_default_unit(connection: Connection) -> None:
+    """Keep the existing hierarchy and the exact unit names used by assignment in sync."""
+    old_name = "삼각동대"
+    renamed = connection.execute(text("""
+        UPDATE organization_node SET name = :new
+        WHERE kind = 'root' AND name = :old
+    """), {"old": old_name, "new": DEFAULT_UNIT_NAME})
+    if not renamed.rowcount:
+        return
+
+    connection.execute(text("UPDATE person SET unit = :new WHERE unit = :old"),
+                       {"old": old_name, "new": DEFAULT_UNIT_NAME})
+    for suffix in ("", " 및 관할 작계지역"):
+        connection.execute(text("UPDATE training_schedule SET location = :new WHERE location = :old"),
+                           {"old": old_name + suffix, "new": DEFAULT_UNIT_NAME + suffix})
+
+
 def _repair_legacy_assignments(connection: Connection) -> None:
     """Normalize mixed starter squads only before an editable hierarchy exists."""
     mixed_squad_count = connection.execute(
@@ -491,8 +546,8 @@ def _ensure_squad_based_hierarchy(connection) -> None:
     if not roots:
         root_id = connection.execute(text("""
             INSERT INTO organization_node (parent_id, kind, name, squad_id, planned_strength)
-            VALUES (NULL, 'root', '삼각동대', NULL, NULL) RETURNING id
-        """)).scalar_one()
+            VALUES (NULL, 'root', :name, NULL, NULL) RETURNING id
+        """), {"name": DEFAULT_UNIT_NAME}).scalar_one()
     else:
         root_id = roots[0]['id']
 
@@ -560,8 +615,8 @@ def _ensure_squad_based_hierarchy(connection) -> None:
                           or (len(roots) == 1 and roots[0]['name'] == '편제')):
         if len(roots) == 1 and roots[0]['name'] == '편제':
             connection.execute(text("""
-                UPDATE organization_node SET name = '삼각동대' WHERE id = :rid
-            """), {'rid': root_id})
+                UPDATE organization_node SET name = :name WHERE id = :rid
+            """), {'rid': root_id, 'name': DEFAULT_UNIT_NAME})
         for platoon_number in range(1, 4):
             platoon_id = connection.execute(text("""
                 INSERT INTO organization_node (parent_id, kind, name, squad_id, planned_strength)

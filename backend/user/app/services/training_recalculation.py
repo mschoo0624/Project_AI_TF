@@ -38,6 +38,7 @@ from user.app.services.training import (
     TYPE_I_TRAINING_NAMES,
     TYPE_II_TRAINING_NAMES,
     UNEXCUSED_ABSENCE,
+    TrainingInputs,
     all_training_progress,
     is_officer_reservist,
     is_local_reserve_command_position,
@@ -214,9 +215,36 @@ def _status_policy_map(db: Session) -> dict[str, dict[str, object]]:
     return policies
 
 
+def transfer_hours_for_year(
+    db: Session, records: list[Education], service_year: int, calendar_year: int,
+    *, policies: dict[str, dict[str, object]] | None = None,
+) -> int:
+    transfer_records = [
+        record for record in records
+        if record.education_year == service_year
+        and record.training_year == calendar_year
+        and record.source_kind == "transfer"
+    ]
+    if not transfer_records:
+        return 0
+    if policies is None:
+        policies = _status_policy_map(db)
+    return sum(
+        record.training_hours for record in transfer_records
+        if policies.get(record.attendance_status, {}).get("counts_hours")
+    )
+
+
 def _mobilization_status(
-    db: Session, person: Person, service_year: int
+    db: Session, person: Person, service_year: int, *, inputs: TrainingInputs | None = None,
 ) -> tuple[str | None, bool | None]:
+    if inputs is not None:
+        annual = inputs.annual.get(service_year)
+        if annual is not None:
+            return annual.mobilization_status, annual.semester_completed
+        if service_year in inputs.formation_history:
+            return inputs.formation_history[service_year], None
+        return person.mobilization_status, None
     annual = db.get(AnnualStatus, (person.military_number, service_year))
     if annual is not None:
         return annual.mobilization_status, annual.semester_completed
@@ -303,6 +331,7 @@ def _approved_for_record(
 def _rounds_for_person(
     db: Session, person: Person, records: list[Education], postponements: list[Postponement],
     policies: dict[str, dict[str, object]], progress: list[dict[str, object]],
+    *, inputs: TrainingInputs | None = None,
 ) -> dict[tuple[int, str], int]:
     advances: dict[tuple[int, str], int] = {}
     approved_deferrals = {
@@ -347,7 +376,7 @@ def _rounds_for_person(
             and training_type == "동원훈련Ⅱ형"
             and record.attendance_status == "조기퇴소"
         ):
-            mobilization_status, _ = _mobilization_status(db, person, record.education_year)
+            mobilization_status, _ = _mobilization_status(db, person, record.education_year, inputs=inputs)
             year_progress = (
                 progress[record.education_year]
                 if 0 <= record.education_year < len(progress)
@@ -373,49 +402,57 @@ def _rounds_for_person(
     return advances
 
 
-def recalculate_person(
+@dataclass
+class CalculatedTrainingState:
+    current_year: int
+    results: dict[tuple[int, str], dict[str, object]]
+    debts: dict[tuple[int, str, int], _Debt]
+    allocations: list[_Allocation]
+    rounds: dict[tuple[int, str], int]
+    imported_rows: list[TrainingCarryover]
+    education_years: dict[int, int]
+
+
+def calculate_training_state(
     db: Session,
-    person_id: str,
-    from_year: int = 1,
-    reason: str = "manual",
-    actor: str = "system",
+    person: Person,
     today: date | None = None,
-    actor_user_id: int | None = None,
     *,
     preserve_history: bool = False,
-    reconcile_assignments: bool = True,
-) -> dict[str, object]:
-    """Rebuild one person's derived training state; caller commits the transaction.
-
-    Ordinarily the calculation replays from year one so edits to old records
-    cannot leave stale carryover. Formation changes may preserve existing history
-    and recalculate only the current year without rewriting carryover allocations.
-    """
-    person = db.get(Person, person_id)
-    if person is None:
-        raise ValueError("Reservist not found")
+    inputs: TrainingInputs | None = None,
+    policies: dict[str, dict[str, object]] | None = None,
+    imported_rows: list[TrainingCarryover] | None = None,
+) -> CalculatedTrainingState:
+    """Calculate the recalculation service's outputs without persisting any rows."""
+    person_id = person.military_number
     today = today or _today_korea()
     current_year, date_review = _current_service_year(person, today)
     current_year = max(0, current_year)
     base_date = _base_date(person)
     if base_date is not None and person.service_year != current_year:
         raise ValueError("연차가 변경되었습니다. 전투편성 연차 변경 검토 후 재계산하세요.")
-    policies = _status_policy_map(db)
-    records = list(db.scalars(
-        select(Education).where(Education.person_id == person_id)
-        .order_by(Education.education_year, Education.training_year, Education.id)
-    ).all())
-    postponements = list(db.scalars(
+    if policies is None:
+        policies = _status_policy_map(db)
+    records = (
+        sorted(inputs.records, key=lambda row: (
+            row.education_year, row.training_year is not None, row.training_year or 0, row.id,
+        )) if inputs is not None else list(db.scalars(
+            select(Education).where(Education.person_id == person_id)
+            .order_by(Education.education_year, Education.training_year, Education.id)
+        ).all())
+    )
+    postponements = inputs.approved if inputs is not None else list(db.scalars(
         select(Postponement).where(Postponement.person_id == person_id)
     ).all())
-    imported_rows = list(db.scalars(
-        select(TrainingCarryover).where(
-            TrainingCarryover.person_id == person_id,
-            TrainingCarryover.imported_hours > 0,
-        )
-    ).all())
-    progress = all_training_progress(db, person)
-    rounds = _rounds_for_person(db, person, records, postponements, policies, progress)
+    if imported_rows is None:
+        imported_rows = list(db.scalars(
+            select(TrainingCarryover).where(
+                TrainingCarryover.person_id == person_id,
+                TrainingCarryover.imported_hours > 0,
+            )
+        ).all())
+    progress = all_training_progress(db, person, inputs=inputs)
+    rounds = _rounds_for_person(db, person, records, postponements, policies, progress, inputs=inputs)
     records_by_year_type: dict[tuple[int, str], list[Education]] = {}
     for record in records:
         key = (record.education_year, _training_type_key(record.training_type))
@@ -466,7 +503,7 @@ def recalculate_person(
             debt_by_key[key] = debt
             pending_demands.append(debt)
             seeded_imports.add(key)
-        status, semester_completed = _mobilization_status(db, person, service_year)
+        status, semester_completed = _mobilization_status(db, person, service_year, inputs=inputs)
         review_reason: str | None = date_review
         year_records = [row for row in records if row.education_year == service_year]
         if any(row.attendance_status not in policies for row in year_records):
@@ -635,20 +672,51 @@ def recalculate_person(
                 carried_count_by_year[service_year] = carried_count_by_year.get(service_year, 0) + unmet
 
         if service_year == current_year:
-            transfer_hours = sum(
-                record.training_hours
-                for record in records
-                if record.education_year == service_year
-                and record.training_year == today.year
-                and record.source_kind == "transfer"
-                and policies.get(record.attendance_status, {}).get("counts_hours")
-            )
+            transfer_hours = transfer_hours_for_year(db, year_records, service_year, today.year, policies=policies)
             if transfer_hours >= 8:
                 for (result_year, _), values in result_values.items():
                     if result_year == service_year:
                         values["unmet_hours"] = 0
                         values["carryover_status"] = "none"
 
+    return CalculatedTrainingState(
+        current_year=current_year,
+        results=result_values,
+        debts=debt_by_key,
+        allocations=allocations,
+        rounds=rounds,
+        imported_rows=imported_rows,
+        education_years={record.id: record.education_year for record in records},
+    )
+
+
+def recalculate_person(
+    db: Session,
+    person_id: str,
+    from_year: int = 1,
+    reason: str = "manual",
+    actor: str = "system",
+    today: date | None = None,
+    actor_user_id: int | None = None,
+    *,
+    preserve_history: bool = False,
+    reconcile_assignments: bool = True,
+) -> dict[str, object]:
+    """Rebuild derived training state; caller commits the transaction.
+
+    Formation changes can preserve history and rebuild only current-year results.
+    """
+    person = db.get(Person, person_id)
+    if person is None:
+        raise ValueError("Reservist not found")
+    today = today or _today_korea()
+    calculated = calculate_training_state(db, person, today, preserve_history=preserve_history)
+    current_year = calculated.current_year
+    result_values = calculated.results
+    debt_by_key = calculated.debts
+    allocations = calculated.allocations
+    rounds = calculated.rounds
+    imported_rows = calculated.imported_rows
     before = _derived_snapshot(db, person_id)
     existing_carryovers = {
         (row.origin_year, row.training_type, row.origin_round): row
@@ -808,6 +876,29 @@ class RecalculatedTrainingInputs:
     results: list[TrainingYearResult] = field(default_factory=list)
     carryovers: list[TrainingCarryover] = field(default_factory=list)
     allocations: list[tuple[int, int, int]] = field(default_factory=list)
+
+
+def calculated_training_inputs(state: CalculatedTrainingState) -> RecalculatedTrainingInputs:
+    """Adapt computed values to the same progress overlay, using transient rows only."""
+    debts = list(state.debts.items())
+    debt_ids = {key: -(index + 1) for index, (key, _) in enumerate(debts)}
+    return RecalculatedTrainingInputs(
+        results=[
+            TrainingYearResult(service_year=year, training_type=kind, **values)
+            for (year, kind), values in state.results.items()
+        ],
+        carryovers=[
+            TrainingCarryover(
+                id=debt_ids[key], origin_year=debt.origin_year,
+                original_hours=debt.original_hours, remaining_hours=debt.remaining_hours,
+            )
+            for key, debt in debts
+        ],
+        allocations=[
+            (debt_ids[allocation.debt_key], state.education_years[allocation.education_id], allocation.hours)
+            for allocation in state.allocations
+        ],
+    )
 
 
 def load_recalculated_training_inputs(

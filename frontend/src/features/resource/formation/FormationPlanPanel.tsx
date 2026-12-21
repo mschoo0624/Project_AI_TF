@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
-  ApiError, confirmFormation, errorText, isAbort, saveCadrePriority, validateFormation,
+  ApiError, confirmFormation, errorText, isAbort, validateFormation,
   type ConfirmResult, type FormationPlan, type PlanPerson, type SquadPool,
 } from './formationApi'
 import {
-  blockedSummary, changedSeats, exclusionChips, filterPool, initialPlacements, moveCriterion, movePerson,
+  blockedSummary, changedSeats, exclusionChips, filterPool, initialPlacements, movePerson,
   planSummary, planVacancies, releasedMembers, requestPlacements, seatedSquadIds, specialtyOptions,
   squadOccupancy, substitute, type Placement,
 } from './planEdit'
+import { rulesLabel } from './rankingRules'
 
 /** Display line for one seated person; every value comes from the backend row. */
 function personMeta(person: PlanPerson): string {
@@ -36,14 +37,13 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
   nodeId: number
   plan: FormationPlan
   working: boolean
-  onRefreshPreview: (cadrePriority: string[]) => void
+  onRefreshPreview: () => void
   onConfirmed: (result: ConfirmResult) => void
   onClose: () => void
 }) {
   const [initial] = useState<Placement[]>(() => initialPlacements(plan.squads, plan.available))
   const [placements, setPlacements] = useState<Placement[]>(initial)
   const [history, setHistory] = useState<Placement[][]>([])
-  const [cadreOrder, setCadreOrder] = useState<string[]>(plan.cadre_priority)
   const [step, setStep] = useState(0)
   const [poolResult, setPoolResult] = useState<{ key: string; pool: SquadPool | null; error: string } | null>(null)
   const [poolRetry, setPoolRetry] = useState(0)
@@ -57,9 +57,6 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
   const [notice, setNotice] = useState('')
   const [staleMessage, setStaleMessage] = useState('')
   const [confirmBusy, setConfirmBusy] = useState(false)
-  const [saveBusy, setSaveBusy] = useState(false)
-  const [saveNotice, setSaveNotice] = useState('')
-  const [cadreError, setCadreError] = useState('')
   const editSeq = useRef(0)
 
   const summaryIndex = plan.squads.length
@@ -69,16 +66,16 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
   const newSeats = useMemo(() => requestPlacements(placements), [placements])
   const releases = useMemo(() => releasedMembers(placements), [placements])
 
-  // One key per (squad, edited plan, retry); the fetched pool is only shown while its key still
-  // matches, so the loading state is derived instead of set in the effect.
+  // One key per (squad, edited plan, rule version, retry); the fetched pool is only shown while
+  // its key still matches, so the loading state is derived instead of set in the effect.
+  const rulesKey = `${plan.ranking_rules.version}:${plan.ranking_rules.fingerprint}`
   const poolKey = useMemo(() => activeSquadId === null ? null
-    : JSON.stringify([nodeId, activeSquadId, newSeats, releases, plan.cadre_priority, poolRetry]),
-  [nodeId, activeSquadId, newSeats, releases, plan.cadre_priority, poolRetry])
+    : JSON.stringify([nodeId, activeSquadId, newSeats, releases, rulesKey, poolRetry]),
+  [nodeId, activeSquadId, newSeats, releases, rulesKey, poolRetry])
   useEffect(() => {
     if (poolKey === null || activeSquadId === null) return
     const controller = new AbortController()
-    validateFormation(nodeId, newSeats, null, activeSquadId, controller.signal,
-      { releases, cadrePriority: plan.cadre_priority })
+    validateFormation(nodeId, newSeats, null, activeSquadId, controller.signal, { releases })
       .then(result => {
         if (controller.signal.aborted) return
         setPoolResult({ key: poolKey, pool: result.squad_pool ?? null, error: '' })
@@ -88,11 +85,14 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
         setPoolResult({ key: poolKey, pool: null, error: errorText(cause, '배치 가능한 인원을 불러오지 못했습니다.') })
       })
     return () => controller.abort()
-  }, [nodeId, poolKey, activeSquadId, newSeats, releases, plan.cadre_priority])
+  }, [nodeId, poolKey, activeSquadId, newSeats, releases])
   const poolFresh = poolKey !== null && poolResult !== null && poolResult.key === poolKey
   const pool = poolFresh ? poolResult.pool : null
   const poolError = poolFresh ? poolResult.error : ''
   const poolLoading = poolKey !== null && !poolFresh
+  // The pool is computed with the saved rules at request time; a newer version means the
+  // preview is outdated and confirm will be rejected.
+  const poolRulesOutdated = pool?.ranking_rules != null && pool.ranking_rules.version !== plan.ranking_rules.version
 
   const people = useMemo(() => {
     const map = new Map<string, PlanPerson>(extraPeople)
@@ -132,13 +132,10 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
       if (group) group.people.push(person)
       else groups.push({ label, people: [person] })
     }
-    return groups.sort((left, right) => left.label.localeCompare(right.label, 'ko'))
+    return groups.sort((left, right) => (left.people[0].priority ?? 4) - (right.people[0].priority ?? 4))
   }, [pool, query, specialty])
   const shownCount = poolGroups.reduce((total, group) => total + group.people.length, 0)
   const blockedLine = useMemo(() => blockedSummary(pool?.blocked_by_reason), [pool])
-  const orderChanged = cadreOrder.join('|') !== plan.cadre_priority.join('|')
-  const sourceLabel = plan.cadre_priority_source === 'saved' ? '저장된 기본값'
-    : plan.cadre_priority_source === 'request' ? '이번 실행 지정' : '기본 순서'
 
   const seatedHere = (activeSquad && seatedBySquad.get(activeSquad.squad_id)) || []
   const occupiedHere = activeSquad ? squadOccupancy(activeSquad, placements) : 0
@@ -163,7 +160,7 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
     setStaleMessage('')
     const row = candidates.get(personId)
     validateFormation(nodeId, requestPlacements(next), null, null, undefined,
-      { releases: releasedMembers(next), cadrePriority: plan.cadre_priority }).then(result => {
+      { releases: releasedMembers(next) }).then(result => {
       if (seq !== editSeq.current) return
       if (!result.valid) {
         const failure = result.errors.find(error => error.military_number === personId) ?? result.errors[0]
@@ -246,25 +243,13 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
     setDropError('')
     setStaleMessage('')
     try {
-      const result = await confirmFormation(nodeId, plan.snapshot_id, newSeats, plan.cadre_priority, releases)
+      const result = await confirmFormation(nodeId, plan.snapshot_id, newSeats, plan.ranking_rules.version, releases)
       onConfirmed(result)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 409) {
         setStaleMessage(errorText(cause, '미리보기 후 자료가 변경되었습니다. 다시 미리보기해 주세요.'))
       } else setDropError(errorText(cause, '자동편성을 확정하지 못했습니다.'))
     } finally { setConfirmBusy(false) }
-  }
-  const saveDefault = async () => {
-    if (saveBusy) return
-    setSaveBusy(true)
-    setSaveNotice('')
-    setCadreError('')
-    try {
-      const result = await saveCadrePriority(nodeId, cadreOrder)
-      setSaveNotice(`기본값으로 저장했습니다: ${result.cadre_priority.join(' → ')}`)
-    } catch (cause) {
-      setCadreError(errorText(cause, '부사관·장교 순위 기준을 저장하지 못했습니다.'))
-    } finally { setSaveBusy(false) }
   }
 
   const confirmLabel = confirmBusy ? '확정 중…'
@@ -283,7 +268,7 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
         <button type="button" className="rm-org-primary-action" disabled={confirmDisabled}
           onClick={() => void confirm()}>{confirmLabel}</button>
         <button type="button" disabled={confirmBusy || working}
-          onClick={() => onRefreshPreview(cadreOrder)}>{working ? '미리보기 작성 중…' : '새 미리보기'}</button>
+          onClick={onRefreshPreview}>{working ? '미리보기 작성 중…' : '새 미리보기'}</button>
         <button type="button" disabled={confirmBusy} onClick={onClose}>닫기</button>
       </div>
     </header>
@@ -296,7 +281,7 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
     </div>
     {staleMessage && <div className="rm-org-error" role="alert">
       <div><strong>미리보기가 더 이상 유효하지 않습니다.</strong><p>{staleMessage}</p></div>
-      <button type="button" disabled={working} onClick={() => onRefreshPreview(cadreOrder)}>새 미리보기</button>
+      <button type="button" disabled={working} onClick={onRefreshPreview}>새 미리보기</button>
     </div>}
     {dropError && <p className="rm-org-error" role="alert">{dropError}</p>}
     {plan.squads.length === 0 && <div className="rm-org-empty-state">
@@ -390,6 +375,9 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
           {poolLoading && <p className="rm-org-plan-pool-empty" role="status">배치 가능한 인원을 불러오는 중…</p>}
           {!poolLoading && poolError && <p className="rm-org-error" role="alert">{poolError}
             <button type="button" onClick={() => setPoolRetry(count => count + 1)}>다시 시도</button></p>}
+          {!poolLoading && poolRulesOutdated && <p className="rm-org-error" role="alert">
+            순위 기준이 변경되었습니다. 목록은 새 기준으로 정렬되었지만 확정하려면 새 미리보기가 필요합니다.
+            <button type="button" disabled={working} onClick={onRefreshPreview}>새 미리보기</button></p>}
           {!poolLoading && !poolError && pool && <>
             {pool.assignable.length === 0
               ? <p className="rm-org-plan-pool-empty">이 분대에 배치할 수 있는 인원이 없습니다.</p>
@@ -475,27 +463,7 @@ export default function FormationPlanPanel({ nodeId, plan, working, onRefreshPre
               <small> 배치 가능한 운전병 {item.driver_candidates}명</small>
             </li>)}</ul>}
         </section>
-        <section className="rm-org-cadre" aria-label="부사관·장교 순위 기준">
-          <h3>부사관·장교 1·2·3순위 기준 <small>({sourceLabel})</small></h3>
-          <ol>{cadreOrder.map((criterion, index) => <li key={criterion}>
-            <span>{index + 1}순위 · {criterion}</span>
-            <span className="rm-org-cadre-move">
-              <button type="button" aria-label={`${criterion} 순위 올리기`} disabled={index === 0}
-                onClick={() => setCadreOrder(order => moveCriterion(order, index, -1))}>↑</button>
-              <button type="button" aria-label={`${criterion} 순위 내리기`} disabled={index === cadreOrder.length - 1}
-                onClick={() => setCadreOrder(order => moveCriterion(order, index, 1))}>↓</button>
-            </span>
-          </li>)}</ol>
-          <div className="rm-org-cadre-actions">
-            {orderChanged && <button type="button" disabled={working || confirmBusy}
-              onClick={() => onRefreshPreview(cadreOrder)}>이 순서로 다시 미리보기</button>}
-            <button type="button" disabled={saveBusy}
-              onClick={() => void saveDefault()}>{saveBusy ? '저장 중…' : '기본값으로 저장'}</button>
-            {saveNotice && <span role="status">{saveNotice}</span>}
-            {cadreError && <span className="rm-org-cadre-error" role="alert">{cadreError}</span>}
-          </div>
-          {orderChanged && <p className="rm-org-cadre-note">변경한 순서는 미리보기를 다시 실행해야 계획에 반영됩니다.</p>}
-        </section>
+        <p className="rm-org-rules-line">순위 기준: {rulesLabel(plan.ranking_rules)} — 상단 "순위 기준" 버튼에서 변경합니다.</p>
         <div className="rm-org-plan-summary-confirm">
           <button type="button" className="rm-org-primary-action" disabled={confirmDisabled}
             onClick={() => void confirm()}>{confirmLabel}</button>

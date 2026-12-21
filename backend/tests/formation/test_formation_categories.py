@@ -18,9 +18,10 @@ from user.app.models.training_recalculation import TrainingCarryover
 from user.app.services.assignment import confirm_assignment_selections, recommend_squads_for
 from user.app.services.formation_rollover import preview_rollover
 from user.app.services.formation_rules import (
-    PlacementContext, rank_candidate, rank_people, resolve_cadre_priority, squad_category_for,
+    PlacementContext, rank_candidate, rank_people, squad_category_for,
     validate_cadre_priority,
 )
+from user.app.services.ranking_rules import default_rules
 from user.app.services.organization import (
     FormationPreviewChanged, confirm_formation_preview, formation_overview, plan_vacancies,
     release_members, validate_formation_plan,
@@ -302,21 +303,22 @@ def test_soldier_ranking_is_fixed_and_rifleman_last():
         Person(military_number="inf-cpl", rank="상병", position="보병", service_year=3),
         Person(military_number="inf3", rank="병장", position="보병", service_year=3),
     ]
-    ranked = rank_people(people, ("기타", "운전병", "보병"))
+    ranked = rank_people(people)
     assert [item.person.military_number for item in ranked] == [
         "inf4", "inf3", "inf1", "large", "mid", "small", "clerk", "inf-cpl", "rifle",
     ]
     assert [item.priority for item in ranked] == [1, 1, 1, 2, 2, 2, 3, 3, 3]
 
 
-def test_cadre_priority_order_is_chosen_and_validated():
+def test_legacy_cadre_priority_becomes_the_default_rule_set():
     driver = Person(military_number="nco", rank="중사", position="운전병", service_year=3)
     assert rank_candidate(driver).priority == 2
-    assert rank_candidate(driver, ("운전병", "보병", "기타")).priority == 1
+    legacy = default_rules(("운전병", "보병", "기타"))
+    assert legacy.source == "legacy"
+    assert rank_candidate(driver, legacy).priority == 1
     with pytest.raises(ValueError):
         validate_cadre_priority(["보병", "보병", "기타"])
-    assert resolve_cadre_priority(None, ("기타", "보병", "운전병")) == (("기타", "보병", "운전병"), "saved")
-    assert resolve_cadre_priority(None, None)[0] == ("보병", "운전병", "기타")
+    assert default_rules().source == "default"
 
 
 def test_rollover_preview_lists_category_changes_without_writing(db):

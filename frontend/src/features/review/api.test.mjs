@@ -16,8 +16,10 @@ const classifier = await import(classifierUrl)
 const originalFetch = globalThis.fetch
 const hadWindow = Object.hasOwn(globalThis, 'window')
 const originalWindow = globalThis.window
+const originalDateNow = Date.now
 afterEach(() => {
   globalThis.fetch = originalFetch
+  Date.now = originalDateNow
   if (hadWindow) globalThis.window = originalWindow
   else delete globalThis.window
 })
@@ -47,6 +49,38 @@ beforeEach(() => {
   }
 })
 
+test('PDF upload sends the received date separately and rejects missing or future dates', async () => {
+  const file = new File(['%PDF'], 'proof.pdf', { type: 'application/pdf' })
+  await classifier.uploadSubmission(file, rows[0].application_type, '2020-03-02', person)
+  const sent = calls[0]
+  assert.equal(sent.url, '/classifier-api/submissions')
+  assert.equal(sent.method, 'POST')
+  assert.equal(sent.body.get('file').name, file.name)
+  assert.equal(sent.body.get('received_on'), '2020-03-02')
+  assert.equal(sent.body.get('military_number'), person.military_number)
+  assert.equal(sent.body.has('created_at'), false)
+  for (const invalid of ['', '9999-12-31']) {
+    await assert.rejects(classifier.uploadSubmission(file, rows[0].application_type, invalid, null), /신청 접수일/)
+  }
+  assert.equal(calls.length, 1)
+})
+
+test('all review views use receipt dates, falling back to the Korean upload date for older records', async () => {
+  rows[0].received_on = '2026-04-27'
+  rows[0].issued_on = '2026-04-01'
+  rows[1].created_at = '2026-05-01T15:01:00Z'
+  rows[2].received_on = '2026-04-22'
+  const { people, queue, completed, as_of } = await api.fetchBootstrap()
+  assert.equal(queue[0].application_date, '2026-04-27')
+  assert.equal(queue[0].issued, '2026-04-01')
+  const koreaToday = classifier.koreaDate(new Date(as_of))
+  assert.equal(queue[0].waiting_days, Math.max(0, (Date.parse(koreaToday) - Date.parse('2026-04-27')) / 86400000))
+  assert.equal(queue[1].application_date, '2026-05-02')
+  assert.equal(completed[0].application_date, '2026-04-22')
+  assert.deepEqual(people[0].documents.map(doc => doc.application_date), ['2026-04-27', '2026-05-02', '2026-04-22'])
+  assert.match(classifier.submissionDates(rows[0]), /신청 접수일 2026-04-27.*업로드 일시 2026-05-01 09:00:00/)
+})
+
 test('all views share real submissions and pending confirmation counts', async () => {
   const data = await api.fetchBootstrap()
   assert.equal(data.people.length, 1)
@@ -69,6 +103,83 @@ test('all views share real submissions and pending confirmation counts', async (
   assert.ok(!calls.some(c => c.url.includes('data.json')))
   assert.ok(calls.some(c => c.url === '/classifier-api/submissions?summary=true'))
   assert.ok(!calls.some(c => c.url === '/classifier-api/submissions'))
+})
+
+test('travel roster failure warns without losing review documents or changing their order', async () => {
+  const fetchData = globalThis.fetch
+  globalThis.fetch = (url, options) => url === '/api/travel-records/roster'
+    ? Promise.resolve(new Response('', { status: 503 })) : fetchData(url, options)
+  const { people, queue, completed } = await api.fetchBootstrap()
+  assert.match(people[0].alerts.join(' '), /출입국/)
+  assert.deepEqual(people[0].documents.map(doc => doc.id), rows.map(row => row.id))
+  assert.deepEqual(queue.map(doc => doc.id), ['qwen_pending', 'qwen_confirmation'])
+  assert.deepEqual(completed.map(doc => doc.id), ['qwen_approved'])
+})
+
+test('review polling refreshes documents while roster data is scoped and expires after one minute', async () => {
+  let now = 1000
+  Date.now = () => now
+  const load = api.createReviewLoader()
+  await load()
+  rows[0].status = 'approved'
+  calls.length = 0
+  now += 5000
+  const updated = await load()
+  assert.deepEqual(calls.map(call => call.url).sort(), ['/api/postponements', '/classifier-api/submissions?summary=true'])
+  assert.ok(updated.completed.some(item => item.id === rows[0].id))
+  calls.length = 0
+  now += 55_000
+  await load()
+  assert.ok(calls.some(call => call.url === '/api/persons/roster'))
+  assert.ok(calls.some(call => call.url === '/api/travel-records/roster'))
+  calls.length = 0
+  await load(undefined, true)
+  assert.equal(calls.length, 4)
+  calls.length = 0
+  await api.createReviewLoader()()
+  assert.equal(calls.length, 4)
+})
+
+test('a failed travel load is retried on the next poll and clears its warning', async () => {
+  const fetchData = globalThis.fetch
+  let failed = true
+  globalThis.fetch = (url, options) => failed && url === '/api/travel-records/roster'
+    ? Promise.resolve(new Response('', { status: 503 })) : fetchData(url, options)
+  const load = api.createReviewLoader()
+  assert.match((await load()).people[0].alerts.join(' '), /출입국/)
+  failed = false
+  calls.length = 0
+  assert.doesNotMatch((await load()).people[0].alerts.join(' '), /출입국/)
+  assert.ok(calls.some(call => call.url === '/api/travel-records/roster'))
+})
+
+test('an aborted load cannot seed the next request with cached roster data', async () => {
+  const controller = new AbortController()
+  const fetchData = globalThis.fetch
+  globalThis.fetch = (url, options) => {
+    if (url === '/api/persons/roster') controller.abort()
+    return fetchData(url, options)
+  }
+  const load = api.createReviewLoader()
+  await assert.rejects(load(controller.signal), error => error.name === 'AbortError')
+  globalThis.fetch = fetchData
+  calls.length = 0
+  await load()
+  assert.equal(calls.length, 4)
+})
+
+test('a failed forced roster refresh is retried rather than silently reusing invalidated names', async () => {
+  const load = api.createReviewLoader()
+  await load()
+  const fetchData = globalThis.fetch
+  globalThis.fetch = (url, options) => url === '/api/persons/roster'
+    ? Promise.resolve(new Response('', { status: 503 })) : fetchData(url, options)
+  await assert.rejects(load(undefined, true), /503/)
+  globalThis.fetch = (url, options) => url === '/api/persons/roster'
+    ? Promise.resolve(Response.json([{ ...person, name: '수정된 이름' }])) : fetchData(url, options)
+  const refreshed = await load()
+  assert.equal(refreshed.people[0].name, '수정된 이름')
+  assert.equal(refreshed.queue[0].person_name, '수정된 이름')
 })
 
 test('manual applications and travel treatments follow current roster status without inventing review PDFs', async () => {
@@ -117,7 +228,7 @@ test('unlinked PDFs can be verified but cannot be approved', async () => {
   await assert.rejects(classifier.decide(item, 'approved'), /대상자/)
 })
 test('human approval stays possible despite insufficient verification', async () => {
-  await api.acceptDocument('qwen_pending', scope)
+  await classifier.decide(await classifier.loadSubmission('qwen_pending'), 'approved', undefined, scope)
   const sent = calls.find(c => c.url === '/api/postponements/1/approve' && c.method === 'PATCH')
   assert.deepEqual(JSON.parse(sent.body), { ...scope, review_revision: 7 })
   assert.ok(calls.some(c => c.url === '/classifier-api/submissions/qwen_pending'))
@@ -132,9 +243,9 @@ test('approval requires explicit dates and never infers the demo comparison date
   assert.deepEqual(JSON.parse(calls[0].body), { ...scope, education_record_id: null, note: '범위 확인', review_revision: 7 })
 })
 test('rejection and confirmation notes are persisted', async () => {
-  await api.rejectDocument('qwen_pending', 'OTHER', '기간 불일치')
+  await classifier.decide(await classifier.loadSubmission('qwen_pending'), 'declined', '기간 불일치')
   assert.deepEqual(JSON.parse(calls.find(c => c.method === 'PATCH').body), { note: '기간 불일치' })
-  await api.verifyDocument('qwen_confirmation', 'DOCUMENT', '발급기관 확인')
+  await classifier.requestConfirmation('qwen_confirmation', '발급기관 확인')
   const sent = calls.find(c => c.url.endsWith('/request-confirmation'))
   assert.deepEqual(JSON.parse(sent.body), { note: '발급기관 확인' })
 })
