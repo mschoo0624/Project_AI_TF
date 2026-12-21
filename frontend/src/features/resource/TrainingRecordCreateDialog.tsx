@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import PanelDialog from '../../components/PanelDialog'
 import { authenticatedFetch } from '../auth/auth'
+import { TRAINING_TYPE_OPTIONS } from '../training/trainingRounds'
 
 const resultOptions = ['이수', '참석', '무단불참', '연기', '보류']
 const hourBearingResults = new Set(['이수', '참석'])
@@ -92,7 +93,7 @@ export default function TrainingRecordCreateDialog({ person, serviceYear, planne
     <form className="rm-training-create-form" onSubmit={event => void submit(event)}>
       {planned && <p>예정 기록은 이수시간에 반영되지 않습니다. 훈련이 끝난 뒤 결과와 시간을 입력하세요.</p>}
       <label>훈련 유형<select value={trainingType} onChange={event => setTrainingType(event.target.value)} disabled={busy}>
-        {[...new Set([...trainingTypes, trainingType])].map(type => <option key={type}>{type}</option>)}
+        {[...new Set([...trainingTypes, ...TRAINING_TYPE_OPTIONS, trainingType])].map(type => <option key={type}>{type}</option>)}
       </select></label>
       <label>차수<select value={trainingRound} onChange={event => setTrainingRound(Number(event.target.value))} disabled={busy}>
         {[1, 2, 3].map(round => <option key={round} value={round}>{round}차</option>)}

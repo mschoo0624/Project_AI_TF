@@ -64,6 +64,27 @@ test('current-year plus action targets the next service year and planned records
   assert.equal(nodes(plannedTree).filter(node => node.props?.className === 'rm-btn rm-year-edit').length, 2)
 })
 
+test('record and planned entry offer all standard types alongside existing types', () => {
+  const rounds = load('../training/trainingRounds.ts')
+  const { default: TrainingRecordCreateDialog } = load('./TrainingRecordCreateDialog.tsx', {
+    dependencies: {
+      '../training/trainingRounds': rounds,
+      '../../components/PanelDialog': { __esModule: true, default: ({ children }) => children },
+    },
+  })
+  for (const planned of [false, true]) {
+    const html = renderToStaticMarkup(createElement(TrainingRecordCreateDialog, {
+      person: 'SYNTHETIC', serviceYear: 2, planned, trainingTypes: ['기존 훈련', '기본훈련'],
+      onClose() {}, onSaved() {},
+    }))
+    const options = [...html.matchAll(/<option(?: [^>]*)?>([^<]+)<\/option>/g)].map(match => match[1])
+    for (const name of ['동원훈련Ⅰ형', '동원훈련Ⅱ형', '기본훈련', '작계훈련(전·후반기)', '학생예비군', '기존 훈련']) {
+      assert.equal(options.filter(option => option === name).length, 1)
+    }
+    assert.match(html, /<option selected="">기존 훈련<\/option>/)
+  }
+})
+
 test('record edit preserves the exact record and read-only history never offers manual creation/deletion', () => {
   let edited
   const tree = TrainingRecordsPanel({ records: [record], onEdit: value => { edited = value } })

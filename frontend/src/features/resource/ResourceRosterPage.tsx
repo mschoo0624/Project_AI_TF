@@ -955,7 +955,21 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
         {actionError && <p className="rm-detail-note rm-error">{actionError}</p>}
         {detailLoading ? <p className="rm-detail-note">훈련 정보를 불러오는 중입니다.</p>
           : detailError ? <p className="rm-detail-note rm-error">{detailError}</p>
-          : <TrainingProgressPanel
+          : <div className="rm-detail-overview">
+            <section className="rm-detail-overview-profile">
+              <div className="rm-training-panel-heading"><h4>인적사항</h4>
+                <FormationCardDownloadButton key={selected.military_number} militaryNumber={selected.military_number} name={selected.name} />
+              </div>
+              <PersonProfileFields key={selected.military_number} readOnly={detailReadOnly} person={selected} squadName={squadLabel(selected)} onSaved={updated => {
+                const oldNumber = selected.military_number
+                setPeople(current => current.map(person => person.military_number === oldNumber ? { ...person, ...updated } : person))
+                setSelectedId(current => current === oldNumber ? updated.military_number : current)
+                setChecked(current => { const next = new Set(current); if (next.delete(oldNumber)) next.add(updated.military_number); return next })
+                if (updated.military_number !== oldNumber) onPersonDetailNavigate?.(updated.military_number, 'training', true)
+                onDataChanged()
+              }} />
+            </section>
+            <TrainingProgressPanel
               person={selected}
               currentYear={selected.service_year}
               progress={trainingProgress}
@@ -965,7 +979,8 @@ export default function ResourceRosterPage({ revision, onDataChanged, copilotFil
               onEditYear={detailReadOnly ? undefined : editYear}
               onEditRecord={detailReadOnly ? undefined : setEditingRecord}
               onAddPlannedYear={detailReadOnly ? undefined : setCreatingTrainingYear}
-            />}
+            />
+          </div>}
         </section>
       </div>
       </section>

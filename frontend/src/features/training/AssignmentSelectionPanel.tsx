@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import PanelDialog from '../../components/PanelDialog'
 import ResourceRosterPage from '../resource/ResourceRosterPage'
 import { personStatusLabel } from '../resource/personStatus'
@@ -79,17 +79,17 @@ export default function AssignmentSelectionPanel({ schedules, initialScheduleId,
     } catch (error) { showError(error); return null }
     finally { setLoading(false) }
   }
-  const searchRows = (data?.people ?? []).filter(row => {
+  const needle = query.trim().toLocaleLowerCase()
+  const searchRows = useMemo(() => (data?.people ?? []).filter(row => {
     if (filter !== 'all' && row.assignment_state !== filter) return false
     if (reason && row.assignment_reason !== reason) return false
     if (group === 'enlisted' && row.personnel_category !== '병사') return false
     if (group === 'cadre' && !['장교', '부사관'].includes(row.personnel_category)) return false
-    const needle = query.trim().toLocaleLowerCase()
     return !needle || `${row.name} ${row.military_number}`.toLocaleLowerCase().includes(needle)
-  })
-  const values = [...new Set(searchRows.map(row => groupKey(row, group)))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko'))
-  const visible = searchRows.filter(row => !groupValue || groupKey(row, group) === groupValue)
-  const selectable = visible.filter(row => row.assignment_state === 'assignable')
+  }), [data?.people, filter, reason, group, needle])
+  const values = useMemo(() => [...new Set(searchRows.map(row => groupKey(row, group)))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko')), [searchRows, group])
+  const visible = useMemo(() => searchRows.filter(row => !groupValue || groupKey(row, group) === groupValue), [searchRows, groupValue, group])
+  const selectable = useMemo(() => visible.filter(row => row.assignment_state === 'assignable'), [visible])
   const allChecked = selectable.length > 0 && selectable.every(row => selected.has(row.military_number))
   const toggle = (id: string) => {
     if (busy || loading || !canWrite || !data?.people.some(row => row.military_number === id && row.assignment_state === 'assignable')) return
