@@ -20,6 +20,7 @@ from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.models.training_schedule import TrainingSession
 from user.app.services.assignment import DESIGNATED, personnel_category
+from user.app.services.postponement_period import includes_date
 
 if TYPE_CHECKING:
     from user.app.services.training_recalculation import RecalculatedTrainingInputs
@@ -339,10 +340,7 @@ def _matching_excusal_record_ids(
         for item in excusals:
             linked = item.education_record_id == record.id
             in_period = (
-                record.scheduled_date is not None
-                and item.start_date is not None
-                and item.end_date is not None
-                and item.start_date <= record.scheduled_date <= item.end_date
+                includes_date(item, record.scheduled_date)
                 and (item.training_year is None or item.training_year == record.training_year)
             )
             if (linked if item.education_record_id is not None else in_period):

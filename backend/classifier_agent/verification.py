@@ -35,6 +35,11 @@ def _birth_matches(a, b):
 
 
 def _resident_birth(value):
+    # Some forms explicitly accept a complete birth date in the resident-number
+    # cell. Read that date without inventing a resident number or its century.
+    complete = re.fullmatch(r'\s*(\d{4})\s*(?:[-./]|년)\s*(\d{1,2})\s*(?:[-./]|월)\s*(\d{1,2})\s*(?:[.]|일)?\s*', str(value))
+    if complete:
+        return date(*map(int, complete.groups())).isoformat()
     match = re.fullmatch(r'(\d{2})(\d{2})(\d{2})(?:-?([0-9*xX●•○ㅇ?＿_＊]{1,7}))?', re.sub(r'\s', '', str(value)))
     if not match:
         raise ValueError('주민등록번호 형식 확인 필요')

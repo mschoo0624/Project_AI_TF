@@ -60,7 +60,7 @@
 .prosecution-draft button.prosecution-primary:hover:not(:disabled) { background:#066bd8; }
 .prosecution-draft-preview { display:flex; flex-direction:column; min-width:0; min-height:0; border:1px solid var(--prosecution-line); border-radius:7px; overflow:hidden; background:#e6e6e9; }
 .prosecution-preview-toolbar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; flex:none; padding:13px 15px; border-bottom:1px solid #dce4f0; background:#fff; font-size:13px; }
-.prosecution-preview-toolbar>div:last-child { display:flex; flex-wrap:wrap; gap:6px; }
+.prosecution-preview-toolbar>div+div { display:flex; flex-wrap:wrap; gap:6px; }
 .prosecution-preview-toolbar strong { color:#192638; font-size:16px; }
 .prosecution-preview-toolbar small { display:block; margin-top:5px; color:#697a90; font-size:11px; }
 .prosecution-draft-preview iframe { display:block; flex:1; width:100%; min-height:0; border:0; background:#fff; }
@@ -69,7 +69,7 @@
 .prosecution-attachment-error { margin:10px 0 0; color:#a52a2a; white-space:pre-wrap; overflow-wrap:anywhere; }
 .prosecution-attachment-error p { margin:0 0 8px; }
 .prosecution-download-all { display:flex; justify-content:flex-end; margin-top:12px; }
-.prosecution-editor-actions { display:flex; justify-content:flex-start; margin-bottom:12px; }
+.prosecution-editor-actions { display:flex; flex-wrap:wrap; gap:7px; justify-content:flex-start; margin-bottom:12px; }
 .prosecution-draft-empty { display:grid; flex:1; place-items:center; margin:0; padding:25px; background:#fff; color:#66768a; text-align:center; }
 .prosecution-pdf-error { display:flex; flex:1; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:25px; background:#fff; color:#a52a2a; text-align:center; }
 .prosecution-pdf-error p { white-space:pre-wrap; overflow-wrap:anywhere; }
@@ -98,6 +98,36 @@
 .prosecution-saved-table tbody tr:hover { background:#edf6ff; }
 .prosecution-saved-table td:last-child { white-space:nowrap; }
 .prosecution-saved-table small { display:block; color:#697a90; margin-top:4px; }
+.prosecution-saved-layout { display:grid; grid-template-columns:minmax(200px,.45fr) repeat(2,minmax(320px,1fr)); grid-template-rows:minmax(0,1fr); gap:12px; flex:1; min-height:0; min-width:0; overflow-x:auto; }
+.prosecution-saved-list { display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:1px solid var(--prosecution-line); border-radius:7px; background:#fff; }
+.prosecution-saved-list-scroll { overflow-y:auto; min-height:0; padding:0 10px 10px; }
+.prosecution-saved-item { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; width:100%; margin-bottom:7px; border:1px solid #e0e7f0; border-radius:7px; background:#fff; }
+.prosecution-saved-item:hover { border-color:#a6c2e3; }
+.prosecution-draft button.prosecution-saved-select { min-width:0; width:100%; padding:12px 10px; border:0; text-align:left; white-space:normal; overflow-wrap:anywhere; background:transparent; }
+.prosecution-draft button.prosecution-saved-select:hover:not(:disabled) { background:#087af408; }
+.prosecution-saved-select>span { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; margin-bottom:7px; }
+.prosecution-draft button.prosecution-saved-delete { margin-right:9px; padding:5px 8px; font-size:11px; }
+.prosecution-saved-item strong { font-size:14px; }
+.prosecution-saved-item small { display:block; margin-top:4px; color:#697a90; }
+.prosecution-draft .prosecution-saved-item.is-selected { border-color:#5b9ae7; background:#edf5ff; box-shadow:inset 3px 0 #087af4; }
+.prosecution-list-status { padding:12px 16px; color:#697a90; }
+.prosecution-saved-downloads { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:7px; }
+.prosecution-saved-attachment-save { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:10px; margin-top:12px; color:#697a90; }
+.prosecution-saved-attachment-content { display:flex; flex:1; flex-direction:column; min-height:0; }
+.prosecution-saved-attachments .prosecution-preview-footer { max-height:45%; overflow-y:auto; }
+.prosecution-saved-attachments .prosecution-attachments { grid-template-columns:minmax(0,1fr); gap:8px; }
+.prosecution-saved-attachments .prosecution-attachments h3 { margin:0; }
+.prosecution-saved-attachments .prosecution-attachment-name { text-align:left; }
+.prosecution-draft button.prosecution-danger { border-color:#e5b7b7; color:#a34343; }
+.prosecution-draft button.prosecution-danger:hover:not(:disabled) { border-color:#d39797; background:#fff4f4; }
+.prosecution-delete-dialog { width:min(92vw,450px); }
+.prosecution-delete-body { padding:6px 18px 12px; line-height:1.6; }
+.prosecution-delete-target { padding:10px 12px; border:1px solid #ecd2d2; border-radius:6px; background:#fff5f3; color:#8e3d3d; overflow-wrap:anywhere; }
+.prosecution-delete-actions { display:flex; justify-content:flex-end; gap:8px; padding:12px 18px 16px; border-top:1px solid #e4eaf2; }
+.prosecution-delete-actions button+button { margin-left:0; }
+.prosecution-draft button.prosecution-delete-confirm { border-color:#b34e4e; background:#b34e4e; color:#fff; }
+.prosecution-draft button.prosecution-delete-confirm:hover:not(:disabled) { border-color:#9d3b3b; background:#9d3b3b; }
+.prosecution-delete-dialog.is-busy>header>button { opacity:.48; pointer-events:none; }
 @media(max-width:1100px) { .prosecution-draft>header { align-items:flex-start; } .prosecution-fields { grid-template-columns:1fr; } }
 @media(max-width:900px) {
   .prosecution-draft>header { flex-wrap:wrap; }
@@ -112,5 +142,8 @@
 .rm-prosecution-roster-table td.rm-prosecution-action { text-align:right; white-space:nowrap; }
 .rm-prosecution-list-panel:not(.rm-prosecution-training-review) .rm-prosecution-roster-table th:last-child { text-align:right; }
 .rm-prosecution-write { padding:7px 12px; font-size:12px; font-weight:600; white-space:nowrap; }
+.rm-prosecution-saved-status { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; flex:none; gap:8px; padding:10px 14px; border-bottom:1px solid #e0e7f0; background:#f8fafc; color:#627287; font-size:12px; }
+.rm-prosecution-saved-status.is-error { background:#fff7f5; color:#a34343; }
+.rm-prosecution-saved-status>span { min-width:0; overflow-wrap:anywhere; }
 .rm-prosecution-roster-table tbody tr:hover { background:#f5f9ff; }
 .rm-prosecution-roster-table tbody tr:focus-visible { outline:2px solid var(--review-blue,#087af4); outline-offset:-2px; }

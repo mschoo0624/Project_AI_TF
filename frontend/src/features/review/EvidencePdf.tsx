@@ -9,7 +9,14 @@ export default function EvidencePdf({ item, highlights = [] }: { item: Submissio
   const scrollRef = useRef<HTMLDivElement>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
   const pages = item.extraction.pdf?.pages ?? []
-  const marked = highlights.filter(proof => proof.bbox && proof.page)
+  const seen = new Set<string>()
+  const marked = highlights.filter(proof => {
+    if (!proof.bbox || !proof.page) return false
+    const key = `${proof.page}:${proof.bbox.join(',')}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
   const page = marked[0]?.page ?? chosenPage
   const size = pages.find(entry => entry.number === page)
   const fitScale = size ? Math.min(Math.max(1, viewport.width-16)/size.width, Math.max(1, viewport.height-16)/size.height) : 1

@@ -80,7 +80,8 @@
 .review-list-scroll { flex: 1; overflow: auto; min-height: 0; }
 .review-management .review-list-table { width: 100%; table-layout: fixed; border-collapse: collapse; color: #181b20; font-size: 15px; text-align: center; }
 .review-col-check { width: 27px; } .review-col-number { width: 33px; }
-.review-col-name { width: 88px; } .review-col-reason { width: 94px; } .review-col-date { width: auto; }
+.review-col-name { width: 72px; } .review-col-classification { width: 62px; }
+.review-col-reason { width: 94px; } .review-col-date { width: auto; }
 .review-management .review-list-table th, .review-management .review-list-table td {
   height: 28px; padding: 2px 1px; overflow: hidden; border: 0; border-bottom: 1px solid #e4e5e9;
   color: #181b20; line-height: 1.25; text-align: center; text-overflow: ellipsis; white-space: nowrap;
@@ -153,6 +154,9 @@
 .review-evidence-page { position:relative; margin:0 auto; flex-shrink:0; background:white; }
 .review-evidence-page img { display:block; width:100%; height:auto; }
 .review-evidence-highlight { position:absolute; box-sizing:border-box; border:2px solid #e13333; background:#ffdb3a40; pointer-events:none; }
+.review-evidence-pdf .review-evidence-highlight { border:0; outline:1px solid #e13333; outline-offset:1px; background:rgba(244,211,94,.16); }
+.review-approval-scope .review-scope-ongoing { display:flex; flex-direction:row; align-items:center; gap:7px; margin:10px 0; }
+.review-approval-scope .review-scope-ongoing input { flex:none; width:16px; height:16px; margin:0; padding:0; }
 .review-evidence-fallback { min-height:400px; width:100%; flex:1; border:0; }
 .review-actions button:disabled { opacity:.45; cursor:not-allowed; }
 .review-document-download { display:inline-flex; align-self:flex-start; padding:6px 10px; border:1px solid #bfd1e8; border-radius:5px; background:#f3f8ff; color:#175abb; text-decoration:none; font-size:12px; white-space:nowrap; }

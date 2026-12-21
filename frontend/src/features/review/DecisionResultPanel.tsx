@@ -28,7 +28,7 @@ export default function DecisionResultPanel({ submission, loading, error, onRefr
     {!analysisComplete(current) && <p role="status">문서 분석이 완료된 후 결과를 수정할 수 있습니다.</p>}
     <section className="review-decision-history" aria-label="처리 이력"><h3>처리 이력</h3>
       {current.decision_history?.length ? current.decision_history.map((entry, index) => {
-        const rows = decisionHistoryRows(entry, current.review_items)
+        const rows = decisionHistoryRows(entry, current.review_items, current.application_type)
         const comparing = entry.action !== 'initial' && !!entry.before
         return <details key={index} open>
           <summary>{decisionActionLabels[entry.action]} · {formatApprovalTime(entry.at)}</summary>

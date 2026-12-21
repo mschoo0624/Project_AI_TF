@@ -35,6 +35,7 @@ SUBMISSION_ID = 'qwen_' + 'a' * 32
 def setup(tmp_path, monkeypatch):
     path = tmp_path / 'shared.sqlite3'
     monkeypatch.setenv('CLASSIFIER_DB_PATH', str(path))
+    monkeypatch.setenv('CLASSIFIER_DATA_DIR', str(tmp_path / 'classifier-files'))
     engine = create_engine(f'sqlite:///{path}', connect_args={'check_same_thread': False, 'timeout': 15})
     Base.metadata.create_all(engine)
     rules = rules_catalog()
@@ -43,7 +44,7 @@ def setup(tmp_path, monkeypatch):
         'id': SUBMISSION_ID, 'status': 'pending', 'military_number': '22-1',
         'filename': 'diagnosis.pdf', 'application_type': kind, 'reason_category': '질병',
         'analysis_state': 'completed', 'review_revision': 3, 'review_rules_version': rules['version'],
-        'review_checks': {row['id']: True for row in rules['types'][kind]['review_items']},
+        'review_checks': {},
     })
     with Session(engine) as db:
         db.add(Person(military_number='22-1', name='테스트', branch='육군', rank='병장',
@@ -75,7 +76,9 @@ def create(client):
 
 def scope(**changes):
     return {'start_date': '2026-05-11', 'end_date': '2026-05-13',
-            'education_record_id': None, 'review_revision': 3, **changes}
+            'education_record_id': None, 'review_revision': 3,
+            'review_checks': {row['id']: True for row in rules_catalog()['types']['postponement.illness']['review_items']},
+            **changes}
 
 
 def test_approval_requires_bounded_scope_and_current_checked_revision(setup):
@@ -87,8 +90,9 @@ def test_approval_requires_bounded_scope_and_current_checked_revision(setup):
         response = client.patch(f'/postponements/{item_id}/approve', json=body)
         assert response.status_code == expected, response.text
         assert submissions.get(SUBMISSION_ID)['status'] == 'pending'
-    submissions.update(SUBMISSION_ID, lambda item: item.update(review_checks={}))
-    assert client.patch(f'/postponements/{item_id}/approve', json=scope()).status_code == 409
+    # Even legacy persisted checks cannot stand in for this session's review.
+    submissions.update(SUBMISSION_ID, lambda item: item.update(review_checks=scope()['review_checks']))
+    assert client.patch(f'/postponements/{item_id}/approve', json=scope(review_checks={})).status_code == 409
     with Session(engine) as db:
         item = db.get(Postponement, item_id)
         assert item.status == 'pending' and item.start_date is None
@@ -137,11 +141,58 @@ def test_recalculation_failure_rolls_back_document_and_business_status(setup, mo
 def test_rejection_is_atomic_and_does_not_require_approval_scope(setup):
     client, engine = setup
     item_id = create(client)
-    response = client.patch(f'/postponements/{item_id}/reject', json={'note': '서류 보완 필요'})
+    response = client.patch(f'/postponements/{item_id}/reject', json={
+        'note': '서류 보완 필요', 'review_revision': 3, 'review_checks': {'identity': True}})
     assert response.status_code == 200, response.text
     assert response.json()['status'] == 'rejected'
     assert submissions.get(SUBMISSION_ID)['status'] == 'declined'
+    assert submissions.get(SUBMISSION_ID)['review_checks']['identity'] is True
     assert client.patch(f'/postponements/{item_id}/approve', json=scope()).status_code == 409
+
+
+@pytest.mark.parametrize('operation', ['approve', 'reject'])
+def test_final_decision_requires_current_revision_and_valid_session_checks(setup, operation):
+    client, engine = setup
+    item_id = create(client)
+    before = submissions.get(SUBMISSION_ID)
+    for change, status in [
+        ({'review_revision': None}, 422), ({'review_revision': 2}, 409),
+        ({'review_checks': {'unknown': True}}, 422),
+        ({'review_checks': {'identity': 'true'}}, 422),
+    ]:
+        response = client.patch(f'/postponements/{item_id}/{operation}', json=scope(**change))
+        assert response.status_code == status, response.text
+        assert submissions.get(SUBMISSION_ID) == before
+    with Session(engine) as db:
+        assert db.get(Postponement, item_id).status == 'pending'
+
+
+@pytest.mark.parametrize('kind', ['statutory.police', 'statutory.firefighter'])
+def test_employed_public_service_hold_has_open_end_until_recorded_loss_of_status(setup, kind):
+    client, engine = setup
+    submissions.update(SUBMISSION_ID, lambda item: item.update(application_type=kind, reason_category='재직'))
+    created = client.post('/postponements', json={
+        'person_id': '22-1', 'reason': '재직', 'classifier_submission_id': SUBMISSION_ID,
+    })
+    assert created.status_code == 201, created.text
+    item_id = created.json()['id']
+    checks = {row['id']: True for row in rules_catalog()['types'][kind]['review_items']}
+    response = client.patch(f'/postponements/{item_id}/approve', json=scope(end_date=None, review_checks=checks))
+    assert response.status_code == 200, response.text
+    assert submissions.get(SUBMISSION_ID)['approval_scope']['end_date'] is None
+    records = [Education(id=i, scheduled_date=day, training_year=day.year, person_id='22-1')
+               for i, day in enumerate([date(2026, 5, 10), date(2026, 5, 11), date(2027, 1, 11)], 1)]
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        assert _matching_excusal_record_ids(records, [item]) == {2, 3}
+        assert [_approved_for_record([item], row, 'hold') != [] for row in records] == [False, True, True]
+    closed = correct(client, end_date='2026-12-01', review_checks=checks, change_reason='퇴직에 따른 보류 해소')
+    assert closed.status_code == 200, closed.text
+    with Session(engine) as db:
+        item = db.get(Postponement, item_id)
+        assert _matching_excusal_record_ids(records, [item]) == {2}
+        assert _approved_for_record([item], records[2], 'hold') == []
+    assert closed.json()['decision_history'][-1]['before']['scope']['end_date'] is None
 
 
 def test_foreign_training_cannot_be_selected_and_linked_training_does_not_expand_scope(setup):
@@ -193,6 +244,64 @@ def test_review_context_returns_actual_training_period_and_application(setup):
     assert data['application']['start_date'] is None
 
 
+@pytest.mark.parametrize('original', ['valid', 'missing', 'damaged'])
+def test_review_context_refines_period_evidence_without_changing_dates_or_stored_data(setup, original):
+    import fitz
+    from backend.tests.classifier.helpers import document
+
+    client, engine = setup
+    extraction = document('postponement.illness', {
+        'admission_date': '2026-05-11', 'discharge_date': '2026-05-13',
+    })
+    stale_box = [15, 20, 285, 150]
+    for field in extraction['fields'].values():
+        field['evidence'][0]['bbox'] = stale_box.copy()
+    submissions.update(SUBMISSION_ID, lambda item: item.update(
+        extraction=extraction, received_on='2026-05-11',
+    ))
+    path = submissions.root() / (SUBMISSION_ID + '.pdf')
+    if original == 'valid':
+        with fitz.open() as pdf:
+            page = pdf.new_page(width=300, height=200)
+            page.insert_text((30, 50), 'admission_date: 2026-05-11', fontsize=10)
+            page.insert_text((30, 90), 'discharge_date: 2026-05-13', fontsize=10)
+            pdf.save(path)
+    elif original == 'damaged':
+        path.write_bytes(b'not a readable PDF')
+
+    def database_snapshot():
+        with Session(engine) as db:
+            tables = {table.name: sorted((tuple(row) for row in db.execute(select(table))), key=repr)
+                      for table in Base.metadata.sorted_tables}
+            stored = decisions.submission_in_session(db, SUBMISSION_ID)
+        return tables, stored
+
+    before_tables, before_item = database_snapshot()
+    expected = api.suggest_period(before_item)
+    response = client.get(f'/postponements/submissions/{SUBMISSION_ID}/review-context')
+    assert response.status_code == 200, response.text
+    actual = response.json()['period_suggestion']
+    assert (actual['start_date'], actual['end_date']) == ('2026-05-11', '2026-05-13')
+
+    if original == 'valid':
+        proof = actual['date_evidence']['end_date']['evidence']
+        assert proof and all(item['bbox'] != stale_box for item in proof)
+        assert all(item['bbox'][3] - item['bbox'][1] < 25 for item in proof)
+        assert all(item['bbox'][1] > 60 for item in proof)
+
+        def without_boxes(value):
+            if isinstance(value, dict):
+                return {key: without_boxes(item) for key, item in value.items() if key != 'bbox'}
+            if isinstance(value, list):
+                return [without_boxes(item) for item in value]
+            return value
+
+        assert without_boxes(actual) == without_boxes(expected)
+    else:
+        assert actual == expected
+    assert database_snapshot() == (before_tables, before_item)
+
+
 def test_opposite_concurrent_decisions_cannot_split_status(setup):
     client, engine = setup
     item_id = create(client)
@@ -202,6 +311,7 @@ def test_opposite_concurrent_decisions_cannot_split_status(setup):
             try:
                 decisions.decide_postponement(
                     db, item, decision, 'reviewer', expected_revision=3,
+                    checks=scope()['review_checks'],
                     scope={'start_date': date(2026, 5, 11), 'end_date': date(2026, 5, 13)},
                 )
                 return 200
@@ -250,7 +360,7 @@ def correction(**changes):
     document = submissions.get(SUBMISSION_ID)
     return {
         'decision': 'approved', 'review_revision': document['review_revision'],
-        'review_checks': document['review_checks'], 'note': document.get('note'),
+        'review_checks': scope()['review_checks'], 'note': document.get('note'),
         'change_reason': '원본 대조 후 처리 결과 정정',
         'start_date': '2026-05-11', 'end_date': '2026-05-13', 'education_record_id': None,
         **changes,
@@ -299,7 +409,8 @@ def test_document_decision_controls_next_roster_round(setup, training_round, dec
     training_scope = {'start_date': training_date, 'end_date': training_date,
                       'education_record_id': record_id}
     if decision_path in {'declined', 'corrected'}:
-        rejected = client.patch(f'/postponements/{item_id}/reject', json={'note': '증빙 부족'})
+        rejected = client.patch(f'/postponements/{item_id}/reject', json={
+            'note': '증빙 부족', 'review_revision': 3, 'review_checks': scope()['review_checks']})
         assert rejected.status_code == 200, rejected.text
     if approved:
         response = (
@@ -582,7 +693,8 @@ def test_recalculation_failure_rolls_back_correction_and_new_link(setup, monkeyp
     client, engine = setup
     item_id = create(client) if linked else None
     if linked:
-        assert client.patch(f'/postponements/{item_id}/reject', json={'note': '원래 반려'}).status_code == 200
+        assert client.patch(f'/postponements/{item_id}/reject', json={
+            'note': '원래 반려', 'review_revision': 3, 'review_checks': scope()['review_checks']}).status_code == 200
     else:
         submissions.update(SUBMISSION_ID, lambda row: row.update(status='declined', note='원래 반려'))
     before = raw_document(engine)

@@ -9,6 +9,19 @@ const { applyApprovalContext, editApprovalScope } = await import(`data:text/java
 const suggestion = { start_date: '2026-03-02', end_date: '2026-08-31', status: 'suggested' }
 const automatic = (scope, initialSuggestion = suggestion) => ({ ...scope, initialSuggestion })
 
+test('current public service explicitly represents an open end and preserves manual changes', () => {
+  const current = { ...suggestion, start_date: '2021-03-01', end_date: null, end_condition: 'employment_ends', ongoing: true }
+  const draft = applyApprovalContext(null, { period_suggestion: current })
+  assert.equal(draft.end_date, null)
+  assert.equal(draft.start_date, '2021-03-01')
+  const closed = editApprovalScope(draft, { end_date: '2026-12-01' })
+  assert.equal(applyApprovalContext(closed, { period_suggestion: current }).end_date, '2026-12-01')
+  const unknown = applyApprovalContext(null, { period_suggestion: { ...current, ongoing: false } })
+  assert.equal(unknown.end_date, '')
+  const stored = applyApprovalContext(null, { application: { start_date: '2021-03-01', end_date: null }, period_suggestion: { ...current, ongoing: false } })
+  assert.equal(stored.end_date, null)
+})
+
 test('new applications fill document suggestions without choosing a training', () => {
   assert.deepEqual(applyApprovalContext(null, { period_suggestion: suggestion }), automatic({
     start_date: '2026-03-02', end_date: '2026-08-31', education_record_id: null,

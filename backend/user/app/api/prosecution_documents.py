@@ -141,3 +141,9 @@ def create_document(payload: DraftCreate, db: Session = Depends(get_db),
 def update_document(identifier: UUID, payload: DraftUpdate, db: Session = Depends(get_db),
                     actor: User = Depends(require_document_actor)):
     return prosecution_documents.update_document(db, identifier, payload, actor.username, unit_code=actor.unit_code)
+
+
+@router.delete('/{identifier}')
+def delete_document(identifier: UUID, version: int = Query(ge=1), db: Session = Depends(get_db),
+                    actor: User = Depends(require_document_actor)):
+    return prosecution_documents.delete_document(db, identifier, version, unit_code=actor.unit_code)

@@ -1,6 +1,7 @@
 import { getTodoState, refreshTodo, taskCount } from '../chatbot/todoStore'
 import type { TodoItem } from '../chatbot/todoStore'
 import { apiBase, authenticatedFetch, clearAuth } from './auth'
+import { clearUnsavedWork, getUnsavedWork } from './unsavedWork'
 
 export type LogoutReason = 'manual' | 'auto'
 
@@ -12,10 +13,10 @@ export async function performLogout(reason: LogoutReason = 'manual'): Promise<vo
       body: JSON.stringify({ reason }),
     })
   } catch { /* 서버 응답과 상관없이 로컬 로그인 정보는 지웁니다. */ }
-  finally { clearAuth() }
+  finally { clearUnsavedWork(); clearAuth() }
 }
 
-type Prompt = { items: TodoItem[]; proceed: () => void } | null
+type Prompt = { items: TodoItem[]; drafts: string[]; proceed: () => void } | null
 let prompt: Prompt = null
 const listeners = new Set<() => void>()
 const setPrompt = (next: Prompt) => { prompt = next; listeners.forEach(listener => listener()) }
@@ -27,12 +28,13 @@ export const subscribeLogoutPrompt = (listener: () => void) => {
   return () => { listeners.delete(listener) }
 }
 
-/** 확인할 일이 있으면 경고창을 띄우고, 없거나 목록을 못 가져오면 바로 로그아웃합니다. */
+/** 미확인 업무 또는 세션에만 남은 작성·검토 내용이 있으면 먼저 알립니다. */
 export async function requestLogout(onDone?: () => void): Promise<void> {
   const proceed = () => { setPrompt(null); void performLogout('manual').finally(() => onDone?.()) }
   await refreshTodo()
   const { items, error } = getTodoState()
-  const tasks = items.filter(item => item.task !== false)
-  if (error || taskCount(items) === 0) return proceed()
-  setPrompt({ items: tasks, proceed })
+  const tasks = error ? [] : items.filter(item => item.task !== false)
+  const drafts = getUnsavedWork()
+  if ((!tasks.length || taskCount(tasks) === 0) && !drafts.length) return proceed()
+  setPrompt({ items: tasks, drafts, proceed })
 }

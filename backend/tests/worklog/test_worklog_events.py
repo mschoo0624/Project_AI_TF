@@ -147,6 +147,16 @@ def test_real_prosecution_router_retries_do_not_duplicate_entry(environment):
         assert client.put('/prosecution-documents/' + payload['id'], json={'version': 1, 'fields': payload['fields']}).status_code == 200
         assert len(captured) == 2
         assert captured[0]['dedupe_key'] != captured[1]['dedupe_key']
+        path = '/prosecution-documents/' + payload['id']
+        assert client.delete(path, params={'version': 1}).status_code == 409
+        assert len(captured) == 2
+        assert client.delete(path, params={'version': 2}).status_code == 200
+        assert len(captured) == 3
+        assert captured[-1]['action'] == 'prosecution.delete'
+        assert captured[-1]['people'][0]['name'] == '가상인원1'
+        assert len({event['dedupe_key'] for event in captured}) == 3
+        assert client.delete(path, params={'version': 2}).status_code == 404
+        assert len(captured) == 3
 
 
 def test_new_training_record_does_not_report_old_records_as_deleted(environment):

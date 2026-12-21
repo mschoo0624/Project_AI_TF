@@ -20,6 +20,8 @@ from user.app.models.person import Person
 from user.app.models.postpoment import Postponement
 from user.app.schemas.person import PersonCreate, PersonRead
 from user.app.seeds import demo_postponement as example
+from user.app.seeds.demo_personnel import APPLICATION_PEOPLE, profile
+from user.app.services.training_recalculation import _today_korea
 
 
 @pytest.fixture
@@ -83,7 +85,7 @@ def assert_empty_example(engine):
         assert db.execute(text('SELECT id FROM submissions')).scalars().all() == ['qwen_existing']
 
 
-def test_seed_connects_real_pdf_extraction_to_pending_application_without_unknown_facts(store):
+def test_seed_connects_pdf_to_pending_application_with_explicit_demo_career(store):
     engine, folder = store
     assert install(store)['created'] is True
     item = payload(engine)
@@ -99,8 +101,10 @@ def test_seed_connects_real_pdf_extraction_to_pending_application_without_unknow
     assert item['context']['applicant_service_number']['value'] == example.PERSON_ID
     with Session(engine) as db:
         person = db.get(Person, example.PERSON_ID)
-        assert person.name == '홍길동' and person.branch == '' and person.is_test_data
-        for field in ('rank', 'unit', 'specialty', 'service_year', 'discharge_date', 'position',
+        assert person.name == '홍길동' and person.branch == '육군' and person.is_test_data
+        for field, value in profile(example.PERSON_ID, _today_korea()).items():
+            assert getattr(person, field) == value
+        for field in ('unit', 'specialty', 'position',
                       'mobilization_status', 'squad_id', 'address', 'assembly_time', 'response_time'):
             assert getattr(person, field) is None
         application = db.scalar(select(Postponement))
@@ -270,7 +274,7 @@ def test_only_the_same_pdf_and_application_identity_can_be_reused(store, mismatc
     assert payload(engine)['military_number'] == example.PERSON_ID
 
 
-def test_legacy_initialization_keeps_intentionally_unknown_example_details(store, monkeypatch):
+def test_legacy_initialization_keeps_demo_career_and_unknown_position(store, monkeypatch):
     engine, _ = store
     install(store)
     monkeypatch.setattr(database, 'engine', engine)
@@ -278,7 +282,8 @@ def test_legacy_initialization_keeps_intentionally_unknown_example_details(store
     install(store)
     with Session(engine) as db:
         person = db.get(Person, example.PERSON_ID)
-        assert person.service_year is None and person.position is None and person.branch == ''
+        assert person.service_year == _today_korea().year - 2022
+        assert person.position is None and person.branch == '육군'
 
 
 def test_seed_is_visible_as_completed_pending_review_with_pdf_evidence(store, monkeypatch):
@@ -307,9 +312,9 @@ def test_seed_is_visible_as_completed_pending_review_with_pdf_evidence(store, mo
             response = client.get(route)
             assert response.status_code == 200, response.text
             person = next(row for row in response.json() if row['military_number'] == example.PERSON_ID)
-            assert person['name'] == '홍길동' and person['service_year'] is None
+            assert person['name'] == '홍길동' and person['service_year'] == _today_korea().year - 2022
             assert person['position'] is None and person['mobilization_status'] is None
-            assert '연차 미등록' in person['operational_statuses']
+            assert '연차 미등록' not in person['operational_statuses']
         base = f'/classifier-api/submissions/{example.SUBMISSION_ID}'
         response = client.get(base)
         assert response.status_code == 200, response.text
@@ -455,6 +460,12 @@ def test_shared_seed_registers_each_document_once_and_preserves_later_decisions(
     assert payload(engine)['status'] == 'pending'
     with Session(engine) as db:
         assert len(db.scalars(select(Person)).all()) == len(first)
+        for _, number, name, enlisted, discharged in APPLICATION_PEOPLE:
+            person = db.get(Person, number)
+            assert person.name == name and number[:2] == enlisted[2:4]
+            assert date.fromisoformat(enlisted) < person.discharge_date == date.fromisoformat(discharged)
+            assert person.service_year == _today_korea().year - person.discharge_date.year
+            assert person.branch == '육군' and person.rank == '병장'
         applications = db.scalars(select(Postponement)).all()
         assert len(applications) == len(first)
         assert {row.category for row in applications if row.type == 'delay'} == {
@@ -483,7 +494,7 @@ def test_matching_exam_upload_is_reused_without_changing_illness_application(sto
         assert db.scalar(text('SELECT COUNT(*) FROM submissions WHERE id=:id'),
                          {'id': example.EXAM.submission_id}) == 0
         person = db.get(Person, example.EXAM.person_id)
-        assert person.name == '홍진호' and person.service_year is None
+        assert person.name == '홍진호' and person.service_year == _today_korea().year - 2023
         application = db.scalar(select(Postponement).where(
             Postponement.classifier_submission_id == uploaded['id']))
         assert application.person_id == example.EXAM.person_id

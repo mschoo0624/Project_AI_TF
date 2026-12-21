@@ -57,6 +57,7 @@ _ROUTES = [
     ('PATCH', r'/postponements/submissions/(?P<id>[^/]+)/decision', 'postponement', 'document_revision', '보류·연기 처리 결과 수정'),
     ('POST', r'/prosecution-documents', 'prosecution', 'create', '고발장 저장'),
     ('PUT', r'/prosecution-documents/(?P<id>[^/]+)', 'prosecution', 'update', '고발장 수정 저장'),
+    ('DELETE', r'/prosecution-documents/(?P<id>[^/]+)', 'prosecution', 'delete', '고발장 삭제'),
     ('POST', r'/squads/(?P<id>\d+)/fill-positions', 'assignment', 'fill', '분대 편성'),
     ('POST', r'/squads/assignments/confirm', 'assignment', 'confirm', '인원 편성'),
     ('POST', r'/squads/assignments/reset', 'assignment', 'reset', '전체 편성 해제'),
@@ -379,7 +380,8 @@ def build_event(operation, before, after, payload, response):
     summary = label + (f' · {names[0]}' + (f' 외 {len(names) - 1}명' if len(names) > 1 else '') if names else '')
     dedupe = None
     if category == 'prosecution':
-        dedupe = f"prosecution:{response.get('id')}:{response.get('version')}"
+        suffix = f"delete:{response.get('version')}" if action == 'delete' else response.get('version')
+        dedupe = f"prosecution:{response.get('id')}:{suffix}"
     elif action == 'results':
         dedupe = f"training-results:{payload.get('idempotency_key')}"
     elif action == 'document_submit':

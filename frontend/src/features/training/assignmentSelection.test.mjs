@@ -44,6 +44,7 @@ async function harness() {
         if (!(index in state)) state[index] = { current: initial }
         return state[index]
       },
+      useMemo: factory => factory(),
       useEffect(callback) { if (first) effects.push(callback) },
     },
     './assignmentSelection': {

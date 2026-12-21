@@ -35,8 +35,9 @@ def submission(kind='postponement.illness', values=None, **changes):
     }
 
 
-@pytest.mark.parametrize('kind', rules_catalog()['types'])
-def test_receipt_is_initial_start_for_every_application_type(kind):
+@pytest.mark.parametrize('kind', [kind for kind in rules_catalog()['types']
+                                if kind not in {'statutory.police', 'statutory.firefighter'}])
+def test_receipt_is_initial_start_except_qualifying_public_service(kind):
     item = submission(kind, {'issued_on': '2026-04-01'}, received_on='2026-04-10')
     result = suggest_period(item)
 
@@ -44,6 +45,53 @@ def test_receipt_is_initial_start_for_every_application_type(kind):
     start = result['date_evidence']['start_date']
     assert start['fields'] == ['received_on'] and start['evidence'] == []
     assert '신청 접수일' in start['basis']
+
+
+@pytest.mark.parametrize('kind', ['statutory.police', 'statutory.firefighter'])
+def test_police_and_firefighter_hold_uses_appointment_and_ongoing_employment(kind):
+    item = submission(kind, {'employment_start': '2021-03-01', 'current_employment': True},
+                      received_on='2026-12-21')
+    before = deepcopy(item)
+    result = suggest_period(item)
+    assert result['start_date'] == '2021-03-01'
+    assert result['end_date'] is None and result['ongoing'] is True
+    assert result['status'] == 'suggested'
+    assert result['end_condition'] == 'employment_ends'
+    assert result['date_evidence']['start_date']['fields'] == ['employment_start']
+    assert result['date_evidence']['end_date']['fields'] == ['current_employment']
+    assert result['warnings'] == []
+    assert item == before
+
+
+@pytest.mark.parametrize('kind', ['statutory.police', 'statutory.firefighter'])
+def test_public_service_end_is_documented_loss_of_status_not_receipt_or_year_end(kind):
+    result = suggest_period(submission(kind, {
+        'employment_start': '2021-03-01', 'employment_end': '2026-12-01',
+        'current_employment': False,
+    }, received_on='2026-12-21'))
+    assert (result['start_date'], result['end_date']) == ('2021-03-01', '2026-12-01')
+    assert result['status'] == 'suggested' and not result['ongoing']
+
+
+@pytest.mark.parametrize('values', [
+    {'current_employment': True},
+    {'employment_start': '2021-03-01'},
+    {'employment_start': '2021-03-01', 'current_employment': False},
+])
+def test_unknown_service_dates_or_unconfirmed_current_service_need_manual_confirmation(values):
+    result = suggest_period(submission('statutory.police', values, received_on='2026-12-21'))
+    assert result['status'] == 'partial'
+    assert result['end_date'] is None
+    assert result['start_date'] == values.get('employment_start')
+    assert result['warnings']
+
+
+def test_unverified_current_employment_cannot_suggest_ongoing_hold():
+    item = submission('statutory.firefighter', {'employment_start': '2021-03-01', 'current_employment': True})
+    item['extraction']['fields']['current_employment']['evidence'][0]['quote'] = '문서에 없는 재직 문구'
+    result = suggest_period(item)
+    assert result['status'] == 'needs_review'
+    assert result['ongoing'] is False and result['end_date'] is None
 
 
 @pytest.mark.parametrize('opinion', [
@@ -403,7 +451,7 @@ def test_exam_bad_registration_evidence_is_not_mislabeled_as_a_missing_date(prob
 
 @pytest.mark.parametrize(('kind', 'start_field', 'end_field'), [
     ('policy.school_student', 'enrollment_start', 'enrollment_end'),
-    ('statutory.police', 'employment_start', 'employment_end'),
+    ('statutory.military_civilian', 'employment_start', 'employment_end'),
 ])
 def test_status_hold_keeps_document_end_and_uses_receipt_to_start(kind, start_field, end_field):
     item = submission(kind, {
@@ -418,7 +466,7 @@ def test_status_hold_keeps_document_end_and_uses_receipt_to_start(kind, start_fi
 
 @pytest.mark.parametrize(('kind', 'start_field'), [
     ('policy.school_student', 'enrollment_start'),
-    ('statutory.police', 'employment_start'),
+    ('statutory.military_civilian', 'employment_start'),
 ])
 def test_ongoing_status_does_not_invent_year_end_or_one_year_expiry(kind, start_field):
     result = suggest_period(submission(kind, {start_field: '2026-03-01'}))

@@ -2,9 +2,13 @@
 .prosecution-attachments h3 { margin:8px 0 0; font-size:13px; font-weight:600; white-space:nowrap; }
 .prosecution-attachments-body { min-width:0; text-align:right; }
 .prosecution-attachment-list { display:flex; flex-direction:column; gap:7px; max-height:205px; overflow-y:auto; margin:0; padding:0; list-style:none; }
-.prosecution-attachment-list li { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; }
+.prosecution-attachment-list li { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; min-width:0; }
 .prosecution-attachment-name { min-width:0; overflow-wrap:anywhere; text-align:right; }
+.prosecution-attachment-file-actions { display:flex; align-items:center; gap:6px; }
 .prosecution-attachment-list button { flex:none; }
+.prosecution-attachment-list .prosecution-attachment-selected { border-radius:7px; background:#eef5fd; }
+.prosecution-attachment-selected .prosecution-attachment-name { color:#174c88; font-weight:600; }
+.prosecution-attachment-list button[aria-pressed='true'] { border-color:#8db5e3; background:#e5f0fd; color:#174c88; }
 .prosecution-draft .prosecution-attachment-remove { padding:5px 7px; border-color:transparent; color:#697a90; font-size:16px; }
 .prosecution-attachment-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:7px; margin-top:12px; }
 .prosecution-attachments-empty { margin:8px 0; color:#697a90; }
@@ -16,4 +20,23 @@
 .prosecution-card-picker button:focus-visible,.prosecution-card-picker input:focus-visible { outline:2px solid #087af4; outline-offset:1px; }
 .prosecution-card-picker .prosecution-saved-table th:last-child,.prosecution-card-picker .prosecution-saved-table td:last-child { text-align:right; }
 .prosecution-picker-status { margin:0 16px 12px; color:#697a90; }
+.prosecution-attachment-viewer { height:90vh; }
+.prosecution-attachment-viewer-inline { display:flex; flex:1; flex-direction:column; width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; background:#fff; color:#192638; font-size:12px; }
+.prosecution-attachment-viewer-inline>header { display:flex; align-items:center; justify-content:space-between; flex:none; gap:12px; padding:10px 12px; border-bottom:1px solid #d3deeb; }
+.prosecution-attachment-viewer-inline h2 { margin:0; }
+.prosecution-attachment-viewer-inline header p { margin:5px 0 0; color:#627287; }
+.prosecution-attachment-viewer-heading { min-width:0; }
+.prosecution-attachment-viewer-heading h2 { font-size:16px; overflow-wrap:anywhere; }
+.prosecution-attachment-viewer-actions { display:flex; align-items:center; flex:none; gap:7px; }
+.prosecution-attachment-viewer button { padding:8px 13px; border:1px solid #cbd7e8; border-radius:7px; background:#fff; color:#25476a; font:inherit; cursor:pointer; white-space:nowrap; }
+.prosecution-attachment-viewer button:hover:not(:disabled) { border-color:#a6c2e3; background:#f0f5fc; }
+.prosecution-attachment-viewer button:disabled { opacity:.48; cursor:default; }
+.prosecution-attachment-viewer button:focus-visible,.prosecution-attachment-text:focus-visible { outline:2px solid #087af4; outline-offset:1px; }
+.prosecution-attachment-viewer-actions button+button { margin-left:0; }
+.prosecution-attachment-viewer-content { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; background:#eef1f5; }
+.prosecution-attachment-viewer-content iframe { display:block; width:100%; border:0; flex:1; min-height:0; background:#fff; }
+.prosecution-attachment-image { display:flex; flex:1; min-height:0; overflow:auto; padding:16px; }
+.prosecution-attachment-image img { display:block; max-width:100%; max-height:100%; object-fit:contain; margin:auto; }
+.prosecution-attachment-text { flex:1; overflow:auto; margin:0; padding:20px; background:#fff; color:#26364a; font-size:13px; line-height:1.7; white-space:pre-wrap; overflow-wrap:anywhere; }
+.prosecution-attachment-text-notice { margin:0; padding:10px 16px; border-bottom:1px solid #d3deeb; background:#f5f8fd; color:#526478; }
 @media(max-width:600px) { .prosecution-attachments { grid-template-columns:minmax(0,1fr); gap:7px; } .prosecution-attachments h3 { margin-top:0; } }

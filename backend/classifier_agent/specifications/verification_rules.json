@@ -546,21 +546,24 @@
         "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
         "effective_date": "2026-10-14",
         "order_number": "국방부훈령 제3216호",
-        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "provision": "예비군법 시행령 제13조제1항제1호; 예비군 교육훈련 훈령 제23조제1항제1호나목 및 별표 5",
         "warnings": [],
         "children": [
           {
             "id": "employment",
-            "label": "해당 직위·직무 재직 기간",
+            "label": "해당 경찰·소방공무원 신분 취득일부터 보류사유 해소일까지",
             "op": "range",
             "fields": [
               "employment_start",
-              "employment_end"
+              "employment_end",
+              "current_employment"
             ],
             "start_field": "employment_start",
             "end_field": "employment_end"
           }
-        ]
+        ],
+        "start_source": "employment_start",
+        "end_condition": "employment_ends"
       },
       "review_items": [
         {
@@ -755,21 +758,24 @@
         "source_url": "https://www.law.go.kr/LSW/admRulLsInfoP.do?admRulSeq=2100000286712",
         "effective_date": "2026-10-14",
         "order_number": "국방부훈령 제3216호",
-        "provision": "제23조: 보류사유 발생일부터 해소일까지",
+        "provision": "예비군법 시행령 제13조제1항제1호; 예비군 교육훈련 훈령 제23조제1항제1호나목 및 별표 5",
         "warnings": [],
         "children": [
           {
             "id": "employment",
-            "label": "해당 직위·직무 재직 기간",
+            "label": "해당 경찰·소방공무원 신분 취득일부터 보류사유 해소일까지",
             "op": "range",
             "fields": [
               "employment_start",
-              "employment_end"
+              "employment_end",
+              "current_employment"
             ],
             "start_field": "employment_start",
             "end_field": "employment_end"
           }
-        ]
+        ],
+        "start_source": "employment_start",
+        "end_condition": "employment_ends"
       },
       "review_items": [
         {

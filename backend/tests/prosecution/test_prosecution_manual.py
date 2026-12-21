@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, event, func, inspect, select, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.dml import Delete
 
 from user.app import models
 from user.app.api import prosecution_documents as document_api
@@ -92,6 +93,59 @@ def test_manual_document_attachments_and_body_edits_share_versions(manual_enviro
     with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(models.Person)) == 0
         assert db.execute(text('PRAGMA foreign_key_check')).all() == []
+
+
+@pytest.mark.parametrize('case', ['success', 'stale', 'other_unit', 'failure'])
+def test_document_delete_preserves_scope_version_and_atomic_attachments(manual_environment, monkeypatch, case):
+    client, engine, app = manual_environment
+    saved = client.post('/prosecution-documents', json=manual_payload(name='삭제 검토 문서')).json()
+    path = f'/prosecution-documents/{saved["id"]}'
+    attached = client.put(path + '/attachments', data={'version': 1, 'keep_ids': '[]', 'kinds': '["manual"]'},
+                          files=[('files', ('evidence.txt', b'original evidence', 'text/plain'))]).json()
+    attachment_id = attached['attachments'][0]['id']
+    if case == 'other_unit':
+        app.dependency_overrides[get_current_user] = lambda: models.User(
+            id=2, username='other-unit', unit_code='9999', is_active=True,
+        )
+    if case == 'failure':
+        execute = Session.execute
+        def interrupted(db, statement, *args, **kwargs):
+            if isinstance(statement, Delete) and statement.table.name == 'prosecution_document':
+                raise RuntimeError('synthetic parent delete failure')
+            return execute(db, statement, *args, **kwargs)
+        monkeypatch.setattr(Session, 'execute', interrupted)
+        with pytest.raises(RuntimeError, match='synthetic parent delete failure'):
+            client.delete(path, params={'version': 2})
+    else:
+        response = client.delete(path, params={'version': 1 if case == 'stale' else 2})
+        assert response.status_code == {'success': 200, 'stale': 409, 'other_unit': 404}[case], response.text
+        if case == 'success':
+            assert response.json() == {'id': saved['id'], 'version': 2, 'deleted': True}
+            assert client.delete(path, params={'version': 2}).status_code == 404
+            assert client.get(path).status_code == 404
+            assert client.get(path + '/attachments/' + attachment_id).status_code == 404
+    with Session(engine) as db:
+        row = db.get(ProsecutionDocument, saved['id'])
+        attachment = db.get(ProsecutionAttachment, attachment_id)
+        if case == 'success':
+            assert row is None and attachment is None
+        else:
+            assert row.version == 2
+            assert attachment.content == b'original evidence'
+        assert db.get(ProsecutionDocumentCounter, 2026).last_number == 1
+        assert db.scalar(select(func.count()).select_from(models.Person)) == 0
+    if case == 'success':
+        next_document = client.post('/prosecution-documents', json=manual_payload(name='다음 문서')).json()
+        assert next_document['fields']['number'] == '2026-02호'
+
+
+@pytest.mark.parametrize('version', [None, 0, -1])
+def test_document_delete_requires_a_positive_version(manual_environment, version):
+    client, _, _ = manual_environment
+    saved = client.post('/prosecution-documents', json=manual_payload(name='보존 문서')).json()
+    path = f'/prosecution-documents/{saved["id"]}'
+    assert client.delete(path, params={} if version is None else {'version': version}).status_code == 422
+    assert client.get(path).json() == saved
 
 
 def test_manual_identity_training_and_text_save_reload_update_and_pdf(manual_environment, monkeypatch):

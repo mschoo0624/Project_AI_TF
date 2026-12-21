@@ -40,6 +40,7 @@ from user.app.services.assignment import reconcile_assignment_eligibility
 from user.app.services.specialties import demo_specialty
 from user.app.services.training import training_plan
 from user.app.services.training_recalculation import _today_korea, recalculate_person
+from user.app.seeds.demo_personnel import RETIRED_PERSON_NAMES, RETIRED_SCENARIOS
 
 TEST_PASSWORD = "DemoOnly!2026"
 SCENARIOS = (
@@ -50,7 +51,8 @@ SCENARIOS = (
 )
 # Keep the other scenario IDs stable; these two blocks were replaced by six named examples.
 RETIRED_PROSECUTION_SCENARIOS = frozenset({6, 7})
-STANDARD_PERSON_IDS = frozenset(f"TEST-{number:04d}" for number in range(1, 121)) - LEGACY_PERSON_IDS
+STANDARD_PERSON_IDS = (frozenset(f"TEST-{number:04d}" for number in range(1, 121))
+                       - LEGACY_PERSON_IDS - RETIRED_PERSON_NAMES.keys())
 ACCOUNTS = (
     ("demo-chief", "approver", "310101", "동대장", True),
     ("demo-clerk", "scheduler", "310101", "상근예비역", True),
@@ -111,8 +113,8 @@ def _test_rank(number: int, rank: str) -> str:
 
 def _seed_person(db: Session, scenario: int, variant: int, squads: list[Squad],
                  actor: User, today: date, schedules: dict[tuple, TrainingSchedule]) -> Person:
-    if scenario in RETIRED_PROSECUTION_SCENARIOS:
-        raise ValueError("Use seed_prosecution_examples for prosecution scenarios")
+    if scenario in RETIRED_PROSECUTION_SCENARIOS | RETIRED_SCENARIOS:
+        raise ValueError("Retired demo scenarios must not be recreated")
     number = scenario * 5 + variant + 1
     year = (1, 2, 4, 5, 6)[variant]
     if scenario == 0:
@@ -250,7 +252,7 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
     db.flush()
     schedules: dict[tuple, TrainingSchedule] = {}
     for scenario in range(len(SCENARIOS)):
-        if scenario in RETIRED_PROSECUTION_SCENARIOS:
+        if scenario in RETIRED_PROSECUTION_SCENARIOS | RETIRED_SCENARIOS:
             continue
         for variant in range(5):
             _seed_person(db, scenario, variant, squads, users[0], today, schedules)
@@ -299,7 +301,7 @@ def reset_test_data(db: Session, today: date) -> dict[str, object]:
 def update_test_specialties(db: Session) -> dict[str, object]:
     """Update standard fixtures, preserving the six curated prosecution profiles."""
     people = list(db.scalars(select(Person).where(
-        Person.military_number.in_(STANDARD_PERSON_IDS | LEGACY_PERSON_IDS),
+        Person.military_number.in_(STANDARD_PERSON_IDS | LEGACY_PERSON_IDS | RETIRED_PERSON_NAMES.keys()),
     ).order_by(Person.military_number)))
     if not STANDARD_PERSON_IDS <= {person.military_number for person in people}:
         raise RuntimeError("All standard TEST fixtures must exist. No data was updated.")

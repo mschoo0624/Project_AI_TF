@@ -10,6 +10,14 @@ const snapshot = (overrides = {}) => ({ status: 'approved', note: '최초 의견
   scope: { start_date: '2026-05-01', end_date: '2026-05-03', education_record_id: 12, training_year: 2026 },
   review_checks: { identity: true, dates: true }, ...overrides })
 const reviewItems = [{ id: 'identity', label: '본인확인', fields: [] }, { id: 'dates', label: '훈련 날짜', fields: [] }]
+
+test('public-service history distinguishes an ongoing hold from a missing date', () => {
+  const entry = { action: 'initial', after: snapshot({ scope: { start_date: '2021-03-01', end_date: null } }) }
+  assert.equal(history.decisionHistoryRows(entry, reviewItems, 'statutory.firefighter')
+    .find(row => row.label === '적용 종료일').after, '보류사유 해소일까지')
+  assert.equal(history.decisionHistoryRows(entry, reviewItems, 'postponement.illness')
+    .some(row => row.label === '적용 종료일'), false)
+})
 const submission = (overrides = {}) => ({ id: 'qwen_done', status: 'approved', military_number: '22-123', applicant_name: '대상자',
   review_revision: 7, review_checks: { identity: true }, review_items: reviewItems, analysis_state: 'completed',
   note: '처음 비고', extraction: { fields: {} }, application_type: 'postponement.illness', reason_category: '질병',
@@ -61,7 +69,9 @@ function harness(file, dependencies = {}) {
   } }).default
   return props => { cursor = 0; return Component(props) }
 }
-const classifier = { analysisComplete: item => item.analysis_state === 'completed', formatApprovalTime: value => value ?? '기록 없음', submissionDates: item => item.received_on }
+const scopes = loadTypescript(new URL('./classifierApi.ts', import.meta.url), { stubRelativeImports: true })
+const classifier = { analysisComplete: item => item.analysis_state === 'completed', formatApprovalTime: value => value ?? '기록 없음', submissionDates: item => item.received_on,
+  allowsOngoingHold: scopes.allowsOngoingHold, validApprovalScope: scopes.validApprovalScope }
 
 test('completed editing keeps the opened revision during polling; cancel shows the latest result without saving', () => {
   function Editor() {}

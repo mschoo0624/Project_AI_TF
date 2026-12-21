@@ -17,6 +17,7 @@ from user.app.models.postpoment import Postponement
 from user.app.models.training_schedule import TrainingSession
 from user.app.services.classifier_client import validate_submission_id
 from user.app.services.training_recalculation import recalculate_person
+from user.app.services.postponement_period import allows_ongoing_hold
 
 
 def submission_in_session(db: Session, submission_id: str) -> dict:
@@ -29,7 +30,7 @@ def submission_in_session(db: Session, submission_id: str) -> dict:
 
 
 def validate_scope(db: Session, item: Postponement, *, required: bool = False) -> None:
-    if required and (item.start_date is None or item.end_date is None):
+    if required and (item.start_date is None or (item.end_date is None and not allows_ongoing_hold(item))):
         raise HTTPException(422, "승인 적용 시작일과 종료일을 입력하세요.")
     if item.start_date and item.end_date and item.end_date < item.start_date:
         raise HTTPException(422, "종료일은 시작일보다 빠를 수 없습니다.")
@@ -41,7 +42,7 @@ def validate_scope(db: Session, item: Postponement, *, required: bool = False) -
             period = db.execute(select(func.min(TrainingSession.session_date), func.max(TrainingSession.session_date))
                                 .where(TrainingSession.schedule_id == record.schedule_id)).one() if record.schedule_id else (None, None)
             first, last = period[0] or record.scheduled_date, period[1] or record.scheduled_date
-            if first and last and (item.end_date < first or item.start_date > last):
+            if first and last and ((item.end_date is not None and item.end_date < first) or item.start_date > last):
                 raise HTTPException(422, "선택한 훈련 일정과 승인 적용 기간이 겹치지 않습니다.")
         item.training_year = record.training_year
 
@@ -72,6 +73,7 @@ def decide_postponement(
     db: Session, item: Postponement, decision: str, actor_name: str,
     *, actor_user_id: int | None = None, note: str | None = None,
     scope: dict | None = None, expected_revision: int | None = None,
+    checks: dict[str, bool] | None = None,
 ) -> Postponement:
     target = "approved" if decision == "approved" else "rejected"
     try:
@@ -97,12 +99,14 @@ def decide_postponement(
             if submission and expected_revision is None:
                 raise HTTPException(422, "최신 문서의 확인 항목을 검토한 뒤 승인하세요.")
         if submission:
+            if expected_revision is None:
+                raise HTTPException(422, '최신 문서의 검토 버전과 확인 항목을 함께 전송하세요.')
             validate_document_link(item, submission, approving=target == 'approved')
             submissions.update_in_transaction(
                 connection, item.classifier_submission_id,
                 lambda current: apply_decision(current, document_status, note=note,
                                                expected_revision=expected_revision, actor=recorded_actor(actor_name),
-                                               scope=approval_scope(item)),
+                                               scope=approval_scope(item), checks=checks),
             )
         item.status = target
         item.approved_at = datetime.now(timezone.utc).replace(tzinfo=None) if target == "approved" else None

@@ -178,11 +178,12 @@ def test_reset_is_repeatable_preserves_structure_and_removes_old_history(databas
         assert old.execute("SELECT id FROM submissions").fetchall() == [("old",)]
     for _ in range(2):
         result = perform_reset(engine)
-        assert result["reservists"] == 116
+        assert result["reservists"] == 106
         assert result["accounts"] == 6
         with Session(engine) as db:
             assert db.get(Person, "OLD") is None
             assert set(db.scalars(select(Person.military_number))) == seed.STANDARD_PERSON_IDS | seed.EXAMPLE_PERSON_IDS
+            assert not set(db.scalars(select(Person.military_number))) & seed.RETIRED_PERSON_NAMES.keys()
             assert resolve_session(db, token) is None
             assert list(db.scalars(select(Squad.name))) == [f"가상분대{i}" for i in range(5)]
             assert list(db.scalars(select(OrganizationNode.name))) == ["가상동대A", *[f"가상분대{i}" for i in range(5)]]
@@ -250,7 +251,7 @@ def test_specialty_update_preserves_accounts_and_every_linked_scenario(database)
         }
         report = seed.update_test_specialties(db)
         db.commit()
-        assert report["updated_reservists"] == 110
+        assert report["updated_reservists"] == 100
         assert report["positions"] == 6
         assert report["specialties"] >= 40
         assert report["test_data_prefix"] == "TEST-"
@@ -297,7 +298,7 @@ def test_simplified_test_positions_auto_fill_preview_with_category_and_eligibili
     perform_reset(engine)
     with Session(engine) as db:
         people = list(db.scalars(select(Person).order_by(Person.military_number)))
-        assert len(people) == 116
+        assert len(people) == 106
         standard_people = [person for person in people if person.military_number.startswith("TEST-")]
         assert all(is_test_fixture_person(person) for person in standard_people)
         assert {person.position for person in standard_people} == set(TEST_POSITION_SPECIALTIES)
@@ -382,7 +383,7 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
     perform_reset(engine)
     client = make_client(engine)
     roster = get_json(client, "/persons/roster")
-    assert len(roster) == 116
+    assert len(roster) == 106
     by_id = {row["military_number"]: row for row in roster}
     targets = get_json(client, "/reservists/prosecution-targets")
     assert {row["military_number"] for row in targets} == {
@@ -402,7 +403,7 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
             assert all(row.confirmed_by for row in absences)
             if not is_type_one:
                 assert [row.training_round for row in absences] == [1, 2, 3]
-    for start in (26, 46, 51, 56, 61, 71, 76):
+    for start in (26, 46, 51, 56, 61, 71):
         assert all(not {"보류", "연기", "고발대상자"} & set(by_id[f"TEST-{i:04d}"]["operational_statuses"])
                    for i in range(start, start + 5))
     for i in range(111, 121):
@@ -410,7 +411,7 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
         assert summary["unmet_required_hours"] == 0
         assert summary["carryover_hours"] > 0
     summary = get_json(client, "/dashboard/summary")
-    assert sum(summary["by_branch"].values()) == 116
+    assert sum(summary["by_branch"].values()) == 106
     assert summary["prosecution_people"] == len(targets)
     assert summary["held_or_delayed"] == sum(
         bool({"보류", "연기"} & set(row["operational_statuses"])) for row in roster
@@ -423,7 +424,7 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
     assert get_json(client, "/reservists/training-review-targets")
     assert get_json(client, "/persons/TEST-0016/training-progress")
     assert get_json(client, "/travel-records/overview")
-    assert len(get_json(client, "/travel-records/roster")) == 5
+    assert get_json(client, "/travel-records/roster") == []
     schedules = get_json(client, "/reservists/training-schedules")
     assert len(schedules) > 10
     for schedule in schedules:
@@ -481,4 +482,4 @@ def test_seeded_pages_agree_and_mutations_propagate(database):
     pending_transfer = next(row for row in get_json(client, "/transfers") if row["status"] == "pending")
     response = client.patch(f"/transfers/{pending_transfer['id']}/confirm")
     assert response.status_code == 200, response.text
-    assert len(get_json(client, "/persons/roster")) == 117
+    assert len(get_json(client, "/persons/roster")) == 107

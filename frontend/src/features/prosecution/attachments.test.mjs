@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import ts from 'typescript'
+import { loadTypescript } from '../../../tests/support/load-typescript.mjs'
 
 const { outputText } = ts.transpileModule(readFileSync(new URL('./attachments.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -60,4 +61,62 @@ test('download filenames remove paths, sanitize unsafe characters and keep exten
   assert.equal(attachmentFilename('자료:사본?.pdf'), '자료_사본_.pdf')
   assert.equal(attachmentFilename(`${'가'.repeat(210)}.pdf`), `${'가'.repeat(196)}.pdf`)
   assert.equal(attachmentFilename(''), '첨부자료')
+})
+
+test('external attachment selection replaces the local modal and identifies the selected file without changing download or removal', () => {
+  const slots = [], selected = [], downloaded = [], removed = []
+  let cursor = 0
+  const Viewer = () => null
+  const Component = loadTypescript(new URL('./ProsecutionAttachments.tsx', import.meta.url), {
+    dependencies: {
+      react: {
+        useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial } },
+        useState(initial) {
+          const index = cursor++
+          if (!(index in slots)) slots[index] = initial
+          return [slots[index], value => { slots[index] = value }]
+        },
+      },
+      './ProsecutionAttachmentViewer': { __esModule: true, default: Viewer },
+      './ProsecutionPersonPicker': { __esModule: true, default: () => null },
+      './attachments.css': {},
+    },
+  }).default
+  const nodes = node => Array.isArray(node) ? node.flatMap(nodes) : node && typeof node === 'object'
+    ? [node, ...nodes(node.props?.children)] : []
+  const button = (tree, label) => nodes(tree).find(node => node.type === 'button' && node.props['aria-label'] === label)
+  const modal = tree => nodes(tree).find(node => node.type === Viewer)
+  const props = {
+    attachments: {
+      items: [item('first', '첫 자료.pdf'), item('second', '다음 자료.txt')], ready: true,
+      download: id => downloaded.push(id), remove: id => removed.push(id),
+    },
+  }
+  const render = () => { cursor = 0; return Component(props) }
+  let tree = render()
+  button(tree, '첫 자료.pdf 보기').props.onClick()
+  tree = render()
+  assert.equal(modal(tree).props.id, 'first')
+  modal(tree).props.onClose()
+  assert.equal(modal(render()), undefined)
+  button(render(), '첫 자료.pdf 보기').props.onClick()
+  assert.ok(modal(render()))
+
+  props.onView = id => selected.push(id)
+  props.selectedId = 'first'
+  tree = render()
+  assert.equal(modal(tree), undefined)
+  assert.equal(button(tree, '첫 자료.pdf 보기').props['aria-pressed'], true)
+  assert.equal(button(tree, '다음 자료.txt 보기').props['aria-pressed'], false)
+  button(tree, '다음 자료.txt 보기').props.onClick()
+  assert.deepEqual(selected, ['second'])
+  assert.equal(modal(render()), undefined)
+  props.selectedId = 'second'
+  tree = render()
+  assert.equal(button(tree, '첫 자료.pdf 보기').props['aria-pressed'], false)
+  assert.equal(button(tree, '다음 자료.txt 보기').props['aria-pressed'], true)
+  assert.equal(nodes(tree).filter(node => node.type === 'li' && node.props.className === 'prosecution-attachment-selected').length, 1)
+  button(tree, '다음 자료.txt 다운로드').props.onClick()
+  button(tree, '다음 자료.txt 삭제').props.onClick()
+  assert.deepEqual(downloaded, ['second']); assert.deepEqual(removed, ['second'])
 })

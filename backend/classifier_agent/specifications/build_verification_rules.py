@@ -73,6 +73,13 @@ def period_catalog(types):
             setperiod(key, date_range('employment', '해당 직위·직무 재직 기간',
                                      'employment_start', 'employment_end'))
 
+    for key in ('statutory.police', 'statutory.firefighter'):
+        rule = date_range('employment', '해당 경찰·소방공무원 신분 취득일부터 보류사유 해소일까지',
+                          'employment_start', 'employment_end')
+        rule['fields'].append('current_employment')
+        setperiod(key, rule, provision='예비군법 시행령 제13조제1항제1호; 예비군 교육훈련 훈령 제23조제1항제1호나목 및 별표 5')
+        types[key]['period'].update(start_source='employment_start', end_condition='employment_ends')
+
     for key in ('statutory.international_ship', 'statutory.fishery_guidance', 'policy.ship_crew'):
         setperiod(key, date_range('onboard', '승선부터 하선까지', 'onboard_start', 'onboard_end'))
     for key in ('statutory.overseas', 'postponement.overseas'):

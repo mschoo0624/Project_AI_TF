@@ -216,6 +216,7 @@ def document_period(item):
     result = {'start_date': None, 'end_date': None, 'status': 'needs_review',
               'basis': spec.get('basis', ''), 'warnings': [], 'sources': [],
               'date_evidence': _empty_date_evidence(),
+              'end_condition': spec.get('end_condition'), 'ongoing': False,
               'provision': spec.get('provision', ''), 'source_url': spec.get('source_url'),
               'effective_date': spec.get('effective_date')}
     if not spec:
@@ -264,6 +265,20 @@ def document_period(item):
     else:
         # The reviewer can supply a missing date. Conflicting evidence returned early above.
         result['status'] = 'partial'
+    if spec.get('end_condition') == 'employment_ends' and not result['end_date']:
+        try:
+            result['ongoing'] = evidence.read('current_employment') is True
+        except (ValueError, TypeError, KeyError) as error:
+            result['warnings'].append(str(error))
+            result['status'] = 'needs_review'
+        if result['ongoing']:
+            result['date_evidence']['end_date'] = {
+                'value': None, 'basis': '현재 재직 중: 퇴직·면직 등 보류사유가 해소되는 날까지',
+                'evidence': evidence.cache['current_employment'][2], 'fields': ['current_employment'],
+            }
+            if result['start_date']:
+                result['status'] = 'suggested'
+        result['sources'] = list(evidence.sources.values())
     return result
 
 
@@ -271,6 +286,14 @@ def suggest_period(item):
     """Use the application receipt as the editable start, retaining the document-derived end."""
     result = document_period(item)
     if item.get('analysis_state') != 'completed' or not item.get('extraction'):
+        return result
+
+    if result.get('end_condition') == 'employment_ends':
+        result['basis'] = '경찰·소방공무원 신분 취득일부터 보류사유 해소일까지'
+        if not result['start_date']:
+            result['warnings'].append('재직 시작일을 증명서에서 확인하여 입력하세요.')
+        if not result['end_date'] and not result['ongoing']:
+            result['warnings'].append('현재 재직 여부 또는 퇴직·면직 등 보류사유 해소일을 확인하세요.')
         return result
 
     start = submissions.received_on(item)

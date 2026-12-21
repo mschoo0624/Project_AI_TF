@@ -73,10 +73,14 @@ export type Bootstrap = {
 }
 
 export function reviewReason(item: QueueItem): string {
+  return item.submission.reason_category || item.owner || item.type
+}
+
+export function reviewClassification(item: QueueItem): string {
   const classification = item.if_accepted_classification || item.current_classification || ''
   if (classification.includes('연기')) return '연기자'
   if (classification.includes('보류') || classification.includes('후순위')) return '보류자'
-  return item.type
+  return item.submission.application_type.startsWith('postponement.') ? '연기자' : '보류자'
 }
 
 export function countReviewDocuments(queue: QueueItem[]): number {

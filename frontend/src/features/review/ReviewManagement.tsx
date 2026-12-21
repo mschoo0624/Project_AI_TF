@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import OperationalStatusBadges from '../resource/OperationalStatusBadges'
 import {
-  createReviewLoader, reviewReason,
+  createReviewLoader, reviewClassification, reviewReason,
   type Bootstrap, type Person, type QueueItem,
 } from './api'
 import './ReviewManagement.css'
+import { reconcileReviewDrafts } from './reviewDrafts'
 import '../../components/PersonnelDetailTheme.css'
 import PostponementModule from './PostponementModule'
 import EvidenceReviewPanel from './EvidenceReviewPanel'
@@ -197,16 +198,17 @@ function InboxView({ queue, completed, onOpenAnalysis, active = true }: { queue:
         <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"><circle cx="10.8" cy="10.8" r="6.2"/><path d="m15.7 15.7 4.5 4.5"/></svg>
       </label>
       <div className="review-list-scroll"><table className="review-list-table">
-        <colgroup><col className="review-col-check"/><col className="review-col-number"/><col className="review-col-name"/><col className="review-col-reason"/><col className="review-col-date"/></colgroup>
+        <colgroup><col className="review-col-check"/><col className="review-col-number"/><col className="review-col-name"/><col className="review-col-classification"/><col className="review-col-reason"/><col className="review-col-date"/></colgroup>
         <thead><tr>
           <th><input type="checkbox" checked={allChecked} aria-label="현재 페이지 전체 선택" onChange={event => setCheckedIds(prev => event.target.checked ? [...new Set([...prev, ...pageRows.map(item => item.id)])] : prev.filter(id => !pageRows.some(item => item.id === id)))} /></th>
-          <th>No.</th><th>이름</th><th>검토 사유</th><th>신청 접수일</th>
+          <th>No.</th><th>이름</th><th>분류</th><th>검토 사유</th><th>신청 접수일</th>
         </tr></thead>
         <tbody>{pageRows.map((item, index) => <tr key={item.id} className={`${selectedId === item.id ? 'selected' : ''} ${item.done ? 'done' : ''}`}
           onClick={() => chooseRow(item.id)} onKeyDown={event => { if (event.key === 'Enter') chooseRow(item.id) }} tabIndex={0} aria-selected={selectedId === item.id}>
           <td><input type="checkbox" checked={checkedIds.includes(item.id)} aria-label={`${item.person_name} 체크`} onClick={event => event.stopPropagation()} onChange={event => setCheckedIds(prev => event.target.checked ? [...new Set([...prev, item.id])] : prev.filter(id => id !== item.id))} /></td>
           <td>{(currentPage - 1) * pageSize + index + 1}</td>
           <td title={`${item.person_name} · ${item.person_id}`}>{item.person_name}</td>
+          <td>{reviewClassification(item)}</td>
           <td title={reviewReason(item)}>{reviewReason(item)}</td>
           <td title={applicationDate(item)}>{applicationDate(item)}</td>
         </tr>)}</tbody>
@@ -258,7 +260,10 @@ export default function ReviewManagement({ active = true }: { active?: boolean }
       running = true
       try {
         const payload = await load(controller.signal, refreshRoster)
-        if (!controller.signal.aborted) { setData(payload); setError('') }
+        if (!controller.signal.aborted) {
+          reconcileReviewDrafts([...payload.queue, ...payload.completed].map(row => row.submission))
+          setData(payload); setError('')
+        }
       } catch (cause) {
         if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '불러오지 못했습니다')
       } finally {
