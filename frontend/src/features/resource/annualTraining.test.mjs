@@ -30,18 +30,59 @@ test('annual cards combine backend hours, round results, dates and memos without
   assert.doesNotMatch(html, /훈련현황 보기|role="tab"|기록 추가|삭제/)
 })
 
-test('year edit button and bar choose only that year; empty/read-only years cannot enter editing', () => {
+test('year edit button opens entry for empty years and edits records for populated years', () => {
   const edited = []
   const tree = TrainingProgressPanel({ ...props, onEditYear: year => edited.push(year) })
   const buttons = nodes(tree).filter(node => node.props?.className === 'rm-btn rm-year-edit')
-  assert.equal(buttons[0].props.disabled, true)
-  assert.equal(buttons[1].props.disabled, false)
+  assert.equal(buttons[0].props.disabled, undefined)
+  assert.equal(buttons[0].props.children, '추가')
+  assert.equal(buttons[1].props.children, '수정')
+  buttons[0].props.onClick()
   buttons[1].props.onClick()
   const bars = nodes(tree).filter(node => node.props?.size === 'full')
   assert.equal(bars[0].props.onActivate, undefined)
   bars[1].props.onActivate()
-  assert.deepEqual(edited, [2, 2])
+  assert.deepEqual(edited, [1, 2, 2])
   assert.equal(nodes(TrainingProgressPanel(props)).some(node => node.props?.className === 'rm-btn rm-year-edit'), false)
+})
+
+test('current-year plus action targets the next service year and planned records reveal its card', () => {
+  const future = { ...progress[1], service_year: 3, training_status: '훈련 예정' }
+  const planned = { ...record, id: 9, education_year: 3, attendance_status: 'scheduled', training_hours: 0 }
+  let addedYear
+  const withNextYear = { ...props, progress: [...progress, future], onAddPlannedYear: year => { addedYear = year } }
+  const tree = TrainingProgressPanel(withNextYear)
+  const addButton = nodes(tree).find(node => node.props?.className === 'rm-year-add')
+  assert.ok(addButton)
+  addButton.props.onClick()
+  assert.equal(addedYear, 3)
+
+  const plannedProps = { ...withNextYear, records: [record, planned], onEditYear: () => {} }
+  const plannedTree = TrainingProgressPanel(plannedProps)
+  assert.match(renderToStaticMarkup(createElement(TrainingProgressPanel, plannedProps)), /3년차 훈련현황/)
+  assert.equal(nodes(plannedTree).filter(node => node.props?.className === 'training-hours-year-card').length, 3)
+  assert.equal(nodes(plannedTree).filter(node => node.props?.className === 'rm-btn rm-year-edit').length, 2)
+})
+
+test('record and planned entry offer all standard types alongside existing types', () => {
+  const rounds = load('../training/trainingRounds.ts')
+  const { default: TrainingRecordCreateDialog } = load('./TrainingRecordCreateDialog.tsx', {
+    dependencies: {
+      '../training/trainingRounds': rounds,
+      '../../components/PanelDialog': { __esModule: true, default: ({ children }) => children },
+    },
+  })
+  for (const planned of [false, true]) {
+    const html = renderToStaticMarkup(createElement(TrainingRecordCreateDialog, {
+      person: 'SYNTHETIC', serviceYear: 2, planned, trainingTypes: ['기존 훈련', '기본훈련'],
+      onClose() {}, onSaved() {},
+    }))
+    const options = [...html.matchAll(/<option(?: [^>]*)?>([^<]+)<\/option>/g)].map(match => match[1])
+    for (const name of ['동원훈련Ⅰ형', '동원훈련Ⅱ형', '기본훈련', '작계훈련(전·후반기)', '학생예비군', '기존 훈련']) {
+      assert.equal(options.filter(option => option === name).length, 1)
+    }
+    assert.match(html, /<option selected="">기존 훈련<\/option>/)
+  }
 })
 
 test('record edit preserves the exact record and read-only history never offers manual creation/deletion', () => {

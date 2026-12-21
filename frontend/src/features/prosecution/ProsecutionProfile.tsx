@@ -2,10 +2,10 @@ import { useProsecutionQuery } from './useProsecutionQuery'
 import type { ProsecutionTarget, ProsecutionTrainingProgress, ProsecutionTrainingRecord } from './types'
 import '../../components/PersonnelDetailTheme.css'
 
-export default function ProsecutionProfile({ target, onClose }: { target: ProsecutionTarget; onClose: () => void }) {
+export default function ProsecutionProfile({ target, onClose, active = true }: { target: ProsecutionTarget; onClose: () => void; active?: boolean }) {
   const { data, loading, error } = useProsecutionQuery<{
     progress: ProsecutionTrainingProgress[]; records: ProsecutionTrainingRecord[]
-  }>(`/reservists/${encodeURIComponent(target.military_number)}/training-hours`)
+  }>(`/reservists/${encodeURIComponent(target.military_number)}/training-hours`, 0, active)
   const progress = data?.progress ?? []
   const records = data?.records ?? []
 

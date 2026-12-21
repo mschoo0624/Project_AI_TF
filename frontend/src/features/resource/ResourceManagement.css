@@ -614,6 +614,18 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-detail-tabs [role=tab]:focus-visible { outline:3px solid #2670ed; outline-offset:2px; }
 .rm-year-heading-actions { display:flex; align-items:center; gap:10px; }
 .rm-year-edit { font-size:13px; padding:5px 12px; }
+.rm-year-add { display:grid; place-items:center; width:34px; height:34px; margin:8px auto 0; border:1px solid #b8c8dd; border-radius:50%; color:#2162c7; background:#fff; font-size:24px; line-height:1; cursor:pointer; }
+.rm-year-add:hover { background:#f0f6ff; border-color:#2162c7; }
+.rm-year-add:focus-visible { outline:3px solid #2670ed; outline-offset:2px; }
+.rm-training-create-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; padding:8px 20px 20px; }
+.rm-training-create-form label { display:grid; gap:5px; color:#40516a; font-weight:600; }
+.rm-training-create-form input,.rm-training-create-form select,.rm-training-create-form textarea { min-width:0; padding:8px; border:1px solid #cbd9ed; border-radius:5px; font:inherit; }
+.rm-training-create-form .wide,.rm-training-create-form>p,.rm-training-create-form>footer,.rm-training-create-form>[role=alert] { grid-column:1/-1; }
+.rm-training-create-form textarea { min-height:72px; resize:vertical; }
+.rm-training-create-form>p { margin:0; color:#52657e; }
+.rm-training-create-form>footer { display:flex; justify-content:flex-end; gap:10px; padding:12px 0 0; border-top:1px solid #dfe7f3; }
+.rm-training-create-form .rm-create-training-error { color:#b42318; }
+@media (max-width:560px) { .rm-training-create-form { grid-template-columns:1fr; } }
 .rm-training-panel.rm-training-panel--annual { margin:12px 0 0; padding:0; }
 .rm-training-panel--annual .rm-round-grid-row { grid-template-columns:1fr; }
 .rm-annual-records { margin-top:12px; font-size:13px; }
@@ -1742,3 +1754,55 @@ tbody tr:hover,tbody tr:focus { outline:0; background:#f1f8f3; cursor:pointer; }
 .rm-org-candidate-groups li .rm-org-candidate-assign { margin-left:auto; flex:none; min-height:30px; padding:0 12px; border:1px solid #2463e3; border-radius:5px; background:#2463e3; color:#fff; font-size:12px; }
 .rm-org-candidate-reason { display:block; color:#3f6daf; }
 .rm-org-squad-pill.is-excluded { border-color:#e7b6b1; background:var(--org-red-soft); color:#962a22; }
+
+/* Compact all-in-one person overview */
+.rm-detail-overview { display:grid; grid-template-columns:minmax(260px,.78fr) minmax(0,1.6fr); align-items:start; gap:16px; padding:16px 20px 22px; background:#f5f7fb; }
+.rm-detail-overview-profile,.rm-detail-overview>.rm-training-panel { min-width:0; margin:0; padding:14px; border:1px solid #dfe6f0; border-radius:10px; background:#fff; box-shadow:0 4px 14px rgba(27,48,78,.05); }
+.rm-detail-overview-profile .rm-training-panel-heading { margin-bottom:8px; }
+.rm-detail-overview-profile .rm-detail-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 12px; margin:0; }
+.rm-detail-overview-profile .rm-detail-fields>div { display:block; min-height:0; padding:7px 3px; font-size:13px; }
+.rm-detail-overview-profile .rm-detail-fields dt { font-size:11px; }
+.rm-detail-overview-profile .rm-detail-fields dd { margin-top:2px; font-size:13px; }
+.rm-detail-overview>.rm-training-panel .rm-training-panel-heading h4 { font-size:17px; }
+.rm-detail-overview .training-hours-legend { margin:5px 0 8px; }
+.rm-detail-overview .training-hours-year-card { padding:8px 0; }
+.rm-detail-overview .rm-training-records { margin:4px 0 0; }
+@media(max-width:900px) { .rm-detail-overview { grid-template-columns:1fr; } }
+@media(max-width:560px) { .rm-detail-overview { padding:12px; } .rm-detail-overview-profile .rm-detail-fields { grid-template-columns:1fr 1fr; } }
+
+/* Larger, higher contrast person details for comfortable reading */
+.rm-person-detail { width:min(980px,100%); max-height:min(94vh,1100px); font-size:17px; line-height:1.6; }
+.rm-person-detail .rm-detail-heading { min-height:68px; padding-inline:24px; }
+.rm-person-detail .rm-detail-heading h2 { font-size:26px; }
+.rm-person-detail .rm-detail-heading button { min-height:42px; padding:8px 16px; font-size:16px; }
+.rm-person-detail .rm-detail-person { padding:18px 24px; }
+.rm-person-detail .rm-detail-person h3 { font-size:24px; }
+.rm-person-detail .rm-detail-person p,.rm-person-detail .rm-detail-tag { font-size:16px; }
+.rm-person-detail .rm-detail-tabs { gap:12px; margin-inline:24px; }
+.rm-person-detail .rm-detail-tabs button { min-height:50px; padding:12px 18px; font-size:17px; }
+.rm-detail-overview { grid-template-columns:minmax(360px,.85fr) minmax(0,1.65fr); gap:20px; padding:20px 24px 26px; }
+.rm-detail-overview-profile,.rm-detail-overview>.rm-training-panel { padding:18px; }
+.rm-detail-overview-profile .rm-training-panel-heading h4,.rm-detail-overview>.rm-training-panel .rm-training-panel-heading h4 { font-size:20px; }
+.rm-detail-overview-profile .rm-detail-fields>div { padding:9px 4px; }
+.rm-detail-overview-profile .rm-detail-fields dt { color:#3f5068; font-size:14px; }
+.rm-detail-overview-profile .rm-detail-fields dd { margin-top:3px; color:#172b46; font-size:16px; line-height:1.45; }
+.rm-detail-overview .training-hours-legend { font-size:14px; }
+.rm-detail-overview .training-hours-year-card { gap:10px; padding:12px 0; }
+.rm-detail-overview .training-hours-year-heading { font-size:16px; }
+.rm-detail-overview .rm-training-records { font-size:14px; }
+.rm-person-detail :focus-visible { outline-width:3px; outline-offset:3px; }
+@media(max-width:900px) { .rm-person-detail { max-height:calc(100dvh - 24px); } .rm-detail-overview { grid-template-columns:1fr; } }
+@media(max-width:560px) { .rm-person-detail-backdrop { padding:8px; } .rm-detail-overview { padding:12px; } .rm-detail-overview-profile .rm-detail-fields { grid-template-columns:1fr; } .rm-person-detail .rm-detail-tabs { margin-inline:12px; } }
+.rm-person-detail .rm-detail-tabs button { min-width:0; padding-inline:9px; }
+@media(max-width:560px) { .rm-person-detail .rm-detail-tabs button { min-width:132px; padding-inline:18px; } }
+/* Expand the full ����� �� ���� window */
+.rm-person-detail { width:min(1480px,100%); max-height:min(94vh,1100px); }
+.rm-person-detail-backdrop { padding:12px; }
+.rm-person-detail { width:min(1900px,calc(100vw - 24px)); }
+/* Extend the resource workspace canvas to the bottom of the viewport */
+.rm-shell { min-height:100vh; background:#f5f8fd; }
+/* Ensure the detail window uses the available workspace width */
+.rm-person-detail-backdrop>.rm-person-detail { width:min(1280px,calc(100vw - 24px)) !important; }
+/* Keep personal details in view while moving through training years */
+.rm-detail-overview-profile { position:sticky; top:12px; align-self:start; max-height:calc(100vh - 280px); overflow:auto; }
+@media(max-width:900px) { .rm-detail-overview-profile { position:static; max-height:none; overflow:visible; } }

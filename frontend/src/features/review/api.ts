@@ -149,10 +149,32 @@ function addTravelPeople(people: Person[], entries: TravelRosterEntry[] | null,
 }
 
 export async function fetchBootstrap(signal?: AbortSignal): Promise<Bootstrap> {
-  const [{ submissions: loaded, postponements: records }, roster, travel] = await Promise.all([
-    loadSubmissionData(signal), request<(MatchedPerson & { operational_statuses: string[] })[]>(`${API_BASE}/persons/roster`, { signal }),
-    loadTravelRoster(signal),
-  ])
+  return createReviewLoader()(signal)
+}
+
+// Scoped to an active screen session; never shared across accounts or mounted screens.
+export function createReviewLoader() {
+  let rosterData: { roster: (MatchedPerson & { operational_statuses: string[] })[]; travel: TravelRosterEntry[] | null } | undefined
+  let rosterLoadedAt = 0
+  return async (signal?: AbortSignal, refreshRoster = false): Promise<Bootstrap> => {
+    const refresh = refreshRoster || !rosterData || rosterData.travel === null || Date.now() - rosterLoadedAt >= 60_000
+    if (refresh) rosterData = undefined
+    const [documents, nextRoster] = await Promise.all([
+      loadSubmissionData(signal),
+      refresh ? Promise.all([
+        request<(MatchedPerson & { operational_statuses: string[] })[]>(`${API_BASE}/persons/roster`, { signal }),
+        loadTravelRoster(signal),
+      ]).then(([roster, travel]) => ({ roster, travel })) : Promise.resolve(rosterData!),
+    ])
+    signal?.throwIfAborted()
+    rosterData = nextRoster
+    if (refresh) rosterLoadedAt = Date.now()
+    return buildBootstrap(documents, nextRoster.roster, nextRoster.travel)
+  }
+}
+
+function buildBootstrap({ submissions: loaded, postponements: records }: Awaited<ReturnType<typeof loadSubmissionData>>,
+  roster: (MatchedPerson & { operational_statuses: string[] })[], travel: TravelRosterEntry[] | null): Bootstrap {
   const submissions = loaded.filter(item => analysisComplete(item) || item.reanalysis)
   const ids = [...new Set([...submissions.map(s => s.military_number), ...records.map(r => r.person_id)])].filter(Boolean)
   const byId = new Map(roster.map(person => [person.military_number, person]))

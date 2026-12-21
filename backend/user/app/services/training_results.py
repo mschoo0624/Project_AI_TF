@@ -926,10 +926,10 @@ def assignment_selection_data(
     schedule = db.get(TrainingSchedule, schedule_id)
     if schedule is None:
         raise HTTPException(status_code=404, detail="Training schedule not found")
-    report = training_planning(db)
-    planning = {row.military_number: row for row in report.people}
     assigned = set(db.scalars(select(Education.person_id).where(Education.schedule_id == schedule_id)))
     target_map = {str(row["military_number"]): row for row in targets}
+    report = training_planning(db, person_ids=set(target_map) | assigned)
+    planning = {row.military_number: row for row in report.people}
     people = db.scalars(select(Person).where(
         Person.military_number.in_(set(target_map) | assigned),
     ).order_by(Person.name, Person.military_number))

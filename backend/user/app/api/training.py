@@ -406,7 +406,8 @@ def add_training_record(
 	person = db.get(Person, military_number)
 	if person is None:
 		raise HTTPException(status_code=404, detail="Reservist not found")
-	if person.service_year is not None and payload.service_year > person.service_year:
+	if (person.service_year is not None and payload.service_year > person.service_year
+			and payload.attendance_status not in ROUND_SCHEDULED):
 		raise HTTPException(
 		status_code=400,
 		detail="Cannot record training for a future service year",

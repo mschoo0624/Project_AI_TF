@@ -139,6 +139,8 @@ def verify_postponement(payload: VerificationInput, db: Session = Depends(get_db
             return verify_documents(payload.documents, context, payload.submission_id)
         return verify_documents(payload.documents, context)
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            raise HTTPException(409, '새 검증 요청이나 문서 변경으로 검증이 취소되었습니다. 최신 상태를 확인하세요.') from exc
         if exc.response.status_code == 422:
             raise HTTPException(422, '검증 입력 형식이나 외부 확인값을 확인하세요.') from exc
         raise HTTPException(502, '검증 서비스를 사용할 수 없습니다.') from exc

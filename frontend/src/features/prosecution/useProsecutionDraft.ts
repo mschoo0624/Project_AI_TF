@@ -11,7 +11,7 @@ function blankManual() {
   return { ...form, reason: complaintReason(form) }
 }
 
-export default function useProsecutionDraft(revision: number) {
+export default function useProsecutionDraft(revision: number, active = true) {
   const [mode, setMode] = useState<'manual' | 'linked'>('manual')
   const [personId, setPersonId] = useState('')
   const [sourceResult, setSourceResult] = useState<{ key: string; data: DraftSources | null; error: string } | null>(null)
@@ -60,7 +60,7 @@ export default function useProsecutionDraft(revision: number) {
     ? Boolean(hasManualContent || attachments.items.length) : Boolean(sources?.is_target && draftRecords.length)))
 
   useEffect(() => {
-    if (mode !== 'manual') return
+    if (!active || mode !== 'manual') return
     if (saved && !needsDefaults) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
@@ -73,7 +73,7 @@ export default function useProsecutionDraft(revision: number) {
         .catch(cause => { if (!controller.signal.aborted) setDefaultsResult({ key: defaultsKey, error: errorMessage(cause) }) })
     }, form.military_number ? 250 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [mode, saved, needsDefaults, form.military_number, defaultsKey])
+  }, [active, mode, saved, needsDefaults, form.military_number, defaultsKey])
 
   useEffect(() => {
     if (!dirty && !saving) return
@@ -91,7 +91,7 @@ export default function useProsecutionDraft(revision: number) {
   }, [dirty, saving])
 
   useEffect(() => {
-    if (!personId || mode !== 'linked' || saved) return
+    if (!active || !personId || mode !== 'linked' || saved) return
     const controller = new AbortController()
     prosecutionRequest<DraftSources>('/reservists/' + encodeURIComponent(personId) + '/prosecution-draft', { signal: controller.signal })
       .then(data => {
@@ -101,7 +101,7 @@ export default function useProsecutionDraft(revision: number) {
       })
       .catch(cause => { if (!controller.signal.aborted) setSourceResult({ key: sourceKey, data: null, error: errorMessage(cause) }) })
     return () => controller.abort()
-  }, [personId, mode, saved, sourceKey])
+  }, [active, personId, mode, saved, sourceKey])
 
   useEffect(() => {
     if (!sources || saved || saving || sources.person.military_number !== personId) return

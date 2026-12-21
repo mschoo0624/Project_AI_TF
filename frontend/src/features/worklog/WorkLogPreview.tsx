@@ -4,7 +4,8 @@ import { errorText, workLogPdf, type WorkLogDigital } from './api'
 type Props = { date: string; notes: string; digital: WorkLogDigital; eventId: number; version: number; refreshKey: number }
 
 export default function WorkLogPreview({ date, notes, digital, eventId, version, refreshKey }: Props) {
-  const requestKey = JSON.stringify([date, notes, digital, eventId, version, refreshKey])
+  const body = JSON.stringify({ notes, digital, expected_event_id: eventId, expected_version: version })
+  const requestKey = JSON.stringify([date, body, refreshKey])
   const [result, setResult] = useState({ key: '', url: '', error: '' })
   const { url } = result
   const loading = result.key !== requestKey
@@ -15,7 +16,7 @@ export default function WorkLogPreview({ date, notes, digital, eventId, version,
     const timer = window.setTimeout(() => {
       workLogPdf(`/${date}/preview`, controller.signal, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes, digital, expected_event_id: eventId, expected_version: version }),
+        body,
       }).then(blob => {
         if (!controller.signal.aborted) setResult({ key: requestKey, url: URL.createObjectURL(blob), error: '' })
       }).catch(cause => {
@@ -23,7 +24,7 @@ export default function WorkLogPreview({ date, notes, digital, eventId, version,
       })
     }, 500)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [date, notes, digital, eventId, version, requestKey])
+  }, [date, body, requestKey])
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
 

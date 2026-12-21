@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { apiBase, authenticatedFetch } from '../auth/auth'
-import { hasTrainingRounds } from './trainingRounds'
+import { hasTrainingRounds, TRAINING_TYPE_OPTIONS } from './trainingRounds'
 import { buildTrainingHourPresets, bulkHourExclusionReason, resolveTrainingHours, TRAINING_RESULT_STATES as states } from './trainingHours.mjs'
 import { MonthCalendar, MonthList, PageHeading, SummaryCards } from '../unit/ScheduleBoard'
 import type { CalendarEvent, ListItem } from '../unit/ScheduleBoard'
@@ -250,8 +250,6 @@ export default function TrainingManagementPage({
       </TrainingModal>}
   </main>
 }
-
-const TRAINING_TYPE_OPTIONS = ['동원훈련Ⅱ형', '동원훈련Ⅰ형', '기본훈련', '작계훈련(전·후반기)', '학생예비군']
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
 const toIsoDate = (date: Date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
@@ -660,18 +658,18 @@ function ResultsWorkspace({ schedules, people, canWrite, onSaved, onNavigateToAs
   const bulkHoursChoice = bulkHoursLocked
     ? ZERO_HOUR_STATES.has(bulkState) ? 'zero' : 'automatic'
     : customBulkHoursSelected ? 'custom' : String(selectedHourPreset?.day_number ?? 'custom')
-  const peopleByMilitaryNumber = new Map(people.map(person => [person.military_number, person]))
-  const resultBranches = [...new Set(roster.map(row => peopleByMilitaryNumber.get(row.military_number)?.branch || '미등록'))]
-    .sort((a, b) => a.localeCompare(b, 'ko'))
-  const visibleRoster = roster.filter(row => {
+  const peopleByMilitaryNumber = useMemo(() => new Map(people.map(person => [person.military_number, person])), [people])
+  const resultBranches = useMemo(() => [...new Set(roster.map(row => peopleByMilitaryNumber.get(row.military_number)?.branch || '미등록'))]
+    .sort((a, b) => a.localeCompare(b, 'ko')), [roster, peopleByMilitaryNumber])
+  const visibleRoster = useMemo(() => roster.filter(row => {
     const person = peopleByMilitaryNumber.get(row.military_number)
     if ((resultsGroup === 'enlisted' || resultsGroup === 'cadre')
       && (!person || !matchesPersonnelGroup(person, resultsGroup))) return false
     if (resultsGroup === 'branch' && resultsBranch !== null
       && (person?.branch || '미등록') !== resultsBranch) return false
     return true
-  })
-  const changedRows = roster.filter(row => row.selected && row.result)
+  }), [roster, peopleByMilitaryNumber, resultsGroup, resultsBranch])
+  const changedRows = useMemo(() => roster.filter(row => row.selected && row.result), [roster])
 
   useEffect(() => {
     if (view !== 'session' || !selectedSchedule) return

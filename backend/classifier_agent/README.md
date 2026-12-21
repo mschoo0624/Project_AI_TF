@@ -116,6 +116,7 @@ JSON 스키마로 출력을 제한하고, 형식·근거 검증이 실패한 항
 - `GET /submissions?summary=true`: 목록용 메타데이터와 문서명·문서번호·발급일·관찰된 직업만 조회한다. PDF 본문·좌표·모델 응답·전체 검증 결과는 제외하며 선택한 문서는 `GET /submissions/{id}`로 조회한다. 기존 `GET /submissions` 응답은 유지한다. 원본은 `GET /submissions/{id}/pdf`로 조회한다.
 - `POST /submissions/{id}/verify`: 저장된 추출 결과를 검증하며 결과와 확인 정보를 저장한다.
   화면은 DB 본인 정보를 사용하는 업무 백엔드 `/postponements/verify`를 통해 호출한다.
+  유효한 요청을 접수하는 짧은 트랜잭션에서 기존 `review_revision`을 증가시켜 순서를 정한다. 계산은 잠금 밖에서 수행하고, 저장할 때 같은 검토 버전·분석 회차인지 다시 확인한다. 나중에 접수된 검증이나 재분석·검토 변경이 있으면 앞선 검증은 완료 순서와 관계없이 409로 종료한다. 결과 저장 시에도 버전을 증가시키며 새 저장 필드는 추가하지 않는다. 접수만으로 기존 결과·확인 항목은 지우지 않으므로 계산 실패 시 마지막 저장 내용은 유지되며, 앞선 진행 중 결과를 되살리지는 않는다.
 - 승인·반려는 업무 백엔드 `/postponements/{id}/approve|reject`에서 처리한다.
   검증 결과가 부족/검토 필요여도 담당자가 최종 판단할 수 있지만, 승인하려면 해당 유형의 근거 체크 항목을 전부 확인해야 한다. 승인 적용 기간과 최신 검토 revision을 전달하며, 신청·제출 상태는 같은 DB 트랜잭션으로 저장한다. 승인 취소도 함께 `revoked`로 반영한다. 분류기 `/decision`은 미연결 문서의 반려만 지원하며 직접 승인은 차단한다.
 - 처리 완료 문서는 `PATCH /postponements/submissions/{id}/decision`으로 결과를 수정한다. `decision`(`approved`/`declined`), 최신 `review_revision`, 전체 `review_checks`, `note`, 비어 있지 않은 `change_reason`을 보낸다. 승인에는 `start_date`·`end_date`와 선택적인 `education_record_id`도 필요하다. 승인·반려 전환, 비고·체크·적용 범위 변경을 한 번에 저장하며 승인 요건·대상 훈련·검토 버전을 다시 검사한다. 변경 사항이 없으면 422, 분석 중이거나 다른 수정이 먼저 저장되면 409다.
