@@ -4,13 +4,14 @@ import type { LayoutItem } from 'react-grid-layout'
 export const GRID_WIDTH = 1708
 export const GRID_GAP = 16
 
-export type WidgetId = 'user' | 'banner' | 'search' | 'calendar' | 'schedule' | 'today' | 'work' | 'contact' | 'shortcuts' | 'composition' | 'briefing'
+export type WidgetId = 'user' | 'banner' | 'search' | 'calendar' | 'schedule' | 'today' | 'work' | 'contact' | 'shortcuts' | 'composition' | 'briefing' | 'trainingStatus' | 'trainingResults'
 export type SizeKey = 'small' | 'normal' | 'large' | 'side' | 'third' | 'twoThirds' | 'full' | 'auto' | 'all' | 'summary' | 'positions'
 
-export const WIDGET_ORDER: WidgetId[] = ['user', 'banner', 'search', 'calendar', 'schedule', 'today', 'work', 'contact', 'shortcuts', 'composition', 'briefing']
+export const WIDGET_ORDER: WidgetId[] = ['user', 'banner', 'search', 'calendar', 'schedule', 'today', 'work', 'contact', 'shortcuts', 'composition', 'briefing', 'trainingStatus', 'trainingResults']
 export const WIDGET_LABELS: Record<WidgetId, string> = {
   user: '사용자 정보', banner: '배너·공지', search: '대상자 조회', calendar: '달력', schedule: '주요 일정',
   today: '오늘 현황', work: '내 할 일', contact: '연락 알림', shortcuts: '바로가기', composition: '대상자 구성', briefing: '오늘 확인할 일',
+  trainingStatus: '훈련 이수 현황', trainingResults: '훈련 결과 처리',
 }
 // 이동·크기변경·숨김이 모두 불가능한 위젯
 export const LOCKED_WIDGETS: WidgetId[] = ['user', 'banner']
@@ -28,9 +29,11 @@ const NOTIFY_SIZES = [
   { key: 'full' as const, label: '중앙 전체', w: CENTER_WIDTH, h: NOTIFY_HEIGHT },
 ]
 // 높이를 끌어서 늘릴 수 있는 위젯과 높이 범위
-export const HEIGHT_RESIZABLE: WidgetId[] = ['work', 'contact', 'briefing', 'schedule']
+export const HEIGHT_RESIZABLE: WidgetId[] = ['search', 'work', 'contact', 'briefing', 'schedule', 'trainingStatus', 'trainingResults']
 export const MIN_WIDGET_HEIGHT = 120
 export const MAX_WIDGET_HEIGHT = 900
+// 대상자 조회는 검색창 아래에 목록이 한 줄 이상 보이도록 더 높게 제한합니다.
+const MIN_HEIGHTS: Partial<Record<WidgetId, number>> = { search: 200 }
 // 크기를 고를 수 있는 위젯과 선택지
 export const SIZE_OPTIONS: Partial<Record<WidgetId, { key: SizeKey; label: string; w: number; h: number }[]>> = {
   schedule: [
@@ -41,6 +44,8 @@ export const SIZE_OPTIONS: Partial<Record<WidgetId, { key: SizeKey; label: strin
   work: NOTIFY_SIZES,
   contact: NOTIFY_SIZES,
   briefing: NOTIFY_SIZES,
+  trainingStatus: NOTIFY_SIZES,
+  trainingResults: NOTIFY_SIZES,
   // 바로가기는 개수에 맞춰 자동으로 커지거나(자동), 사이드 폭(282)에 2열로 맞춥니다. 실제 크기는 shortcutsSize/shortcutsSideSize가 정합니다.
   shortcuts: [
     { key: 'auto', label: '자동', w: 0, h: 0 },
@@ -53,7 +58,7 @@ export const SIZE_OPTIONS: Partial<Record<WidgetId, { key: SizeKey; label: strin
     { key: 'positions', label: '보직별 1/2', w: SIDE_WIDTH, h: 250 },
   ],
 }
-const DEFAULT_SIZE_KEY: Partial<Record<WidgetId, SizeKey>> = { schedule: 'normal', work: 'third', contact: 'third', briefing: 'third', shortcuts: 'auto', composition: 'all' }
+const DEFAULT_SIZE_KEY: Partial<Record<WidgetId, SizeKey>> = { schedule: 'normal', work: 'third', contact: 'third', briefing: 'third', shortcuts: 'auto', composition: 'all', trainingStatus: 'third', trainingResults: 'third' }
 /** 지금 선택된 크기 키(저장값이 없으면 기본값). */
 export const currentSizeKey = (id: WidgetId, config: DashboardConfig): SizeKey | undefined => config.sizes[id] ?? DEFAULT_SIZE_KEY[id] ?? SIZE_OPTIONS[id]?.[0].key
 const FIXED_SIZES: Partial<Record<WidgetId, Size>> = {
@@ -65,6 +70,8 @@ const DEFAULT_POSITIONS: Record<WidgetId, { x: number; y: number }> = {
   calendar: { x: 0, y: 316 }, schedule: { x: 0, y: 544 },
   today: { x: 298, y: 316 }, work: { x: 596, y: 316 }, contact: { x: 972, y: 316 },
   shortcuts: { x: 298, y: 579 }, composition: { x: 1426, y: 316 }, briefing: { x: 596, y: 579 },
+  // 기존 배치 아래에 둡니다. 목록 끝에 있어 자리가 겹치면 기존 위젯 대신 새 위젯이 옮겨집니다.
+  trainingStatus: { x: 664, y: 752 }, trainingResults: { x: 1040, y: 752 },
 }
 
 // 바로가기: 아이콘 칸 크기는 고정, 개수에 따라 카드 크기만 바뀝니다.
@@ -101,14 +108,15 @@ export const defaultDashboardConfig = (): DashboardConfig => ({ version: 1, posi
 
 function sizeOf(id: WidgetId, config: DashboardConfig, shortcutCount: number): Size {
   if (id === 'shortcuts') return config.sizes.shortcuts === 'side' ? shortcutsSideSize(shortcutCount) : shortcutsSize(shortcutCount)
+  const height = HEIGHT_RESIZABLE.includes(id) ? config.heights[id] : undefined
   const options = SIZE_OPTIONS[id]
   if (options) {
     const key = config.sizes[id] ?? DEFAULT_SIZE_KEY[id]
     const found = options.find(option => option.key === key) ?? options[0]
-    const height = HEIGHT_RESIZABLE.includes(id) ? config.heights[id] : undefined
     return { w: found.w, h: height ?? found.h }
   }
-  return FIXED_SIZES[id] ?? { w: 282, h: 212 }
+  const fixed = FIXED_SIZES[id] ?? { w: 282, h: 212 }
+  return { w: fixed.w, h: height ?? fixed.h }
 }
 
 const collides = (a: LayoutItem, b: LayoutItem) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
@@ -133,7 +141,7 @@ export function buildLayout(config: DashboardConfig, shortcutCount: number): Lay
     const x = Math.max(0, Math.min(GRID_WIDTH - w, Math.round(base.x)))
     const y = Math.max(0, Math.round(base.y))
     const resizable = HEIGHT_RESIZABLE.includes(id)
-    items.push({ i: id, x, y, w, h, static: locked, isResizable: resizable, resizeHandles: resizable ? ['s'] : [], minH: MIN_WIDGET_HEIGHT, maxH: MAX_WIDGET_HEIGHT })
+    items.push({ i: id, x, y, w, h, static: locked, isResizable: resizable, resizeHandles: resizable ? ['s'] : [], minH: MIN_HEIGHTS[id] ?? MIN_WIDGET_HEIGHT, maxH: MAX_WIDGET_HEIGHT })
   }
   const placed = items.filter(item => item.static)
   for (const item of items) {
