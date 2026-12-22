@@ -27,7 +27,7 @@ from rank_bm25 import BM25Okapi
 from .chunker import Chunk, build_chunks
 from .config import Config
 from .parser import Article
-from .references import find_article_mentions
+from .references import extract_references, find_article_mentions
 from .store import chunk_search_text, clean_text, load_articles, load_embedding_model, load_embeddings
 from .tokenizer import tokenize
 from .utils import get_logger
@@ -35,6 +35,7 @@ from .utils import get_logger
 logger = get_logger(__name__)
 
 CURRENT, UPCOMING, SUPERSEDED = "현행", "시행 예정", "종전"
+PENALTY_TITLES = ("벌칙", "과태료")
 
 
 def _rank_passages(indices, scores, limit, *, positive_only=False):
@@ -117,6 +118,14 @@ class Retriever:
         self.chunks_of: Dict[int, List[int]] = {}
         for ci, c in enumerate(self.chunks):
             self.chunks_of.setdefault(c.article_idx, []).append(ci)
+        # (법령명, 제N조) -> 그 조문을 인용하는 벌칙ㆍ과태료 항
+        self.penalties_for: Dict[Tuple[str, str], List[int]] = {}
+        for ci, c in enumerate(self.chunks):
+            a = self.articles[c.article_idx]
+            if a.is_addendum or a.article_title not in PENALTY_TITLES:
+                continue
+            for ref in extract_references(c.text, a.law_name, a.article_no):
+                self.penalties_for.setdefault((ref["law"], ref["article"]), []).append(ci)
         self.embeddings = load_embeddings(cfg, self.articles, self.chunks)
         logger.info("Loading embedding model %s ...", cfg.embedding_model)
         self.model = load_embedding_model(cfg.embedding_model)
@@ -275,12 +284,39 @@ class Retriever:
 
         ranked = self._drop_duplicate_versions(ranked, versions.status)
         top = ranked[:top_k]
+        # 1위 조문이 짧으면 통째로: 고르지 않은 항에 답(예외ㆍ기한)이 있는 경우가 있다
+        if top and len(top[0].article.text) <= cfg.whole_article_chars:
+            top[0].chunks = [self.chunks[ci] for ci in self.chunks_of[self.index_of[top[0].article.id]]]
+        found = list(top)
 
         # 6) reference expansion (법 <-> 시행령 <-> 시행규칙)
         if cfg.expand_references and cfg.max_reference_hits > 0:
             top += self._expand(top, scores, dense, cscores, dense_c, versions)
+        if cfg.link_penalties:
+            self._add_penalties(found, top, scores, versions.status)
         # 법령 위계 순서(법률 > 시행령 > 시행규칙 > 훈령)로 정렬: 작은 모델이 하위 규정을 근거로 삼는 것을 막는다
         return sorted(top, key=lambda h: _law_rank(h.article.law_type))
+
+    def _add_penalties(self, found: List[Hit], top: List[Hit], scores: Dict[int, float],
+                       status: tuple[str, ...]) -> None:
+        """Add the penalty passages (벌칙ㆍ과태료 항) that cite an article the search found."""
+        wanted: Dict[int, set] = {}
+        for h in found:
+            for ci in self.penalties_for.get((h.article.law_name, h.article.article_no), ()):
+                i = self.chunks[ci].article_idx
+                if self._searchable(i, status):
+                    wanted.setdefault(i, set()).add(ci)
+        by_id = {h.article.id: h for h in top}
+        for i, cis in wanted.items():
+            hit = by_id.get(self.articles[i].id)
+            if hit is None:
+                hit = Hit(self.articles[i], scores.get(i, 0.0), status[i], "벌칙")
+                if not self._drop_duplicate_versions([hit], status):
+                    continue
+                top.append(hit)
+            have = {c.order for c in hit.chunks}
+            extra = [self.chunks[ci] for ci in cis if self.chunks[ci].order not in have]
+            hit.chunks = sorted(hit.chunks + extra, key=lambda c: c.order)
 
     def _drop_duplicate_versions(self, ranked: List[Hit], status: tuple[str, ...]) -> List[Hit]:
         """Keep an upcoming version only if its text differs from the current one."""

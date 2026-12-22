@@ -1,6 +1,7 @@
 """Prompt sent to the LLM. Edit SYSTEM_PROMPT to change the answer style."""
 from __future__ import annotations
 
+import re
 from typing import Dict, List
 
 from .store import clean_text
@@ -23,6 +24,17 @@ SYSTEM_PROMPT = """당신은 대한민국 예비군 관련 법령(예비군법, 
 """
 
 DISCLAIMER = "※ 이 답변은 법령 정보 제공 목적이며 법률 자문이 아닙니다. 정확한 내용은 국가법령정보센터(law.go.kr) 원문과 관할 기관에 확인하세요."
+
+# 작은 모델은 특정 상황의 기한(예: 급한 사유의 3근무일)을 일반 기한처럼 답한다. 프롬프트로는 못 막아 문구를 고정으로 붙인다.
+DEADLINE_WARNING = ("⚠️ 연기·보류의 신청 기한은 사유와 상황에 따라 다릅니다. 위 답변의 기한은 일부 상황에만 적용될 수 있으니 "
+                    "신청 전에 소속 예비군부대 담당자에게 꼭 확인하세요.")
+_ASKS_DEADLINE = re.compile(r"신청|언제|기한|기간|며칠|몇\s*일|까지")
+
+
+def footer(question: str) -> str:
+    """Fixed text appended under an LLM answer."""
+    asks = ("연기" in question or "보류" in question) and _ASKS_DEADLINE.search(question)
+    return f"{DEADLINE_WARNING}\n\n{DISCLAIMER}" if asks else DISCLAIMER
 
 
 def format_context(hits) -> str:

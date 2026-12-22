@@ -78,3 +78,43 @@ def test_fixed_reference_date_and_cached_version_indexes_remain_stable(monkeypat
     hits = engine.search('예비군법 제6조')
     assert any(hit.status == retriever.UPCOMING for hit in hits)
     assert engine.reference_date() == '2026-12-09'
+
+
+def passage_retriever(monkeypatch, **overrides):
+    filler = '관한 세부 사항을 정한다. ' * 12
+    text = ('예비군법\n[시행 2026. 1. 1.] [법률 제1호, 2025. 1. 1., 일부개정]\n'
+            f'제10조(직장 보장) ① 휴무 {filler}\n② 처우 {filler}\n③ 기한 {filler}\n'
+            f'제15조(벌칙) ① 제3조를 위반한 사람은 처벌한다. {filler}\n② 제10조를 위반한 사람은 벌금에 처한다. {filler}')
+    articles = parse_law_text(text, 'synthetic')
+    monkeypatch.setattr(retriever, 'load_articles', lambda path: articles)
+    monkeypatch.setattr(retriever, 'load_embeddings', lambda cfg, arts, chunks: np.ones((len(chunks), 2)))
+
+    class Encoder:
+        def encode(self, texts, **kwargs):
+            return np.array([[1.0, 0.0]])
+
+    monkeypatch.setattr(retriever, 'load_embedding_model', lambda name: Encoder())
+    cfg = Config(reference_date='2026-06-01', enable_rerank=False, include_addenda=False,
+                 expand_references=False, top_k=1, passages_per_article=1, **overrides)
+    return retriever.Retriever(cfg)
+
+
+def labels(hits):
+    return {hit.article.article_no: [c.label for c in hit.chunks] for hit in hits}
+
+
+@pytest.mark.parametrize('limit, expected', [(2000, ['제1항', '제2항', '제3항']), (0, 1)])
+def test_short_top_article_is_passed_whole(monkeypatch, limit, expected):
+    engine = passage_retriever(monkeypatch, whole_article_chars=limit, link_penalties=False)
+    got = labels(engine.search('예비군법 제10조'))['제10조']
+    assert got == expected if isinstance(expected, list) else len(got) < 3
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_penalty_passage_citing_the_found_article_is_added(monkeypatch, enabled):
+    engine = passage_retriever(monkeypatch, link_penalties=enabled)
+    got = labels(engine.search('예비군법 제10조'))
+    if enabled:
+        assert '제2항' in got['제15조']
+    else:
+        assert list(got) == ['제10조']

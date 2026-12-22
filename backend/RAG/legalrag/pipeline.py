@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Dict, Iterator, Optional
 
 from .config import Config
-from .prompts import DISCLAIMER, build_messages
+from .prompts import build_messages, footer
 from .retriever import Retriever
 from .utils import get_logger
 
@@ -47,7 +47,7 @@ class RagPipeline:
         else:
             messages = build_messages(question, hits, self.retriever.reference_date())
             try:
-                answer = self.llm.chat(messages).strip() + "\n\n" + DISCLAIMER
+                answer = self.llm.chat(messages).strip() + "\n\n" + footer(question)
             except Exception as e:  # quota, network, wrong model name, ...
                 logger.error("LLM call failed: %s", e)
                 answer = _llm_error_message(e)
@@ -69,7 +69,7 @@ class RagPipeline:
             logger.error("LLM call failed: %s", e)
             yield {"type": "error", "text": _llm_error_message(e)}
             return
-        yield {"type": "token", "text": "\n\n" + DISCLAIMER}
+        yield {"type": "token", "text": "\n\n" + footer(question)}
 
 
 def _llm_error_message(e: Exception) -> str:

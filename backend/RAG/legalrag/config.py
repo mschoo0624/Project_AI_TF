@@ -62,6 +62,10 @@ class Config:
     passage_min_ratio: float = field(default_factory=lambda: _env("RAG_PASSAGE_MIN_RATIO", 0.5))
     # 검색 점수가 없는 조문(참조/지정)은 최고 항과 dense 유사도 차이가 이 값 이내인 항만 넘긴다
     passage_dense_margin: float = field(default_factory=lambda: _env("RAG_PASSAGE_DENSE_MARGIN", 0.05))
+    # 1위 조문이 이 글자 수 이하이면 항을 고르지 않고 전부 넘긴다 (0 = 끔)
+    whole_article_chars: int = field(default_factory=lambda: _env("RAG_WHOLE_ARTICLE_CHARS", 2000))
+    # 검색된 조문의 위반을 처벌하는 벌칙ㆍ과태료 항을 함께 넘긴다
+    link_penalties: bool = field(default_factory=lambda: _env("RAG_LINK_PENALTIES", True))
     # include 부칙 (addenda) articles in search results
     include_addenda: bool = field(default_factory=lambda: _env("RAG_INCLUDE_ADDENDA", True))
 
