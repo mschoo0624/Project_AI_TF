@@ -323,8 +323,7 @@ function App() {
     if (roomId !== null) setConversations(list => list.map(item => item.id === roomId ? { ...item, unread: 0 } : item))
   }
   const openMessenger = (roomId: number | null = null) => {
-    setChatOpen(false)
-    setMessengerOpen(true)
+    setMessengerOpen(true)  // 챗봇 패널은 그대로 둡니다. 둘이 함께 열리면 메신저가 챗봇 오른쪽에 붙습니다.
     changeMessengerRoom(roomId)
   }
   const sendMessengerMessage = (roomId: number, text: string) => setConversations(list => list.map(item =>
@@ -380,7 +379,7 @@ function App() {
       <div className="account-area"><DevAccountSwitcher /></div><div className="account-area"><TrainingAuthControl /></div>
     </header>
     <div className="system-body">
-      <aside className={`sidebar${activePage === 'onnuri' ? ' chat-launcher-away' : ''}`} aria-label="주 메뉴">
+      <aside className="sidebar" aria-label="주 메뉴">
         <SidebarClock />
         <button className={`side-button home-button ${activePage === 'home' ? 'active' : ''}`} type="button" onClick={() => navigate('home')} aria-label="홈 화면으로 이동" title="홈 화면으로 이동">
           <Icon name="dashboard" size={20} />홈 화면
@@ -418,13 +417,12 @@ function App() {
         </div>
         <MessengerLauncher open={messengerOpen} unread={unreadTotal}
           onToggle={() => messengerOpen ? setMessengerOpen(false) : openMessenger(messengerRoom)} />
-        {/* 온누리 AI 전체 화면에서는 CSS(chat-launcher-away)로 런처를 서서히 숨기고 메신저를 아래로 내립니다. 언마운트하지 않아야 애니메이션이 됩니다. */}
-        <ChatLauncher open={chatOpen} onToggle={() => { setMessengerOpen(false); setChatOpen(value => !value) }} />
+        <ChatLauncher open={chatOpen} onToggle={() => setChatOpen(value => !value)} />
       </aside>
       <main className="workspace">
         <div className={`workspace-content${activePage === 'onnuri' ? ' is-onnuri' : ''}`}>
           {activePage === 'home'
-            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} dataRevision={dataRevision} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} onOpenChat={() => { setMessengerOpen(false); setChatOpen(true) }} />
+            ? <Home key={`${homeRevision}:${readAuth()?.user.username ?? ''}`} dataRevision={dataRevision} startEditing={customizeOnHome} onNavigate={navigate} onOpenTraining={openTrainingEvent} contactAlerts={contactAlerts} onOpenMessenger={openMessenger} onOpenChat={() => setChatOpen(true)} />
             : activePage === 'resource' ? <ResourceManagement selectedTab={resourceLanding} onTabChange={selectResourceTab}
               detailRoute={rosterRoute} onPersonDetailNavigate={navigateRosterDetail}
               copilotView={copilotView} dataRevision={dataRevision}
@@ -433,7 +431,7 @@ function App() {
             : activePage === 'reserve' ? <UnitManagement key={readAuth()?.user.username ?? ''} selectedTab={unitLanding} onTabChange={setUnitLanding} forecast={<HomeForecastSection />} onOpenTraining={openTrainingEvent} />
             : activePage === 'training' ? <TrainingManagementPage selectedTab={trainingLanding} onTabChange={setTrainingLanding} focusScheduleId={trainingScheduleFocus} onScheduleFocusHandled={() => setTrainingScheduleFocus(null)} onDataChanged={() => setDataRevision(value => value + 1)} />
             : activePage === 'mypage' ? <MyPage key={readAuth()?.user.username ?? ''} onCustomize={() => { navigate('home'); setCustomizeOnHome(true) }} onLogout={() => void requestLogout()} onGoWorklog={() => navigate('worklog')} />
-            : activePage === 'onnuri' ? <OnnuriPage onCopilotAction={runCopilotAction} onDataChanged={() => setDataRevision(value => value + 1)} revision={dataRevision} />
+            : activePage === 'onnuri' ? <OnnuriPage revision={dataRevision} />
             : ActiveComponent ? <ActiveComponent key={activePage} /> : null}
         </div>
       </main>
@@ -867,7 +865,7 @@ function Home({ onNavigate, onOpenTraining, contactAlerts, onOpenMessenger, onOp
         <div className="home-bubble-list">
           {briefingItems.slice(0, NOTIFY_LIMIT).map(item => {
             const part = splitTodo(item.text)
-            return <button type="button" className={`home-bubble home-todo ${todoTone(item)}`} key={item.prompt} title="AI 온누리에서 열기" onClick={onOpenChat}>
+            return <button type="button" className={`home-bubble home-todo ${todoTone(item)}`} key={item.prompt} title="온누리 AI에서 열기" onClick={onOpenChat}>
               <span className="home-todo-label">{item.task === false && <em>참고</em>}{part.label}</span>
               {part.count && <span className="home-todo-count">{todoTone(item) === 'is-urgent' && <i className="home-todo-dot" title="긴급" aria-label="긴급" />}<b>{part.count}</b><small>{part.unit}</small></span>}
               <i className="home-todo-arrow" aria-hidden="true">›</i>

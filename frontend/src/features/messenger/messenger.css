@@ -45,3 +45,5 @@
 .messenger-compose input:focus-visible { outline:2px solid #2563eb; border-color:transparent; }
 .messenger-compose button { width:38px; height:38px; flex:none; border:0; border-radius:50%; background:#2b7cf6; color:#fff; font-size:18px; font-weight:700; }
 .messenger-compose button:disabled { background:#c3d3ee; cursor:default; }
+/* 챗봇 패널이 열려 있으면 메신저는 그 오른쪽에 붙습니다(서로 닫지 않습니다). */
+.app.chat-open .messenger { left:calc(var(--sidebar-width) + var(--chat-width)); }
