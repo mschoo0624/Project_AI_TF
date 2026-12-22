@@ -85,6 +85,9 @@ def squad_scope(db: Session, platoon: str | None, squad: str) -> tuple[list[int]
 	if not nodes:
 		return f"'{' '.join(part for part in (platoon, squad) if part)}'을 편제에서 찾지 못했어요."
 	if len(nodes) > 1:
+		if platoon:
+			return (f"{platoon}에 {squad}{josa(squad, '이', '가')} {len(nodes)}개 있어서 어느 분대인지 알 수 없어요. "
+				"편제 화면에서 분대 이름을 확인해 주세요.")
 		where = ", ".join(parents[node.parent_id].name for node in nodes[:6] if node.parent_id in parents)
 		return (f"{squad}{josa(squad, '은', '는')} 여러 소대에 있어요({where} …). "
 			f"어느 소대인지 함께 말씀해 주세요. 예: \"1소대 {squad} …\"")

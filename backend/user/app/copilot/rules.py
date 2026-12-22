@@ -50,7 +50,7 @@ FILLER = {
 	"인원", "사람", "명단", "목록", "리스트", "대상", "대상자", "좀", "다", "전부", "모두", "전체", "모든", "중", "가운데",
 	"올해", "금년", "현재", "지금", "혹시", "한번", "그리고", "및", "자동", "자동으로", "명", "몇", "수", "해줘", "해",
 	"줘", "주세요", "줄래", "있어", "있는", "있는지", "이야", "인가", "인가요", "인지", "야", "요", "해주세요", "부탁",
-	"부탁해", "시간", "대해", "대해서", "애들", "분들", "분", "것", "거", "만", "까지", "전원",
+	"예비역", "부탁해", "시간", "대해", "대해서", "애들", "분들", "분", "것", "거", "만", "까지", "전원",
 }
 PARTICLE_TAIL_RE = re.compile(r"들?(?:은|는|이|가|을|를|의|에|에서|도|만|과|와|으로|로|이랑|랑|하고|중에서|중에|중)?$")
 
@@ -90,7 +90,7 @@ class Sentence:
 
 REFERENCE_RE = re.compile(r"(?:^|\s)(?:저|그|이|위|방금|해당)\s*(?:인원|사람|분(?!대)|애|명단|목록|전입자|미편성자)|(?:^|\s)(?:이|그|저)들")
 NOT_ASSIGNABLE_RE = re.compile(r"편성\s*대상\s*(?:이\s*)?아닌|대상\s*아닌|비활성")
-PROSECUTION_RE = re.compile(r"고발\s*(?:검토\s*)?(?:대상|위험)?")
+PROSECUTION_RE = re.compile(r"고발\s*(?:해야\s*(?:하는|되는|할)|검토\s*)?(?:대상|위험)?")
 SHORTFALL_RE = re.compile(
 	r"(?:교육|훈련)\s*(?:시간\s*)?(?:을|를|이|가)?\s*"
 	r"(?:미달|미이수|못\s*채운?|안\s*채운?|부족한?|미충족|미완료|덜\s*받은?|남은)"
@@ -177,6 +177,7 @@ NOT_NAME_PARTS = (
 	"용사", "방금", "이번", "새로", "어디", "모두", "모든", "전부", "전체", "남은", "나머지", "신규", "사람", "애들",
 	"교육", "고발", "보류", "연기", "이상", "최근", "오늘", "올해",
 	# 시간을 뜻하는 말: 이름으로 읽으면 '작년' 검색처럼 엉뚱한 조건이 된다(이해 못 한 말로 남겨야 한다).
+	"불참", "상근", "학생", "동원", "예비",
 	"작년", "내년", "어제", "내일", "지난", "다음", "금년", "올",
 )
 DATA_CHECK_RE = re.compile(
@@ -245,9 +246,10 @@ STATUS_FOCUS = (("보류", "보류"), ("연기", "연기"), ("고발", "고발")
 def person_name(text: str) -> str | None:
 	"""문장 첫 단어가 사람 이름(한글 2~5자, 테스트 데이터는 숫자 꼬리)으로 보이면 돌려준다."""
 	first = text.split()[0] if text.split() else ""
-	if not re.fullmatch(r"[가-힣]{2,5}\d{0,4}", first) or first in RANKS:
+	# 숫자 꼬리가 있으면 더 긴 이름도 받는다("가상보류대기1"). 숫자로 끝나는 말은 조건이 아니라 이름이다.
+	if not re.fullmatch(r"[가-힣]{2,5}|[가-힣]{2,12}\d{1,4}", first) or first in RANKS:
 		return None
-	if any(part in first for part in NOT_NAME_PARTS):
+	if not first[-1].isdigit() and any(part in first for part in NOT_NAME_PARTS):
 		return None
 	return first
 
@@ -276,6 +278,43 @@ def _route_prosecution_document(text: str, number: re.Match[str] | None) -> tupl
 	return "list_prosecution_documents", ProsecutionDocumentsArgs()
 
 
+# 지원하지 않는 질문. AI에 넘기면 비슷한 다른 것(반대 조건, 일부 조건)을 답하므로 여기서 말해 준다.
+UNSUPPORTED = (
+	(re.compile(r"(?:보류|연기)\s*(?:자|중인\s*(?:사람|인원))(?![^?]*(?:결재|대기|승인|반려|몇|현황|얼마|통계|숫자|인원\s*수))"),
+		"보류자·연기자 명단은 화면 위의 [보류자/연기자] 탭에서 볼 수 있어요. "
+		"결재를 기다리는 신청은 \"결재 대기 목록 보여줘\", 인원 수는 \"보류 몇 명이야?\"라고 물어보세요."),
+	(re.compile(r"^\s*(?:(?:다|전부|모두|전체|싹)\s*)(?:해제|빼|비우|비워)[^가-힣]*(?:해\s*)?(?:줘|주\S*)?\s*[.!]?$"),
+		"무엇을 해제할지 알려 주세요. 예: \"1소대 편성 해제해줘\", \"0년차 편성 해제해줘\""),
+	(re.compile(r"(?:첫|두|세|네|다섯|[0-9]+)\s*번째|마지막\s*(?:거|것|사람|신청)|(?:위|아래)\s*(?:거|것)"),
+		"순서로는 고를 수 없어요. 이름이나 군번으로 말씀해 주세요. 예: \"정태윤 연기 승인해줘\""),
+	# "옮기지 마", "만들지 마": 하지 말라는 말에 제안 카드를 띄우지 않는다. ("1소대에 있으면 안 돼"는 이동 요청이라 동작 말에만 붙인다)
+	(re.compile(r"(?:편성|배치|배정|해제|빼|비우|옮기|이동|승인|반려|확정|취소|만들|작성|저장|내보내|뽑)\S{0,3}지\s*(?:마|말)"
+		r"|(?:편성|배치|배정|해제|삭제|이동)(?:하|시키)면\s*안"),
+		"하지 말라는 말씀으로 이해해서 아무것도 하지 않았어요."),
+	(re.compile(r"되돌려|원래대로|실행\s*취소|(?:방금|아까)(?![^?]*승인)[^?]*취소"),
+		"되돌리기는 승인한 카드의 [↩ 되돌리기] 버튼으로 해 주세요. 결재를 되돌리려면 \"정태윤 연기 승인 취소해줘\"처럼 말씀해 주세요."),
+	(re.compile(r"(?<!안 )(?<!못 )(?:다\s*받은|다\s*채운|(?<!미)이수자|(?<!미)이수한)"),
+		"교육을 마친 인원 명단은 아직 만들 수 없어요. \"교육 미달자 보여줘\" 또는 \"오늘 현황\"으로 확인해 주세요."),
+	(re.compile(r"(?:연기|보류)\s*(?:가\s*)?(?:가능|할\s*수\s*있)"),
+		"누가 연기·보류할 수 있는지는 챗봇이 판단하지 않아요. 요건은 법령 챗봇에서 확인해 주세요."),
+	(re.compile(r"(?:훈련|교육)\s*일정(?!.*(?:처리|수정|변경))"), "훈련 일정은 아직 조회할 수 없어요. 훈련 일정 화면에서 확인해 주세요."),
+	(re.compile(r"(?:불참|미참석)(?:자|한|했)(?!.*고발)"),
+		"불참자만 따로 조회할 수는 아직 없어요. \"교육 미달자 보여줘\" 또는 \"고발 대상자 보여줘\"로 확인해 주세요."),
+	(re.compile(r"소대장|분대장|중대장|동대장"), "지휘자(소대장·분대장 등)는 아직 조회할 수 없어요. 편제 화면에서 확인해 주세요."),
+	(re.compile(r"(?:삭제|수정|변경|전출)\s*(?:처리\s*)?(?:해\s*줘|해\s*주|해\s*줄|해라|하자|시켜)"),
+		"챗봇에서는 삭제·수정·전출 처리를 할 수 없어요. 해당 화면에서 처리해 주세요."),
+)
+TOTAL_RE = re.compile(r"^\s*(?:전체|총)\s*인원\s*(?:은|이|수)?\s*(?:몇\s*명\S*|알려\s*줘)?\s*[?？.]*$")
+PERSON_QUESTION_RE = re.compile(r"(?:이|그|저)\s*(?:사람|분(?!대)|인원)\s*(?:의\s*)?(?:연차|계급|소속)|몇\s*년차(?:야|지|인)|어디\s*소속|어디\s*(?:에\s*)?있|(?:교육|훈련)\s*(?:시간\s*)?(?:이\s*)?(?:얼마나|몇\s*시간)\s*남")
+
+
+def _several_values(text: str) -> bool:
+	"""'병장이랑 상병', '간부랑 병사', '1소대와 2소대': 한 번에 한 값만 조회할 수 있다."""
+	groups = (set(RANK_RE.findall(text)), set(BRANCH_RE.findall(text)), set(PLATOON_RE.findall(text)),
+		{"병사" if word == "용사" else word for word in CATEGORY_RE.findall(text) if word in ("간부", "병사", "용사")})
+	return any(len(group) > 1 for group in groups)
+
+
 # 메세지 정리 및 군번 확인
 def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	"""(도구 이름, 인자) / Unparsed(이해 못 한 말) / None(규칙 대상 아님 → LLM)."""
@@ -284,6 +323,23 @@ def route(message: str) -> tuple[str, BaseModel] | Unparsed | None:
 	# 특정 요청을 우선 확인
 	if DATA_CHECK_RE.search(text):
 		return "check_data_issues", DataCheckArgs()
+	for pattern, answer in UNSUPPORTED:
+		if match := pattern.search(text):
+			return Unparsed([match.group(0)], answer)
+	if number and number.group(0) == text:
+		return "person_summary", PersonSummaryArgs(military_number=text)
+	if len(MILITARY_NUMBER_RE.findall(text)) > 1 and not DECIDE_RE.search(text):
+		# 첫 번째 군번만 처리하고 나머지를 조용히 버리지 않는다.
+		return Unparsed(["군번 여러 개"], "군번은 한 번에 하나만 처리할 수 있어요. 한 사람씩 말씀해 주세요.")
+	if TOTAL_RE.search(text):
+		return "summarize_status", StatusArgs()
+	if _several_values(text) and not (MOVE_RE.search(text) or AVOID_PLATOON_RE.search(text)):
+		return Unparsed(["여러 조건"], "같은 종류의 조건은 한 번에 하나만 조회할 수 있어요. 하나씩 말씀해 주세요. 예: \"병장 몇 명이야?\"")
+	if PERSON_QUESTION_RE.search(text):
+		who = number.group(0) if number else None
+		name = None if who else person_name(text)
+		if who or name or refers_to_previous(text):
+			return "person_summary", PersonSummaryArgs(military_number=who, name=name)
 	if PROSECUTION_DOC_RE.search(text):
 		return _route_prosecution_document(text, number)
 	if WORK_LOG_RE.search(text) and not EXPORT_RE.search(text):
@@ -348,7 +404,7 @@ TRANSFER_PENDING_RE = re.compile(r"전입.{0,8}(?:확인|신청|대기|접수)")
 # 결재 처리: "정태윤 연기 승인해줘", "서류 충족한 신청 모두 승인해줘", "홍길동 전입 확정해줘", "정태윤 승인 취소해줘"
 DECIDE_RE = re.compile(r"(승인|반려|거절|기각|확정|철회)\s*(?:취소)?\s*(?:해|하|시|처리|좀|부탁)")
 REVOKE_RE = re.compile(r"(?:승인|확정)\s*취소|승인\s*철회|철회")
-NOT_APPLICANT = {"서류", "결재", "대기", "신청", "승인", "반려", "확정", "전입", "연기", "보류", "충족", "전부", "모두", "전체", "모든", "일괄"}
+NOT_APPLICANT = {"전원", "서류", "결재", "대기", "신청", "승인", "반려", "확정", "전입", "연기", "보류", "충족", "전부", "모두", "전체", "모든", "일괄"}
 
 
 def _applicant(text: str) -> str | None:
@@ -357,10 +413,33 @@ def _applicant(text: str) -> str | None:
 	if name is None:
 		return None
 	name = NAME_PARTICLE_RE.sub("", name) if len(name) >= 4 else name
+	name = re.sub(r"(?<=[가-힣]{2})[씨님]$", "", name)
 	return None if any(name.startswith(word) for word in NOT_APPLICANT) else name
 
 
-def _route_decision(text: str, number: re.Match[str] | None) -> tuple[str, BaseModel] | None:
+# 결재 문장에 쓸 수 있는 말. 이 밖의 말("해군", "서류 없는", "하지 마")이 남으면 대상이나 뜻을 모르는 것이라 되묻는다.
+DECIDE_PHRASE_RE = re.compile(r"(?:승인|반려|거절|기각|확정|철회)\s*(?:취소)?\s*(?:좀\s*)?(?:해\s*줘|해\s*주\S*|해\s*줄\S*|해|하자|하겠\S*|할게\S*|처리\S*|부탁\S*|좀)")
+DECIDE_WORDS_RE = re.compile(r"연기|보류|전입자?|신청(?:한|된|건)?|결재|대기(?:\s*중인)?|일괄|승인|확정|예비군|그럼|그러면|건|님|" + "|".join(RANKS))
+READY_RE = re.compile(r"(?:서류\s*(?:가\s*|근거\s*(?:가\s*)?)?|근거\s*)충족\S*")
+ASK_DECISION = ("누구의 신청을 처리할지 정확히 알 수 없어서 아무것도 제안하지 않았어요. 한 사람의 이름이나 군번, 또는 신청 종류만 말씀해 주세요. "
+	"예: \"정태윤 연기 승인해줘\", \"서류 충족한 신청 승인해줘\"")
+
+
+def _unknown_decision_words(text: str, name: str | None, verb: str) -> list[str]:
+	sentence = Sentence(text)
+	sentence.take(MILITARY_NUMBER_RE)
+	if name:
+		sentence.take(re.compile(re.escape(name) + r"(?:\s*[씨님])?"))
+	sentence.take(REFERENCE_RE)
+	if verb == "approve":
+		sentence.take(READY_RE)
+	for pattern in (DECIDE_PHRASE_RE, DECIDE_WORDS_RE):
+		while sentence.take(pattern):
+			pass
+	return sentence.leftover()
+
+
+def _route_decision(text: str, number: re.Match[str] | None) -> tuple[str, BaseModel] | Unparsed | None:
 	match = DECIDE_RE.search(text)
 	if match is None:
 		return None
@@ -369,6 +448,9 @@ def _route_decision(text: str, number: re.Match[str] | None) -> tuple[str, BaseM
 	if verb == "확정" and not transfer:
 		return None  # '편성 확정' 같은 다른 말
 	name, military_number = _applicant(text), number.group(0) if number else None
+	words = _unknown_decision_words(text, name, "reject" if verb in ("반려", "거절", "기각") else "approve")
+	if words or len(MILITARY_NUMBER_RE.findall(text)) > 1:
+		return Unparsed(words or ["군번 여러 개"], ASK_DECISION)
 	if transfer:
 		return "propose_transfer_decision", DecideTransferArgs(
 			action="reject" if verb in ("반려", "거절", "기각") else "approve", name=name, military_number=military_number)
@@ -425,7 +507,10 @@ def _route_list(text: str, number: re.Match[str] | None, releases: bool) -> tupl
 		tool = "propose_release"
 	elif ASSIGN_ACTION_RE.search(text) or any(word in text for word in ASK_SQUAD_WORDS):
 		name = None if number or refers_to_previous(text) else person_name(text)
-		if number or name or not MANY_RE.search(text):
+		# "해군 병사 편성해줘"는 여러 명이다. 조건을 버리고 최근 전입자 한 명을 고르지 않는다.
+		group = any(pattern.search(text) for pattern in (BRANCH_RE, CATEGORY_RE, RANK_RE, YEAR_RE)) \
+			and "방금" not in text and not any(word in text for word in ASK_SQUAD_WORDS) and not refers_to_previous(text)
+		if number or name or not (MANY_RE.search(text) or group):
 			# 한 사람: "황성민 어디에 편성해?", "26-0001 편성해줘", "어디에 편성해?"(최근 전입자)
 			return "recommend_squad_for_transfer", TransferSquadArgs(
 				military_number=number.group(0) if number else None, name=name,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -22,7 +23,9 @@ from user.app.services.organization_labels import squad_label
 from user.app.copilot.exports import ExportArgs
 from user.app.copilot.filters import PersonFilter
 from user.app.copilot.insights import PersonSummaryArgs
-from user.app.copilot.rules import HELP_RE, Unparsed, refers_to_previous, route
+from user.app.copilot.rules import (
+	BRANCH_RE, CATEGORY_RE, HELP_RE, MILITARY_NUMBER_RE, PLATOON_RE, RANK_RE, SQUAD_RE, Unparsed, YEAR_RE, refers_to_previous, route,
+)
 from user.app.copilot.schemas import (
 	CLIENT_ID_PATTERN, ApplyRequest, ApplyResponse, ChatRequest, ChatResponse, ConversationDetail, ConversationSummary,
 	UndoPreview, UndoRequest, UndoResponse, UndoSkipView, UndoStepView,
@@ -63,6 +66,57 @@ HELP = (
 	"· 수정한 인원: \"오늘 수정한 인원 보여줘\", \"이번 주 수정한 인원 엑셀로 줘\"\n"
 	"· 점검: \"이상 데이터 점검해줘\", \"최근 변경 기록\""
 )
+
+
+CONDITION_TOOLS = ("search_members", "propose_bulk_assignment", "propose_release", "recommend_squad_for_transfer")
+DROPPABLE_RE = re.compile(
+	r"빼고|제외|말고|아닌|않|이하|이상|이내|미만|초과|부터|(?<![가-힣])안\s*(?:된|한|받)|\d+\s*[,~·]\s*\d+\s*(?:소대|분대|년차)")
+
+
+# 인원 조건(소대·군별·계급·이름 등)으로 좁힐 수 없는 도구. 조건을 말했는데 전체 결과를 말없이 주지 않는다.
+UNFILTERED_TOOLS = ("summarize_status", "list_pending_postponements", "list_pending_transfers", "check_data_issues",
+	"show_todo", "draft_status_report", "show_recent_changes")
+CONDITION_RES = (PLATOON_RE, SQUAD_RE, BRANCH_RE, RANK_RE, CATEGORY_RE, YEAR_RE, MILITARY_NUMBER_RE)
+# 기간 조회가 아는 말은 오늘·어제·이번 주·이번 달·최근 7일뿐이다. 그 밖의 기간을 오늘로 바꿔 답하지 않는다.
+OTHER_PERIOD_RE = re.compile(r"지난\s*(?:주|달)|저번|작년|그저께|그제|\d{1,2}\s*월|\d+\s*일\s*전")
+MOVE_TARGET_RE = re.compile(r"\d+\s*(?:소대|분대)\s*(?:으로|로)")
+
+
+def _ignored_conditions(db: Session, message: str) -> list[str]:
+	"""문장에 있는 인원 조건과 실제 인원 이름."""
+	found = [match.group(0).strip() for pattern in CONDITION_RES if (match := pattern.search(message))]
+	words = {re.sub(r"(?:씨|님|의|은|는|이|가)$", "", word) for word in re.split(r"[\s,.?!]+", message)}
+	words |= set(re.split(r"[\s,.?!]+", message))
+	found += db.scalars(select(Person.name).where(Person.name.in_(words))).all()
+	return list(dict.fromkeys(found))
+
+
+NAME_SUFFIX_RE = re.compile(r"(?:이랑|하고|에게|은|는|이|가|을|를|의|랑|씨|님)$")
+
+
+def _bare_name(db: Session, message: str) -> tuple[str, BaseModel] | None:
+	"""이름만 입력하면("김철수") 그 사람의 정보를 보여 준다. 실제 인원 이름과 똑같을 때만."""
+	name = message.strip().rstrip("?.! ")
+	if not name or db.scalars(select(Person.name).where(Person.name == name).limit(1)).first() is None:
+		return None
+	return "person_summary", PersonSummaryArgs(name=name)
+
+
+def _real_name(db: Session, message: str, args: BaseModel) -> BaseModel:
+	"""규칙이 조사를 잘못 붙이거나 뗀 이름("김철수를", "남궁하은"→"남궁하")을 실제 인원 이름으로 맞춘다."""
+	name = getattr(args, "name", None)
+	first = re.split(r"[\s,.?!]+", message.strip())[0]
+	if not name or not (first.startswith(name) or name.startswith(first)):
+		return args
+	candidates = [first, NAME_SUFFIX_RE.sub("", first)]
+	known = set(db.scalars(select(Person.name).where(Person.name.in_(candidates))).all())
+	found = next((candidate for candidate in candidates if candidate in known), None)
+	return args.model_copy(update={"name": found}) if found and found != name else args
+
+
+def _period_tool(name: str, args: BaseModel) -> bool:
+	return name in ("summarize_work", "list_changed_people") \
+		or (name == "export_list" and getattr(args, "subject", None) in ("work_log", "changed_people"))
 
 
 @dataclass
@@ -119,7 +173,7 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str, actor: User | None
 	if followup is not None and followup.ask_back:
 		return Turn(ChatResponse(message=followup.ask_back, routed_by="rule", trace_id=trace_id), "asked_back")
 	inherited = followup is not None and followup.routed is not None and followup.routed[0] == "search_members"
-	routed = followup.routed if followup is not None else route(payload.message)
+	routed = followup.routed if followup is not None else route(payload.message) or _bare_name(db, payload.message)
 	routed_by = "rule"
 	if isinstance(routed, Unparsed) and routed.question:
 		return Turn(ChatResponse(message=routed.question, unparsed=routed.words, routed_by="rule", trace_id=trace_id),
@@ -140,9 +194,18 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str, actor: User | None
 				), "not_understood")
 			return Turn(ChatResponse(message=f"{HELP}\n(규칙으로 처리하지 못했고, {error})", routed_by="none",
 				trace_id=trace_id), "not_understood")
-		if choice is None or choice[0] not in TOOLS:
+		# 고발이라는 말이 없는데 고발장 도구를 고르면 잘못 고른 것이다.
+		if choice is None or choice[0] not in TOOLS or ("prosecution" in choice[0] and "고발" not in payload.message):
 			return Turn(ChatResponse(message=HELP, routed_by="llm", trace_id=trace_id), "not_understood")
 		name, raw_args = choice
+		if unparsed is not None and name in CONDITION_TOOLS and DROPPABLE_RE.search(payload.message):
+			# 작은 모델은 제외·범위 조건을 빠뜨리고 일부만 답한다("해군 빼고" → 육군만).
+			words = ", ".join(f"'{word}'" for word in unparsed.words)
+			return Turn(ChatResponse(
+				message=f"{words}{josa(unparsed.words[-1], '은', '는')} 아직 조건으로 이해하지 못했어요. 제외·범위 조건은 지원하지 않으니 "
+					"원하는 조건을 하나씩 말씀해 주세요. 예: \"육군 병사 보여줘\", \"1년차 병사 보여줘\"",
+				unparsed=unparsed.words, tool=name, routed_by="llm", trace_id=trace_id,
+			), "not_understood")
 		if name == "export_list" and unparsed is not None:
 			# 규칙이 못 알아들은 말("오늘 수정한")을 LLM이 버리고 전체를 내보내면 개인정보가 조건 없이 나간다.
 			words = ", ".join(f"'{word}'" for word in unparsed.words)
@@ -160,7 +223,17 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str, actor: User | None
 			), "not_understood")
 
 	name, args = routed
+	args = _real_name(db, payload.message, args)
 	used_context = inherited
+	if name in ("propose_postponement_decision", "propose_transfer_decision") and refers_to_previous(payload.message) \
+			and not (args.name or args.military_number):
+		# "이 사람 승인해줘": 직전 답변이 한 사람을 보여줬을 때만 그 사람이다.
+		context = payload.context
+		if context is None or len(context.ids) != 1:
+			return Turn(ChatResponse(message="누구를 처리할지 이름이나 군번을 알려 주세요. 예: \"정태윤 연기 승인해줘\"",
+				tool=name, routed_by=routed_by, trace_id=trace_id), "asked_back", args)
+		args = args.model_copy(update={"military_number": context.ids[0]})
+		used_context = True
 	if name == "propose_move" and isinstance(args, MoveArgs) and not (args.name or args.military_number):
 		# 이름 없이 "재편성해줘": 직전 답변이 한 사람을 보여줬으면 그 사람이다.
 		context = payload.context
@@ -217,10 +290,26 @@ def _answer(payload: ChatRequest, db: Session, trace_id: str, actor: User | None
 			), "asked_back", args)
 		args = _export_target(args, context.label, context.ids)
 		used_context = True
+	if _period_tool(name, args) and (period := OTHER_PERIOD_RE.search(payload.message)):
+		return Turn(ChatResponse(
+			message=f"'{period.group(0)}' 기간은 아직 지원하지 않아요. 오늘, 어제, 이번 주, 이번 달, 최근 7일 중에서 말씀해 주세요.",
+			unparsed=[period.group(0)], tool=name, routed_by=routed_by, trace_id=trace_id), "not_understood", args)
+	note = ""
+	file_without_conditions = name == "export_list" and getattr(args, "subject", None) not in ("members", "changed_people")
+	if (name in UNFILTERED_TOOLS or file_without_conditions) and (ignored := _ignored_conditions(db, payload.message)):
+		words = ", ".join(f"'{word}'" for word in ignored)
+		if file_without_conditions:
+			# 파일에는 개인정보가 들어 있다. 조건을 적용하지 못하면 만들지 않는다.
+			return Turn(ChatResponse(
+				message=f"{words} 조건으로 좁힌 파일은 아직 만들 수 없어서 만들지 않았어요. 조건을 빼고 요청하거나 인원 명단으로 조회해 주세요.",
+				unparsed=ignored, tool=name, routed_by=routed_by, trace_id=trace_id), "not_understood", args)
+		note = f"⚠️ {words} 조건은 적용하지 못했어요. 아래는 전체 결과예요.\n\n"
+	if name == "propose_move" and MOVE_TARGET_RE.search(payload.message):
+		note = "⚠️ 옮길 소대·분대를 지정하는 건 아직 지원하지 않아요. 지정한 곳과 다를 수 있으니 확인해 주세요.\n\n"
 	tool = TOOLS[name]
 	result = tool.run(db, args, actor=actor) if tool.uses_actor else tool.run(db, args)
 	return Turn(ChatResponse(
-		message=result.message,
+		message=note + result.message,
 		ui_actions=result.ui_actions,
 		proposal=result.proposal,
 		download=result.download,

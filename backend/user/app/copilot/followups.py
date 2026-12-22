@@ -21,10 +21,12 @@ from user.app.models.copilot import CopilotConversation, CopilotMessage
 
 # 앞 질문을 이어 간다는 말. "그중 간부만", "거기서 미편성만".
 FOLLOWUP_RE = re.compile(
-	r"^\s*(?:그럼|그러면|그렇다면|그\s*중에서|그\s*중|거기서|여기서|이번엔|이번에는|다시|그리고|아니면|근데)\s*[,，]?\s*"
+	r"^\s*(?:그럼|그러면|그렇다면|그\s*중에서|그\s*중에?|[이저]\s*중에서|[이저]\s*중에?|거기서|여기서|이번엔|이번에는|다시|그리고|아니면|근데)\s*[,，]?\s*"
 )
 # 직전 결과를 가리키는 말: 앞 조회가 없으면 의미가 없으므로 되묻는다.
-NARROWING_RE = re.compile(r"^\s*(?:그\s*중|거기서|여기서)")
+NARROWING_RE = re.compile(r"^\s*(?:[그이저]\s*중|거기서|여기서)")
+# "몇 명이야?": 앞 조회의 인원 수를 다시 묻는다.
+COUNT_RE = re.compile(r"^\s*(?:(?:그럼|그러면|총|모두|전부)\s*)?몇\s*명(?:이야|이지|인데|이에요|인가요|이니|이냐|임)?\s*[?.!]*$")
 SHORT_FOLLOWUP = 15  # 이어 간다는 말 없이도, 이 글자 수 이하의 조건만 있는 말은 후속 질문으로 본다. 예: "해군만"
 
 
@@ -80,6 +82,9 @@ def _complete_question(body: str) -> bool:
 def resolve(db: Session, payload: ChatRequest) -> FollowUp | None:
 	"""후속 질문이면 이어받은 조회를, 아니면 None(일반 경로)을 돌려준다."""
 	text = payload.message.strip()
+	if COUNT_RE.match(text):
+		previous = _previous_search(db, payload)
+		return FollowUp(routed=("search_members", previous)) if previous is not None else None
 	marker = FOLLOWUP_RE.match(text)
 	body = text[marker.end():] if marker else text
 	if not body:

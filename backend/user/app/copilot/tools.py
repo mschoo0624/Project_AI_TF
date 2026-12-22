@@ -31,6 +31,7 @@ from user.app.copilot.filters import PersonFilter, resolve_people
 from user.app.copilot.schemas import PlannedAssignment, Proposal, SquadOption, Suggestion, UiAction
 from user.app.models.organization import OrganizationNode
 from user.app.models.person import Person
+from user.app.models.squad import Squad
 from user.app.models.transfer_intake import TransferIntake
 from user.app.services.assignment import (
 	personnel_category, recommend_squads_for, squad_recommendation_failure_reason,
@@ -510,8 +511,17 @@ def propose_release(db: Session, args: ReleaseArgs) -> ToolResult:
 		return ToolResult(f"{label} 중 편성된 인원이 없어요.", conditions=chips)
 	people.sort(key=lambda person: (person.squad_id, person.military_number))
 	names = squad_labels(db, (person.squad_id for person in people))
+	notes = ["해제하면 미편성으로 돌아갑니다."]
+	# 분대 구분이 없는 분대에는 다시 편성할 수 없어서 [되돌리기]도 실패한다. 승인 전에 알린다.
+	unset = list(db.scalars(select(Squad.id).where(Squad.id.in_(set(names)), Squad.category.is_(None))))
+	warning = ""
+	if unset:
+		where = ", ".join(names[squad_id] for squad_id in unset[:3]) + (" 등" if len(unset) > 3 else "")
+		warning = (f"⚠️ {where}{josa(where, '은', '는')} 분대 구분이 없어서 "
+			"해제하면 되돌릴 수 없어요. 편제 화면에서 분대 구분을 먼저 지정해 주세요.")
+		notes.insert(0, warning)
 	return ToolResult(
-		f"편성된 {label} {len(people)}명({len(names)}개 분대)의 편성을 해제하는 안이에요. 카드에서 확인하고 [승인]하면 해제됩니다.",
+		f"편성된 {label} {len(people)}명({len(names)}개 분대)의 편성을 해제하는 안이에요. 카드에서 확인하고 [승인]하면 해제됩니다." + (f"\n\n{warning}" if warning else ""),
 		[UiAction(type="navigate", tab="roster", subtab="people"),
 		 UiAction(type="filter", tab="roster", label=f"{label} (해제 대상)", ids=[person.military_number for person in people])],
 		Proposal(
@@ -522,7 +532,7 @@ def propose_release(db: Session, args: ReleaseArgs) -> ToolResult:
 					squad_id=int(person.squad_id), squad_name=names[person.squad_id])
 				for person in people
 			],
-			notes=["해제하면 미편성으로 돌아가고, 동원 상태는 동원미지정으로 바뀝니다."],
+			notes=notes,
 		),
 		conditions=chips,
 	)

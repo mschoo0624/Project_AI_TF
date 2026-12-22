@@ -139,7 +139,8 @@ def _members(db: Session, args: ExportArgs, extra_columns: tuple[list[str], dict
 			return ToolResult(resolved.question)
 		condition = resolved.applied or args
 		people = resolved.people
-		label = " ".join(condition.labels(with_training=False)) or "전체 인원"
+		label = " ".join(condition.labels(with_training=False)) \
+			or {"shortfall": "교육 미달자", "prosecution": "고발 검토 대상"}.get(condition.training, "전체 인원")
 		chips = condition.labels()
 		training = condition.training
 	if not people:
