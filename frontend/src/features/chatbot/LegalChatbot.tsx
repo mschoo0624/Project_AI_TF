@@ -1,28 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import type { FormEvent, KeyboardEvent } from 'react'
+import { useEffect, useState } from 'react'
 import Mascot from './Mascot'
 import CopilotChat from './CopilotChat'
 import type { CopilotAction } from './CopilotChat'
 import './LegalChatbot.css'
-import { useStickToBottom } from './useStickToBottom'
-import { fetchRagStatus, streamLegalAnswer } from './legalApi'
-import type { Hit, RagStatus } from './legalApi'
-import { AnswerText, HitList } from './LegalAnswer'
-import FeedbackButton from './FeedbackButton'
+import { fetchRagStatus } from './legalApi'
+import type { RagStatus } from './legalApi'
+import { configureChat, setChatViewing, setMode, useChat } from './chatStore'
 
-const EXAMPLES = [
-  '예비군 훈련은 1년에 최대 며칠까지 받을 수 있나요?',
-  '훈련 소집에 응하지 않으면 처벌이 있나요?',
-  '예비군 훈련 때문에 회사에서 불이익을 받으면 어떻게 하나요?',
-  '예비군법 시행령 제14조 내용 알려줘',
-]
-
-type Message =
-  | { id: number; role: 'user'; text: string }
-  | { id: number; role: 'assistant'; text: string; hits: Hit[]; phase: 'searching' | 'writing' | 'done'; error?: string }
-
-let nextMessageId = 1
-
+// 우측 패널. 대화·입력·진행 상태는 전부 chatStore에 있어서 전체 화면(온누리 AI 메뉴)과 항상 같은 화면이고,
+// 패널을 닫아도 답변은 뒤에서 계속 받습니다. 이 컴포넌트는 앱에 늘 떠 있으므로 화면 이동·새로고침 함수도 여기서 저장소에 등록합니다.
 export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotAction, onDataChanged }: {
   open: boolean
   onClose: () => void
@@ -30,13 +16,15 @@ export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotActio
   onCopilotAction: (action: CopilotAction) => void
   onDataChanged: () => void
 }) {
-  const [mode, setMode] = useState<'copilot' | 'legal'>('copilot')
+  const { mode, busy } = useChat()
   const [status, setStatus] = useState<RagStatus | null>(null)
   const [statusError, setStatusError] = useState(false)
-  const [messages, setMessages] = useState<Message[]>([])
-  const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => { configureChat({ onAction: onCopilotAction, onDataChanged }) }, [onCopilotAction, onDataChanged])
+  useEffect(() => {
+    setChatViewing('panel', open)
+    return () => setChatViewing('panel', false)
+  }, [open])
 
   // 패널이 열려 있는 동안 모델 로딩이 끝날 때까지 상태를 확인합니다.
   const ready = status?.ready === true
@@ -61,46 +49,6 @@ export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotActio
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [open, ready, mode])
 
-  useEffect(() => () => abortRef.current?.abort(), [])
-
-  const { ref: logRef, onScroll: onLogScroll, follow: followLog } = useStickToBottom(messages)
-
-  const updateAssistant = (id: number, update: (message: Extract<Message, { role: 'assistant' }>) => Partial<Extract<Message, { role: 'assistant' }>>) =>
-    setMessages(current => current.map(message => message.id === id && message.role === 'assistant' ? { ...message, ...update(message) } : message))
-
-  const ask = async (question: string) => {
-    if (!question || busy || !ready) return
-    const answerId = nextMessageId + 1
-    nextMessageId += 2
-    followLog()
-    setMessages(current => [...current,
-      { id: answerId - 1, role: 'user', text: question },
-      { id: answerId, role: 'assistant', text: '', hits: [], phase: 'searching' }])
-    setDraft('')
-    setBusy(true)
-    const controller = new AbortController()
-    abortRef.current = controller
-    try {
-      await streamLegalAnswer(question, controller.signal, {
-        hits: hits => updateAssistant(answerId, () => ({ hits, phase: 'writing' })),
-        token: text => updateAssistant(answerId, message => ({ text: message.text + text })),
-        error: text => updateAssistant(answerId, () => ({ error: text })),
-      })
-    } catch (error) {
-      if (!controller.signal.aborted) updateAssistant(answerId, () => ({ error: `오류: ${error instanceof Error ? error.message : String(error)}` }))
-    } finally {
-      updateAssistant(answerId, () => ({ phase: 'done' }))
-      if (abortRef.current === controller) abortRef.current = null
-      setBusy(false)
-    }
-  }
-
-  const submit = (event: FormEvent) => { event.preventDefault(); ask(draft.trim()) }
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // 한글 조합 중 Enter는 무시해야 마지막 글자가 중복 전송되지 않습니다.
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); ask(draft.trim()) }
-  }
-
   const statusText = statusError ? '법령 챗봇 서버에 연결할 수 없습니다. (backend/RAG 실행 확인)'
     : !status ? '연결 중…'
     : status.error ? `로드 실패: ${status.error}`
@@ -112,51 +60,16 @@ export default function LegalChatbot({ open, onClose, onOpenFull, onCopilotActio
       <Mascot size={42} mood={busy ? 'thinking' : 'idle'} />
       <div className="legal-chat-title">
         <nav className="legal-chat-modes" aria-label="도우미 종류">
-          <button type="button" aria-pressed={mode === 'copilot'} onClick={() => setMode('copilot')}>업무</button>
+          <button type="button" aria-pressed={mode === 'work'} onClick={() => setMode('work')}>업무</button>
           <button type="button" aria-pressed={mode === 'legal'} onClick={() => setMode('legal')}>법령</button>
         </nav>
         {mode === 'legal' && <p className={statusError || status?.error ? 'is-error' : undefined}>{statusText}</p>}
       </div>
       <div className="legal-chat-header-actions">
-        {mode === 'legal' && messages.length > 0 && <button type="button" onClick={() => { abortRef.current?.abort(); setMessages([]) }}>새 대화</button>}
         {onOpenFull && <button type="button" onClick={onOpenFull} aria-label="온누리 AI 전체 화면으로 열기" title="전체 화면으로 열기">⤢ 전체 화면</button>}
         <button type="button" onClick={onClose} aria-label="챗봇 닫기" title="닫기">✕</button>
       </div>
     </header>
-
-    {mode === 'copilot' ? <CopilotChat onAction={onCopilotAction} onDataChanged={onDataChanged} /> : <>
-    <div className="legal-chat-log" ref={logRef} onScroll={onLogScroll} aria-live="polite">
-      {messages.length === 0 && <div className="legal-chat-empty">
-        <Mascot size={88} mood="wave" />
-        <h3>안녕하세요! 예비군 법령 도우미예요</h3>
-        <p>예비군법·시행령·시행규칙 조문을 찾아서 알려드려요.<br />질문마다 따로 답하니 필요한 내용을 한 번에 적어 주세요.</p>
-        <div className="legal-chat-chips">
-          {EXAMPLES.map(example => <button key={example} type="button" disabled={!ready || busy} onClick={() => ask(example)}>{example}</button>)}
-        </div>
-      </div>}
-      {messages.map((message, index) => message.role === 'user'
-        ? <div key={message.id} className="legal-chat-bubble is-user">{message.text}</div>
-        : <div key={message.id} className="legal-chat-row">
-          <span className="legal-chat-avatar"><Mascot size={30} mood={message.phase === 'done' ? 'idle' : 'thinking'} /></span>
-          <div className="legal-chat-bubble is-assistant">
-            {message.text && <AnswerText text={message.text} />}
-            {message.error && <p className="is-error">{message.error}</p>}
-            {message.phase !== 'done' && !message.text && <p className="legal-chat-pending">
-              <span className="legal-chat-dots" aria-hidden="true"><i /><i /><i /></span>
-              {message.phase === 'searching' ? '조문 찾는 중' : '답변 쓰는 중'}
-            </p>}
-            {message.hits.length > 0 && <HitList hits={message.hits} />}
-            {message.phase === 'done' && (message.text || message.error) && messages[index - 1]?.role === 'user'
-              && <FeedbackButton bot="law" question={messages[index - 1].text} answer={message.text || message.error || ''} />}
-          </div>
-        </div>)}
-    </div>
-
-    <form className="legal-chat-form" onSubmit={submit}>
-      <textarea value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={onKeyDown} rows={2} maxLength={2000}
-        placeholder={ready ? '궁금한 걸 물어보세요 (Shift+Enter 줄바꿈)' : '도우미 준비 중…'} disabled={!ready} aria-label="질문" />
-      <button type="submit" disabled={!ready || busy || !draft.trim()} aria-label="질문 보내기">{busy ? '…' : '➤'}</button>
-    </form>
-    </>}
+    <CopilotChat />
   </aside>
 }

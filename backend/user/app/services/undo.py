@@ -135,7 +135,9 @@ def apply_undo(
 	if not plan.changes:
 		raise ValueError("되돌릴 변경 기록이 없습니다.")
 	if not plan.steps:
-		raise ValueError("되돌릴 수 있는 인원이 없습니다. 모두 이후에 다시 바뀌었거나 원래 분대가 없어졌습니다.")
+		reasons = list(dict.fromkeys(item.reason for item in plan.skipped))
+		raise ValueError("되돌릴 수 있는 인원이 없습니다. " + ("; ".join(reasons[:3]) if reasons
+			else "모두 이후에 다시 바뀌었거나 원래 분대가 없어졌습니다."))
 	try:
 		returning = []
 		for step in plan.steps:

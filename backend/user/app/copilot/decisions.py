@@ -75,6 +75,14 @@ def propose_postponement_decision(db: Session, args: DecideArgs) -> ToolResult:
 		candidates = [(row, state) for row, state, _ in items
 			if _matches(people.get(row.person_id), row.person_id, args.name, args.military_number)]
 		empty = "결재 대기 중인 보류·연기 신청이 없어요."
+	if targeted:
+		# 그 사람 것이 없을 뿐인데 "신청이 없어요"라고 하면 대기 건이 하나도 없는 것처럼 읽힌다.
+		who = args.military_number or args.name
+		known = db.scalars(select(Person.military_number).where(
+			Person.military_number == args.military_number if args.military_number else Person.name == args.name
+		).limit(1)).first()
+		state = "승인된" if args.action == "revoke" else "결재 대기 중인"
+		empty = f"'{who}'의 {state} 보류·연기 신청이 없어요." if known else f"'{who}'인 인원을 찾지 못했어요."
 	notes: list[str] = []
 	if args.action == "approve" and not targeted:
 		# 사람을 가리키지 않고 한꺼번에 승인할 때는 서류 근거가 충족된 것만 올린다.

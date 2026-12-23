@@ -59,7 +59,7 @@ def build_briefing(db: Session, owner: str | None = None) -> Briefing:
 		(changed, f"오늘 수정된 인원 {changed}명", CHANGED_PROMPT),
 		(snap.pending_postponements, f"보류·연기 결재 대기 {snap.pending_postponements}건", "결재 대기 목록 보여줘"),
 		(incomplete, f"서류가 빠진 신청 {incomplete}건", "서류가 빠진 신청 보여줘"),
-		(snap.pending_transfers, f"전입 확인 대기 {snap.pending_transfers}건", "방금 등록한 전입자 어디 편성하면 돼?"),
+		(snap.pending_transfers, f"전입 확인 대기 {snap.pending_transfers}건", "전입 확인 대기 인원 보여줘"),
 		(len(snap.unassigned), f"미편성 인원 {len(snap.unassigned)}명", "미편성 인원들 편성해줘"),
 		(len(snap.short), f"교육 시간 미달 {len(snap.short)}명", "교육 미달자 보여줘"),
 		(len(snap.prosecution), f"고발 검토 대상 {len(snap.prosecution)}명", "고발 대상자 보여줘"),
